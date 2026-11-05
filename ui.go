@@ -807,6 +807,8 @@ func incidentTitle(kind string) string {
 		return "A published file changed upstream"
 	case "hash-mismatch":
 		return "A download didn't match its declared hash"
+	case "backdated":
+		return "A new release claims to be older than it is"
 	}
 	return kind
 }
@@ -1057,6 +1059,9 @@ func (s *Server) uiRequests(w http.ResponseWriter, r *http.Request) {
 	s.render(w, r, http.StatusOK, "requests", "Exception requests", map[string]any{"Pending": pending, "Decided": decided, "Expiries": expiryOptions})
 }
 
+// maxPendingRequests stops one account filling the review queue, the alerts and the urgent inspections.
+const maxPendingRequests = 20
+
 func (s *Server) uiCreateRequest(w http.ResponseWriter, r *http.Request) {
 	eco, name := r.PostFormValue("eco"), normalizeForEco(r.PostFormValue("eco"), r.PostFormValue("name"))
 	version := r.PostFormValue("version")
@@ -1070,6 +1075,26 @@ func (s *Server) uiCreateRequest(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	ctx := r.Context()
+	// An internal package never comes from upstream, so there's no exception to ask for. Accepting this
+	// would also send its name to the registry, to threat feeds and to AI agents.
+	private, err := s.isPrivate(ctx, eco, name)
+	if err != nil {
+		s.serverError(w, r, err)
+		return
+	}
+	if private {
+		s.message(w, r, http.StatusBadRequest, "That request wasn't sent", "This is an internal package, so it isn't subject to these checks.")
+		return
+	}
+	var pending int
+	if err := s.db.QueryRowContext(ctx, `SELECT count(*) FROM requests WHERE requester=? AND status='pending'`, actorOf(r)).Scan(&pending); err != nil {
+		s.serverError(w, r, err)
+		return
+	}
+	if pending >= maxPendingRequests {
+		s.message(w, r, http.StatusTooManyRequests, "That request wasn't sent", fmt.Sprintf("You already have %d requests waiting for a decision. Ask an admin to review them first.", pending))
+		return
+	}
 	res, err := s.db.ExecContext(ctx,
 		`INSERT INTO requests (eco, name, version, reason, requester, created_at, status) VALUES (?,?,?,?,?,?,'pending') ON CONFLICT DO NOTHING`,
 		eco, name, version, reason, actorOf(r), s.now().Unix())
@@ -1246,7 +1271,7 @@ func (s *Server) uiCreateToken(w http.ResponseWriter, r *http.Request) {
 		s.serverError(w, r, err)
 		return
 	}
-	s.logEvent(r.Context(), event{Actor: p.Actor, IP: s.clientIP(r), Action: "token", Rule: "created", Detail: fmt.Sprintf("created token %q (publish access: %t, bot: %t)", name, publish, bot)})
+	s.logEvent(r.Context(), event{Actor: p.Actor, IP: s.clientIP(r), Action: "token", Rule: "created", Detail: fmt.Sprintf("created token %q (publish access: %t, bot: %t, AI triage: %t, who pulled: %t)", name, publish, bot, opts.Triage, opts.WhoPulled)})
 	// Rendered directly, not redirected, so the secret never appears in a URL. It's shown once.
 	s.renderTokens(w, r, plain)
 }

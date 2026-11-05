@@ -3,6 +3,7 @@ package main
 import (
 	"bytes"
 	"compress/gzip"
+	"context"
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
@@ -95,6 +96,31 @@ func parseNPM(body []byte) (*npmDoc, error) {
 	return d, nil
 }
 
+// npmLoad returns a package's metadata, with any release that appeared backdated moved to when it
+// was first seen, so that everything reading a publish date sees the same one.
+func (s *Server) npmLoad(ctx context.Context, name string) (*npmDoc, error) {
+	body, err := s.fetchMeta(ctx, "npm", name)
+	if err != nil {
+		return nil, err
+	}
+	doc, err := parseNPM(body)
+	if err != nil {
+		return nil, err
+	}
+	dates := make(map[string]time.Time, len(doc.versions))
+	for v := range doc.versions {
+		dates[v] = doc.published(v)
+	}
+	moved, err := s.firstSeen(ctx, "npm", name, dates)
+	if err != nil {
+		return nil, err
+	}
+	for v, t := range moved {
+		doc.times[v] = t.UTC().Format(time.RFC3339)
+	}
+	return doc, nil
+}
+
 func (d *npmDoc) published(version string) time.Time {
 	t, err := time.Parse(time.RFC3339, d.times[version])
 	if err != nil {
@@ -115,12 +141,13 @@ func (s *Server) metaError(w http.ResponseWriter, err error) {
 
 func (s *Server) npmMetadata(w http.ResponseWriter, r *http.Request, name string) {
 	ctx := r.Context()
-	body, err := s.fetchMeta(ctx, "npm", name)
+	release, err := s.metaGate(ctx, "npm", name)
 	if err != nil {
 		s.metaError(w, err)
 		return
 	}
-	doc, err := parseNPM(body)
+	defer release()
+	doc, err := s.npmLoad(ctx, name)
 	if err != nil {
 		s.metaError(w, err)
 		return
@@ -200,7 +227,14 @@ func (s *Server) npmMetadata(w http.ResponseWriter, r *http.Request, name string
 		out["modified"] = b
 	}
 
-	serveBytes(w, r, out, "application/json")
+	b, err := json.Marshal(out)
+	if err != nil {
+		http.Error(w, "pratique: encoding failed", http.StatusInternalServerError)
+		return
+	}
+	// A slow client shouldn't hold up everyone else's metadata while this is sent.
+	release()
+	serveRaw(w, r, b, "application/json")
 }
 
 // serveBytes writes JSON with an ETag derived from the filtered output, so a policy change
@@ -328,12 +362,13 @@ func (s *Server) npmTarball(w http.ResponseWriter, r *http.Request, name, file s
 		http.Error(w, "pratique: invalid file name", http.StatusBadRequest)
 		return
 	}
-	body, err := s.fetchMeta(ctx, "npm", name)
+	release, err := s.metaGate(ctx, "npm", name)
 	if err != nil {
 		s.metaError(w, err)
 		return
 	}
-	doc, err := parseNPM(body)
+	defer release()
+	doc, err := s.npmLoad(ctx, name)
 	if err != nil {
 		s.metaError(w, err)
 		return
@@ -357,6 +392,7 @@ func (s *Server) npmTarball(w http.ResponseWriter, r *http.Request, name, file s
 		case v.Dist.Shasum != "":
 			declared = "sha1-" + v.Dist.Shasum
 		}
+		release() // a download can take a long time
 		s.serveArtifact(w, r, artifactReq{
 			Eco: "npm", Name: name, Version: ver, File: file,
 			UpstreamURL: v.Dist.Tarball, Declared: declared, Published: doc.published(ver), Facts: facts[ver],

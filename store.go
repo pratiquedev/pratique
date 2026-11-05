@@ -16,9 +16,13 @@ import (
 	"net/url"
 	"os"
 	"slices"
+	"sort"
 	"strconv"
 	"strings"
+	"sync"
 	"time"
+
+	"golang.org/x/sync/semaphore"
 )
 
 const (
@@ -148,8 +152,11 @@ func (s *Server) logEventOnce(ctx context.Context, e event) {
 
 // openIncident returns true only the first time an incident is recorded.
 func (s *Server) openIncident(ctx context.Context, kind, eco, name, version, detail string) bool {
+	// A resolved incident stays resolved when the same thing is seen again, but something new reopens it.
 	res, err := s.db.ExecContext(ctx,
-		`INSERT INTO incidents (ts, kind, eco, name, version, detail) VALUES (?,?,?,?,?,?) ON CONFLICT DO NOTHING`,
+		`INSERT INTO incidents (ts, kind, eco, name, version, detail) VALUES (?,?,?,?,?,?)
+		 ON CONFLICT (kind, eco, name, version) DO UPDATE SET ts=excluded.ts, detail=excluded.detail, resolved_at=NULL
+		 WHERE incidents.resolved_at IS NOT NULL AND incidents.detail<>excluded.detail`,
 		s.now().Unix(), kind, eco, name, version, detail)
 	if err != nil {
 		slog.Error("incident write failed", "err", err, "kind", kind, "name", name)
@@ -183,10 +190,18 @@ func (s *Server) metaURL(eco, name string) (string, string) {
 // fetchMeta returns raw upstream metadata, cached briefly. Filtering always happens at serve
 // time, so overrides and fresh intel apply immediately.
 func (s *Server) fetchMeta(ctx context.Context, eco, name string) ([]byte, error) {
+	// The last line of defence: whichever path asked, an internal name never goes upstream.
+	private, err := s.isPrivate(ctx, strings.TrimSuffix(eco, "-json"), name)
+	if err != nil {
+		return nil, err
+	}
+	if private {
+		return nil, errNotFound
+	}
 	var body []byte
 	var etag string
 	var fetched int64
-	err := s.db.QueryRowContext(ctx, `SELECT body, etag, fetched_at FROM meta WHERE eco=? AND name=?`, eco, name).Scan(&body, &etag, &fetched)
+	err = s.db.QueryRowContext(ctx, `SELECT body, etag, fetched_at FROM meta WHERE eco=? AND name=?`, eco, name).Scan(&body, &etag, &fetched)
 	cached := err == nil
 	if err != nil && !errors.Is(err, sql.ErrNoRows) {
 		return nil, err
@@ -244,6 +259,115 @@ func (s *Server) fetchMeta(ctx context.Context, eco, name string) ([]byte, error
 	return fresh, err
 }
 
+// metaMemory limits how much metadata is being parsed at once. A popular package's document can be
+// tens of megabytes and takes several times that to parse, so concurrent reads could otherwise exhaust
+// memory. It's weighted by size, so ordinary packages don't wait for each other.
+// ponytail: bounds memory, but readers of one big package still each parse it. Share the parsed
+// result between them if that ever shows up as CPU.
+var metaMemory = semaphore.NewWeighted(maxMetaBytes)
+
+// metaGate reserves room for a package's metadata and returns the function that gives it back, which
+// is safe to call twice. A package not yet cached is counted as small, and it's cached after that.
+func (s *Server) metaGate(ctx context.Context, eco, name string) (func(), error) {
+	var size int64
+	err := s.db.QueryRowContext(ctx, `SELECT length(body) FROM meta WHERE eco=? AND name=?`, eco, name).Scan(&size)
+	if err != nil && !errors.Is(err, sql.ErrNoRows) {
+		return nil, err
+	}
+	weight := min(max(size, 1<<20), maxMetaBytes)
+	if err := metaMemory.Acquire(ctx, weight); err != nil {
+		return nil, err
+	}
+	return sync.OnceFunc(func() { metaMemory.Release(weight) }), nil
+}
+
+// backdateGrace allows for a registry's replicas lagging behind each other.
+const backdateGrace = time.Hour
+
+// firstSeen catches a compromised registry adding a release dated in the past to get around
+// quarantine. If a release appears that claims to be older than a listing that didn't include it, its
+// clock starts now instead. A package that hasn't been requested for a while keeps its upstream dates,
+// because its new releases really could be that old. dates maps a key, a version or a file name, to
+// its upstream date. The result holds only the keys whose date moved.
+// ponytail: a release dated just after the last listing still passes, so a package idle for longer
+// than its quarantine has less protection. Polling tracked packages would close that.
+func (s *Server) firstSeen(ctx context.Context, eco, name string, dates map[string]time.Time) (map[string]time.Time, error) {
+	rows, err := s.db.QueryContext(ctx, `SELECT version, first_seen FROM seen_versions WHERE eco=? AND name=?`, eco, name)
+	if err != nil {
+		return nil, err
+	}
+	known := map[string]int64{}
+	for rows.Next() {
+		var key string
+		var first int64
+		if err := rows.Scan(&key, &first); err != nil {
+			rows.Close()
+			return nil, err
+		}
+		known[key] = first
+	}
+	rows.Close()
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	// The row with no version records when a listing of this package was last read.
+	listed, tracked := known[""]
+	now := s.now()
+	moved := map[string]time.Time{}
+	fresh := map[string]int64{}
+	var backdated []string
+	for key, at := range dates {
+		if key == "" || at.IsZero() {
+			continue // no date is already refused, and it mustn't gain one here
+		}
+		first, ok := known[key]
+		if !ok {
+			if tracked && at.Before(time.Unix(listed, 0).Add(-backdateGrace)) {
+				first = now.Unix()
+				backdated = append(backdated, key)
+			}
+			fresh[key] = first
+		}
+		if t := time.Unix(first, 0); first > 0 && t.After(at) {
+			moved[key] = t
+		}
+	}
+	if len(fresh) == 0 && tracked && now.Unix()-listed < int64(time.Hour/time.Second) {
+		return moved, nil
+	}
+	// When the listing was fetched, not now: during an outage, a stale listing proves nothing new.
+	var fetched int64
+	if err := s.db.QueryRowContext(ctx, `SELECT fetched_at FROM meta WHERE eco=? AND name=?`, eco, name).Scan(&fetched); err != nil {
+		return nil, err
+	}
+	tx, err := s.db.BeginTx(ctx, nil)
+	if err != nil {
+		return nil, err
+	}
+	defer tx.Rollback()
+	for key, first := range fresh {
+		if _, err := tx.ExecContext(ctx, `INSERT INTO seen_versions (eco, name, version, ref, first_seen) VALUES (?,?,?,'',?) ON CONFLICT DO NOTHING`, eco, name, key, first); err != nil {
+			return nil, err
+		}
+	}
+	if _, err := tx.ExecContext(ctx, `INSERT INTO seen_versions (eco, name, version, ref, first_seen) VALUES (?,?,'','',?)
+		ON CONFLICT (eco, name, version) DO UPDATE SET first_seen=excluded.first_seen`, eco, name, fetched); err != nil {
+		return nil, err
+	}
+	if err := tx.Commit(); err != nil {
+		return nil, err
+	}
+	sort.Strings(backdated)
+	for _, key := range backdated {
+		version := key
+		if eco == "pypi" {
+			version = pypiVersion(key)
+		}
+		s.openIncident(ctx, "backdated", eco, name, version, key+" appeared with a date older than a listing that didn't include it, dated "+dates[key].UTC().Format(time.RFC3339))
+	}
+	return moved, nil
+}
+
 // upstreamAllowed reports whether a URL points at a configured upstream. Metadata is untrusted,
 // so it never gets to choose which hosts Pratique contacts.
 func (s *Server) upstreamAllowed(raw string) bool {
@@ -269,6 +393,7 @@ type artifactReq struct {
 	Sidecar                  bool // a PEP 658 metadata file, audited with its parent file
 	Facts                    versionFacts
 	Size                     int64 // when the registry states it
+	MaxBytes                 int64 // a lower download limit, for inspection
 }
 
 // serveArtifact is the hard stop. Policy runs again here because lockfiles and direct URLs never
@@ -323,7 +448,8 @@ func (s *Server) serveArtifact(w http.ResponseWriter, r *http.Request, a artifac
 		return
 	}
 
-	if !a.Sidecar {
+	// HEAD passes the same checks, but only a GET delivers the file, so only a GET counts as a download.
+	if !a.Sidecar && r.Method == http.MethodGet {
 		e := base
 		e.Action, e.Rule, e.Detail = "cleared", v.Rule, "sha256:"+sum
 		s.logEvent(ctx, e)
@@ -455,11 +581,18 @@ func (s *Server) download(ctx context.Context, a artifactReq) (string, error) {
 	defer tmp.Close()
 
 	h256, h512, h1 := sha256.New(), sha512.New(), sha1.New()
-	n, err := io.Copy(io.MultiWriter(tmp, h256, h512, h1), io.LimitReader(resp.Body, maxBlobBytes+1))
+	limit := int64(maxBlobBytes)
+	if a.MaxBytes > 0 {
+		limit = a.MaxBytes
+	}
+	n, err := io.Copy(io.MultiWriter(tmp, h256, h512, h1), io.LimitReader(resp.Body, limit+1))
 	if err != nil {
 		return "", err
 	}
-	if n > maxBlobBytes {
+	if n > limit {
+		if a.MaxBytes > 0 {
+			return "", errInspectSkipped
+		}
 		return "", fmt.Errorf("file exceeds the size limit")
 	}
 
@@ -492,8 +625,14 @@ func (s *Server) download(ctx context.Context, a artifactReq) (string, error) {
 	if err := s.store.Put(ctx, sum, tmp.Name(), n); err != nil {
 		return "", err
 	}
-	_, err = s.db.ExecContext(ctx,
+	if _, err = s.db.ExecContext(ctx,
 		`INSERT INTO artifacts (eco, name, version, file, sha256, declared, size, first_seen, sha1) VALUES (?,?,?,?,?,?,?,?,?) ON CONFLICT DO NOTHING`,
-		a.Eco, a.Name, a.Version, a.File, sum, a.Declared, n, s.now().Unix(), hex.EncodeToString(h1.Sum(nil)))
-	return sum, err
+		a.Eco, a.Name, a.Version, a.File, sum, a.Declared, n, s.now().Unix(), hex.EncodeToString(h1.Sum(nil))); err != nil {
+		return "", err
+	}
+	// Whichever download got there first is the pin, so simultaneous first requests get the same bytes.
+	// That only differs for Composer, which has no upstream hash to compare with.
+	var pinned string
+	err = s.db.QueryRowContext(ctx, `SELECT sha256 FROM artifacts WHERE eco=? AND name=? AND file=?`, a.Eco, a.Name, a.File).Scan(&pinned)
+	return pinned, err
 }

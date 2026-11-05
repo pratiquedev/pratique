@@ -37,11 +37,7 @@ func (s *Server) packageVersions(ctx context.Context, eco, name string) (map[str
 			out[v.Version] = versionInfo{v.Published, v.Facts}
 		}
 	case "npm":
-		body, err := s.fetchMeta(ctx, eco, name)
-		if err != nil {
-			return nil, err
-		}
-		doc, err := parseNPM(body)
+		doc, err := s.npmLoad(ctx, name)
 		if err != nil {
 			return nil, err
 		}
@@ -50,11 +46,7 @@ func (s *Server) packageVersions(ctx context.Context, eco, name string) (map[str
 			out[v] = versionInfo{doc.published(v), facts[v]}
 		}
 	case "pypi":
-		body, err := s.fetchMeta(ctx, eco, name)
-		if err != nil {
-			return nil, err
-		}
-		doc, err := parsePyPI(body)
+		doc, err := s.pypiLoadDoc(ctx, name)
 		if err != nil {
 			return nil, err
 		}
@@ -86,11 +78,7 @@ func (s *Server) packageVersions(ctx context.Context, eco, name string) (map[str
 func (s *Server) artifactFor(ctx context.Context, eco, name, version string) (artifactReq, error) {
 	switch eco {
 	case "npm":
-		body, err := s.fetchMeta(ctx, eco, name)
-		if err != nil {
-			return artifactReq{}, err
-		}
-		doc, err := parseNPM(body)
+		doc, err := s.npmLoad(ctx, name)
 		if err != nil {
 			return artifactReq{}, err
 		}
@@ -118,11 +106,7 @@ func (s *Server) artifactFor(ctx context.Context, eco, name, version string) (ar
 		return artifactReq{Eco: eco, Name: name, Version: version, File: npmFile(v.Dist.Tarball),
 			UpstreamURL: v.Dist.Tarball, Declared: declared, Published: doc.published(version)}, nil
 	case "pypi":
-		body, err := s.fetchMeta(ctx, eco, name)
-		if err != nil {
-			return artifactReq{}, err
-		}
-		doc, err := parsePyPI(body)
+		doc, err := s.pypiLoadDoc(ctx, name)
 		if err != nil {
 			return artifactReq{}, err
 		}
@@ -297,9 +281,19 @@ type simOutcome struct {
 	Truncated  bool
 }
 
+// simSlots limits previews in progress. Each one reads the metadata of up to many packages, and any
+// signed-in viewer or AI agent can start one.
+var simSlots = make(chan struct{}, 2)
+
 // runSimulation judges recent downloads under a proposed rule, or a proposed quarantine window. It
 // changes nothing, and the UI and AI tools both use it, so they can't disagree.
 func (s *Server) runSimulation(ctx context.Context, pulls []*pulledVersion, code string, proposed rule, window time.Duration, scopeEco string) simOutcome {
+	select {
+	case simSlots <- struct{}{}:
+		defer func() { <-simSlots }()
+	case <-ctx.Done():
+		return simOutcome{}
+	}
 	byPackage := map[string][]*pulledVersion{}
 	var order []string
 	for _, p := range pulls {

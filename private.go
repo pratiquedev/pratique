@@ -37,12 +37,19 @@ func (s *Server) isPrivate(ctx context.Context, eco, name string) (bool, error) 
 // publishAllowed rejects a publish unless the token may publish and the name is reserved. Requiring
 // a reserved name is what stops a publish token from shadowing a public package like lodash.
 func (s *Server) publishAllowed(w http.ResponseWriter, r *http.Request, name string) bool {
-	if !principalOf(r).Publish {
-		http.Error(w, "pratique: publishing needs a token with publish access. An admin can create one at "+s.cfg.PublicURL+"/tokens", http.StatusForbidden)
+	if !s.mayPublish(w, r) {
 		return false
 	}
 	if !s.reserved(name) {
 		http.Error(w, "pratique: "+name+" doesn't match PRATIQUE_RESERVED. Only reserved names can be published, so a private package can't shadow a public one", http.StatusForbidden)
+		return false
+	}
+	return true
+}
+
+func (s *Server) mayPublish(w http.ResponseWriter, r *http.Request) bool {
+	if !principalOf(r).Publish {
+		http.Error(w, "pratique: publishing needs a token with publish access. An admin can create one at "+s.cfg.PublicURL+"/tokens", http.StatusForbidden)
 		return false
 	}
 	return true
@@ -294,6 +301,10 @@ func pypiFileName(file string) string {
 
 // pypiUpload implements the legacy upload API that twine and uv publish use.
 func (s *Server) pypiUpload(w http.ResponseWriter, r *http.Request) {
+	// Before reading anything, or a read token could make the server spool a gigabyte per request.
+	if !s.mayPublish(w, r) {
+		return
+	}
 	r.Body = http.MaxBytesReader(w, r.Body, maxPublishBytes)
 	if err := r.ParseMultipartForm(32 << 20); err != nil {
 		http.Error(w, "pratique: could not read the upload", http.StatusBadRequest)

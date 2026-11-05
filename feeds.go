@@ -42,11 +42,11 @@ func parseBlocklist(feed string, r io.Reader) (map[feedKey][]malEntry, error) {
 		}
 		eco, ok := registryToEco(parts[0])
 		if !ok {
-			return nil, fmt.Errorf("line %d: unknown registry %q", n, parts[0])
+			return nil, fmt.Errorf("line %d: unknown registry", n) // the feed's text isn't repeated: this error is shown in the UI
 		}
 		name := normalizeForEco(eco, parts[1])
 		if !validName(eco, name) {
-			return nil, fmt.Errorf("line %d: invalid package name %q", n, parts[1])
+			return nil, fmt.Errorf("line %d: invalid package name", n)
 		}
 		e := malEntry{ID: feed + ":" + name, Summary: strings.Join(parts[3:], " ")}
 		if parts[2] == "*" {
@@ -69,18 +69,17 @@ func parseOSVFeed(feed string, data []byte) (map[feedKey][]malEntry, error) {
 			Vulns []osvVuln `json:"vulns"`
 		}
 		if err2 := json.Unmarshal(data, &wrapped); err2 != nil {
-			return nil, fmt.Errorf("not OSV JSON: %w", err)
+			return nil, errors.New("not OSV JSON")
 		}
 		list = wrapped.Vulns
 	}
-	ecoOf := map[string]string{"npm": "npm", "PyPI": "pypi", "Packagist": "composer"}
 	out := map[feedKey][]malEntry{}
 	for _, v := range list {
 		if v.Withdrawn != "" {
 			continue
 		}
 		for _, a := range v.Affected {
-			eco, ok := ecoOf[a.Package.Ecosystem]
+			eco, ok := ecoFromOSV[a.Package.Ecosystem]
 			if !ok {
 				continue // other ecosystems aren't handled here
 			}
@@ -137,7 +136,15 @@ func (s *Server) syncCustomFeed(ctx context.Context, feed customFeed) (int, erro
 		return 0, errors.New("invalid URL")
 	}
 	req.Header.Set("User-Agent", "pratique/0.4")
-	resp, err := s.plain.Do(req)
+	// Adding a feed trusts its host, not wherever that host points, which could be an internal address.
+	client := *s.plain
+	client.CheckRedirect = func(next *http.Request, via []*http.Request) error {
+		if len(via) >= 5 || next.URL.Host != via[0].URL.Host {
+			return errors.New("the feed redirects to another host")
+		}
+		return nil
+	}
+	resp, err := client.Do(req)
 	if err != nil {
 		return 0, errors.New("could not reach the feed")
 	}

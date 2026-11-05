@@ -179,6 +179,9 @@ func (p *pkgPolicy) signalsFor(version string, facts versionFacts) []riskSignal 
 				hits = append(hits, inspectRuleLabel(f.Rule)+" ("+f.Path+")")
 			}
 		}
+		if r.Mode == modeBlock && p.uninspected[version] {
+			hits = append(hits, "this release couldn't be inspected, and this rule withholds what it can't check")
+		}
 		if len(hits) > 0 {
 			all = append(all, riskSignal{Code: "suspicious-code", Detail: strings.Join(hits, "; ")})
 		}
@@ -331,43 +334,31 @@ func npmFacts(doc *npmDoc, now time.Time) map[string]versionFacts {
 	publishers := map[string]bool{}
 	prevScripts, prevProvenance, first := false, false, true
 	for _, e := range list {
-		var m struct {
-			Scripts          map[string]string `json:"scripts"`
-			Dependencies     map[string]string `json:"dependencies"`
-			Optional         map[string]string `json:"optionalDependencies"`
-			Peer             map[string]string `json:"peerDependencies"`
-			HasInstallScript bool              `json:"hasInstallScript"`
-			License          json.RawMessage   `json:"license"`
-			NPMUser          struct {
-				Name             string          `json:"name"`
-				TrustedPublisher json.RawMessage `json:"trustedPublisher"`
-			} `json:"_npmUser"`
-			Dist struct {
-				Attestations json.RawMessage `json:"attestations"`
-			} `json:"dist"`
-		}
+		// Field by field, with exact key names. One badly typed value mustn't lose every other fact about
+		// a version, and encoding/json's case-insensitive struct matching would let "SCRIPTS" hide "scripts".
+		var m map[string]json.RawMessage
 		if err := json.Unmarshal(e.raw, &m); err != nil {
+			// Not an object, so the version can't be rewritten or downloaded either.
 			slog.Warn("could not read npm version facts", "version", e.version, "err", err)
 			continue
 		}
-		f := versionFacts{License: npmLicense(m.License), Established: established}
-		for _, deps := range []map[string]string{m.Dependencies, m.Optional, m.Peer} {
-			names := make([]string, 0, len(deps))
-			for name := range deps {
-				names = append(names, name)
-			}
-			sort.Strings(names)
-			for _, name := range names {
-				if remoteDependency(deps[name]) {
-					f.Signals = append(f.Signals, riskSignal{Code: "remote-dependency", Detail: name + " is fetched from " + deps[name]})
-				}
-			}
+		var scriptsDoc, user, dist map[string]json.RawMessage
+		_ = json.Unmarshal(m["scripts"], &scriptsDoc)
+		_ = json.Unmarshal(m["_npmUser"], &user)
+		_ = json.Unmarshal(m["dist"], &dist)
+		var publisher string
+		_ = json.Unmarshal(user["name"], &publisher)
+		f := versionFacts{License: npmLicense(m["license"]), Established: established}
+		for _, field := range []string{"dependencies", "optionalDependencies", "peerDependencies"} {
+			f.Signals = append(f.Signals, remoteDependencySignals(field, m[field])...)
 		}
-		_, pre := m.Scripts["preinstall"]
-		_, ins := m.Scripts["install"]
-		_, post := m.Scripts["postinstall"]
-		scripts := m.HasInstallScript || pre || ins || post
-		provenance := len(m.Dist.Attestations) > 0 && string(m.Dist.Attestations) != "null"
+		_, pre := scriptsDoc["preinstall"]
+		_, ins := scriptsDoc["install"]
+		_, post := scriptsDoc["postinstall"]
+		declared := string(m["hasInstallScript"])
+		scripts := (declared != "" && declared != "false" && declared != "null") || pre || ins || post
+		provenance := len(dist["attestations"]) > 0 && string(dist["attestations"]) != "null"
+		trusted := len(user["trustedPublisher"]) > 0
 		recent := now.Sub(e.at) < signalWindow
 		if scripts {
 			f.Signals = append(f.Signals, riskSignal{Code: "install-script", Detail: "this version runs code during install"})
@@ -377,14 +368,14 @@ func npmFacts(doc *npmDoc, now time.Time) map[string]versionFacts {
 		}
 		// A move to trusted publishing shows up as a new account, but it's a project tightening its
 		// security, with the release tied to its repository instead of a person's token.
-		if recent && m.NPMUser.Name != "" && len(m.NPMUser.TrustedPublisher) == 0 && len(publishers) > 0 && !publishers[m.NPMUser.Name] {
-			f.Signals = append(f.Signals, riskSignal{Code: "new-publisher", Detail: "first release published by " + m.NPMUser.Name})
+		if recent && publisher != "" && !trusted && len(publishers) > 0 && !publishers[publisher] {
+			f.Signals = append(f.Signals, riskSignal{Code: "new-publisher", Detail: "first release published by " + publisher})
 		}
 		if recent && prevProvenance && !provenance {
 			f.Signals = append(f.Signals, riskSignal{Code: "provenance-dropped", Detail: "the previous version had build provenance, and this one doesn't"})
 		}
-		if m.NPMUser.Name != "" {
-			publishers[m.NPMUser.Name] = true
+		if publisher != "" {
+			publishers[publisher] = true
 		}
 		prevScripts, prevProvenance, first = scripts, provenance, false
 		out[e.version] = f
@@ -393,13 +384,50 @@ func npmFacts(doc *npmDoc, now time.Time) map[string]versionFacts {
 }
 
 // remoteDependency recognizes dependency specs npm fetches from outside the registry. Registry specs
-// are version ranges, tags and npm: aliases, none of which contain a slash outside an alias.
+// are version ranges, tags and npm: aliases. Anything with a slash or a colon is treated as remote,
+// which covers forms without a URL, such as gist:11081aaa281 and user/repo.
 func remoteDependency(spec string) bool {
 	spec = strings.TrimSpace(spec)
 	if strings.HasPrefix(spec, "npm:") || strings.HasPrefix(spec, "workspace:") {
 		return false
 	}
-	return strings.Contains(spec, "/") || strings.Contains(spec, "://") || strings.HasPrefix(spec, "file:") || strings.HasPrefix(spec, "git")
+	return strings.ContainsAny(spec, "/:\\")
+}
+
+// remoteDependencySignals reads one dependency list. What can't be read counts as remote, because
+// there's no telling what npm would make of it. Very old packages list names in an array.
+func remoteDependencySignals(field string, raw json.RawMessage) []riskSignal {
+	var out []riskSignal
+	if len(raw) == 0 || string(raw) == "null" {
+		return nil
+	}
+	var names []string
+	if json.Unmarshal(raw, &names) == nil {
+		for _, n := range names {
+			if remoteDependency(n) {
+				out = append(out, riskSignal{Code: "remote-dependency", Detail: "a dependency is fetched from " + n})
+			}
+		}
+		return out
+	}
+	var deps map[string]json.RawMessage
+	if err := json.Unmarshal(raw, &deps); err != nil {
+		return []riskSignal{{Code: "remote-dependency", Detail: "the " + field + " list can't be read"}}
+	}
+	sorted := make([]string, 0, len(deps))
+	for name := range deps {
+		sorted = append(sorted, name)
+	}
+	sort.Strings(sorted)
+	for _, name := range sorted {
+		var spec string
+		if err := json.Unmarshal(deps[name], &spec); err != nil {
+			out = append(out, riskSignal{Code: "remote-dependency", Detail: "the version of " + name + " can't be read"})
+		} else if remoteDependency(spec) {
+			out = append(out, riskSignal{Code: "remote-dependency", Detail: name + " is fetched from " + spec})
+		}
+	}
+	return out
 }
 
 // npmLicense reads the modern string form and the legacy {"type": ...} form.

@@ -129,8 +129,14 @@ decision, and a test fails if the tool list changes.
 
 - Registries often delete malware before Pratique sees it, so the quarantine does most of the
   work during an attack, and the malware rule mostly covers the gap until the deletion.
-- Someone with database write access can still remove the newest audit events, or clear every hash
-  so the log looks older than the chain. Only an anchor published outside the server can prove that.
+- Someone with database write access can still remove the newest audit events. Only an anchor
+  published outside the server can prove that, so up to a day of events since the last one can go
+  unnoticed.
+- npm signals read the registry's metadata, not the package.json inside the tarball, and a forged
+  publish can make those differ. Inspection reads the tarball and flags risky install commands, and
+  the release diff shows the real file, but a plain install script hidden this way raises no signal.
+- Backdating is only detected against the last listing Pratique read, so a package nobody has asked
+  about for longer than its quarantine has less protection on that first read.
 - The cache only grows. Unreferenced files are cleaned up, but there's no eviction by age yet.
 - Login throttling is per instance, so its limit multiplies with the number of replicas.
 - Composer has weaker integrity than npm and Python. Packagist publishes no file hashes, so the

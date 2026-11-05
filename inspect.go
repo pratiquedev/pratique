@@ -33,6 +33,7 @@ const (
 	maxInspectEntries = 20000
 	maxInspectTotal   = 512 << 20 // uncompressed bytes read from one archive, across all entries
 	maxInspectFile    = 2 << 20   // bytes of each file that are scanned
+	maxEntryName      = 4096      // a longer entry name makes the archive uninspectable
 	maxSnippet        = 160
 	inspectBatch      = 40
 	inspectBudget     = 25 * time.Second // of each run, so the next one isn't left waiting
@@ -114,10 +115,14 @@ func walkArchive(file, spool string, visit func(name string, size int64, r io.Re
 	lower := strings.ToLower(file)
 	budget := int64(maxInspectTotal)
 	entries := 0
-	check := func() error {
+	check := func(name string) error {
 		entries++
 		if entries > maxInspectEntries {
 			return fmt.Errorf("%w: too many files in the archive", errInspectSkipped)
+		}
+		// Names are kept for the whole walk, and a small archive can hold thousands of huge ones.
+		if len(name) > maxEntryName {
+			return fmt.Errorf("%w: an entry name is too long", errInspectOdd)
 		}
 		if budget <= 0 {
 			return fmt.Errorf("%w: the archive is too large once uncompressed", errInspectSkipped)
@@ -145,11 +150,14 @@ func walkArchive(file, spool string, visit func(name string, size int64, r io.Re
 			if err != nil {
 				return err
 			}
-			if hdr.Typeflag != tar.TypeReg {
-				continue
-			}
-			if err := check(); err != nil {
+			if err := check(hdr.Name); err != nil {
 				return err
+			}
+			// Everything else is treated as a file, because that's what unpackers do with types such as
+			// contiguous files, so an unusual type can't hide content from inspection.
+			switch hdr.Typeflag {
+			case tar.TypeDir, tar.TypeSymlink, tar.TypeLink, tar.TypeChar, tar.TypeBlock, tar.TypeFifo, tar.TypeXGlobalHeader:
+				continue
 			}
 			// Skipping an entry still decompresses it, so its whole size counts, read or not.
 			if hdr.Size > budget {
@@ -167,15 +175,17 @@ func walkArchive(file, spool string, visit func(name string, size int64, r io.Re
 		}
 		defer zr.Close()
 		for _, f := range zr.File {
-			if !f.Mode().IsRegular() || strings.HasSuffix(f.Name, "/") {
+			// Mode bits aren't a reason to skip: installers extract these entries as ordinary files.
+			if strings.HasSuffix(f.Name, "/") {
 				continue
 			}
-			if err := check(); err != nil {
+			if err := check(f.Name); err != nil {
 				return err
 			}
 			rc, err := f.Open()
 			if err != nil {
-				continue // an unsupported compression method for one entry shouldn't sink the rest
+				// Python can read compression Go can't, so skipping just this entry could hide its code.
+				return fmt.Errorf("%w: an entry can't be read", errInspectOdd)
 			}
 			lr := &io.LimitedReader{R: rc, N: budget}
 			err = visit(f.Name, int64(f.UncompressedSize64), lr)
@@ -407,15 +417,18 @@ func (s *Server) enqueueHeld(ctx context.Context, eco, name string, held map[str
 // runInspections drains a batch of the queue. It goes around policy on purpose: inspecting a held
 // release means downloading it, and it's never offered to a client because of that.
 func (s *Server) runInspections(ctx context.Context) error {
-	rows, err := s.db.QueryContext(ctx, `SELECT eco, name, version FROM inspections WHERE status='queued' ORDER BY queued_at LIMIT ?`, inspectBatch)
+	rows, err := s.db.QueryContext(ctx, `SELECT eco, name, version, attempts FROM inspections WHERE status='queued' ORDER BY queued_at LIMIT ?`, inspectBatch)
 	if err != nil {
 		return err
 	}
-	type item struct{ eco, name, version string }
+	type item struct {
+		eco, name, version string
+		attempts           int
+	}
 	var batch []item
 	for rows.Next() {
 		var it item
-		if err := rows.Scan(&it.eco, &it.name, &it.version); err != nil {
+		if err := rows.Scan(&it.eco, &it.name, &it.version, &it.attempts); err != nil {
 			rows.Close()
 			return err
 		}
@@ -430,13 +443,25 @@ func (s *Server) runInspections(ctx context.Context) error {
 		if time.Now().After(deadline) {
 			break
 		}
+		// Counted before the work, so a release that takes the whole process down can't do it forever.
+		if it.attempts >= inspectAttempts {
+			if _, err := s.db.ExecContext(ctx, `UPDATE inspections SET status='failed', error=? WHERE eco=? AND name=? AND version=?`,
+				"the inspection never finished", it.eco, it.name, it.version); err != nil {
+				return err
+			}
+			continue
+		}
+		if _, err := s.db.ExecContext(ctx, `UPDATE inspections SET attempts=attempts+1 WHERE eco=? AND name=? AND version=?`, it.eco, it.name, it.version); err != nil {
+			return err
+		}
 		if err := s.inspectRelease(ctx, it.eco, it.name, it.version); err != nil {
 			if ctx.Err() != nil {
+				// A shutdown isn't this release's fault, so it doesn't use up an attempt.
+				_, _ = s.db.ExecContext(context.WithoutCancel(ctx), `UPDATE inspections SET attempts=attempts-1 WHERE eco=? AND name=? AND version=?`, it.eco, it.name, it.version)
 				return ctx.Err()
 			}
 			slog.Warn("inspection failed", "eco", it.eco, "name", it.name, "version", it.version, "err", err)
-			_, dbErr := s.db.ExecContext(ctx, `UPDATE inspections SET attempts=attempts+1,
-				status=CASE WHEN attempts+1>=? THEN 'failed' ELSE status END, error=? WHERE eco=? AND name=? AND version=?`,
+			_, dbErr := s.db.ExecContext(ctx, `UPDATE inspections SET status=CASE WHEN attempts>=? THEN 'failed' ELSE status END, error=? WHERE eco=? AND name=? AND version=?`,
 				inspectAttempts, publicInspectError(err), it.eco, it.name, it.version)
 			if dbErr != nil {
 				return dbErr
@@ -450,13 +475,19 @@ func publicInspectError(err error) string {
 	if errors.Is(err, errReportedMalware) {
 		return "this release is reported as malware, so it wasn't downloaded"
 	}
+	if errors.Is(err, errInspectOdd) {
+		return "the package has entries that can't be read here, so it wasn't inspected"
+	}
 	if errors.Is(err, errInspectSkipped) {
 		return "the package is too large to inspect"
 	}
 	return "the package could not be read"
 }
 
-var errInspectSkipped = errors.New("too large to inspect")
+var (
+	errInspectSkipped = errors.New("too large to inspect")
+	errInspectOdd     = fmt.Errorf("%w: unusual archive", errInspectSkipped)
+)
 
 // errReportedMalware stops inspection fetching a version a threat feed has reported. Reading it could
 // tell us nothing we don't already know, and known malware shouldn't be pulled onto this server.
@@ -558,16 +589,20 @@ func (s *Server) inspectRelease(ctx context.Context, eco, name, version string) 
 	if err != nil {
 		return err
 	}
-	var high []string
+	var high, labels []string
 	for _, f := range fresh {
 		if f.Severity == "high" && !alerted[f.Rule+"\x00"+f.Path] {
 			high = append(high, inspectRuleLabel(f.Rule)+" in "+f.Path)
+			if label := inspectRuleLabel(f.Rule); !slices.Contains(labels, label) {
+				labels = append(labels, label)
+			}
 		}
 	}
 	if len(high) > 0 {
 		detail := fmt.Sprintf("release inspection found: %s", strings.Join(high, "; "))
 		s.logEvent(ctx, event{Actor: "system", Eco: eco, Name: name, Version: version, Action: "flagged", Rule: "suspicious-code", Detail: detail})
-		s.notify(fmt.Sprintf("Pratique flagged %s@%s", name, version), detail+"\n"+s.cfg.PublicURL+"/diff/"+eco+"/"+name+"?to="+version)
+		// Only fixed words here: file names are chosen by the package's author.
+		s.notify(fmt.Sprintf("Pratique flagged %s@%s", name, version), "release inspection found: "+strings.Join(labels, "; ")+"\n"+s.cfg.PublicURL+"/diff/"+eco+"/"+name+"?to="+version)
 	}
 	return nil
 }
@@ -602,9 +637,12 @@ func (s *Server) fetchForInspection(ctx context.Context, a artifactReq) (string,
 		return "", errors.New("the metadata points at an unexpected host")
 	}
 	var sum, pinned string
-	err := s.db.QueryRowContext(ctx, `SELECT sha256, declared FROM artifacts WHERE eco=? AND name=? AND file=?`, a.Eco, a.Name, a.File).Scan(&sum, &pinned)
+	var size int64
+	err := s.db.QueryRowContext(ctx, `SELECT sha256, declared, size FROM artifacts WHERE eco=? AND name=? AND file=?`, a.Eco, a.Name, a.File).Scan(&sum, &pinned, &size)
 	switch {
 	case errors.Is(err, sql.ErrNoRows):
+		// A registry only sometimes states a size, so the limit is enforced on the download itself.
+		a.MaxBytes = maxInspectArchive
 		sum, err = s.download(ctx, a)
 		if errors.Is(err, errHashMismatch) {
 			s.openIncident(ctx, "hash-mismatch", a.Eco, a.Name, a.Version, a.File+": "+err.Error())
@@ -615,6 +653,8 @@ func (s *Server) fetchForInspection(ctx context.Context, a artifactReq) (string,
 	case pinned != a.Declared:
 		s.openIncident(ctx, "hash-changed", a.Eco, a.Name, a.Version, fmt.Sprintf("%s: pinned %s, registry now says %s", a.File, pinned, a.Declared))
 		return "", errors.New("the registry changed the hash of a published file")
+	case size > maxInspectArchive:
+		return "", errInspectSkipped
 	}
 	return sum, nil
 }
@@ -672,23 +712,29 @@ func (s *Server) scanVersion(ctx context.Context, eco, name, version string, rep
 
 // inspectionsFor returns each inspected version's new findings, for policy and the UI. A queued
 // release counts too, because one being looked at again keeps its findings until the new result is in,
-// so a blocking rule doesn't lapse meanwhile.
-func (s *Server) inspectionsFor(ctx context.Context, eco, name string) (map[string][]finding, error) {
-	rows, err := s.db.QueryContext(ctx, `SELECT version, new_findings FROM inspections WHERE eco=? AND name=? AND status IN ('done','queued')`, eco, name)
+// so a blocking rule doesn't lapse meanwhile. It also returns the versions that couldn't be inspected,
+// which a blocking rule withholds, so padding an archive past a limit can't get a release through.
+func (s *Server) inspectionsFor(ctx context.Context, eco, name string) (map[string][]finding, map[string]bool, error) {
+	rows, err := s.db.QueryContext(ctx, `SELECT version, status, new_findings FROM inspections WHERE eco=? AND name=?`, eco, name)
 	if err != nil {
-		return nil, err
+		return nil, nil, err
 	}
 	defer rows.Close()
 	out := map[string][]finding{}
+	uninspected := map[string]bool{}
 	for rows.Next() {
-		var v, body string
-		if err := rows.Scan(&v, &body); err != nil {
-			return nil, err
+		var v, status, body string
+		if err := rows.Scan(&v, &status, &body); err != nil {
+			return nil, nil, err
+		}
+		if status == "skipped" || status == "failed" {
+			uninspected[v] = true
+			continue
 		}
 		var list []finding
 		if json.Unmarshal([]byte(body), &list) == nil && len(list) > 0 {
 			out[v] = list
 		}
 	}
-	return out, rows.Err()
+	return out, uninspected, rows.Err()
 }

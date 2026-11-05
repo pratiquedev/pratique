@@ -169,15 +169,31 @@ type pkgPolicy struct {
 	typosquatOf string
 	overrides   map[string]override
 	findings    map[string][]finding
+	uninspected map[string]bool
+}
+
+// aiHold reports whether an override is a hold placed by an AI agent, and not a person's decision.
+func (o override) aiHold() bool {
+	return strings.HasPrefix(o.Actor, botPrefix) && strings.HasPrefix(o.Reason, aiHoldPrefix)
 }
 
 func (s *Server) reserved(name string) bool {
 	for _, p := range s.cfg.Reserved {
-		if ok, _ := path.Match(strings.ToLower(p), strings.ToLower(name)); ok {
+		if reservedMatch(p, name) {
 			return true
 		}
 	}
 	return false
+}
+
+// reservedMatch also compares in Python's normalized form, since that's the only form Python names
+// arrive in, so acme_* covers acme-core. An npm name can match that way too, which errs towards local.
+func reservedMatch(pattern, name string) bool {
+	if ok, _ := path.Match(strings.ToLower(pattern), strings.ToLower(name)); ok {
+		return true
+	}
+	ok, _ := path.Match(normalizePyPI(pattern), normalizePyPI(name))
+	return ok
 }
 
 func (s *Server) policyFor(ctx context.Context, eco, name string) (*pkgPolicy, error) {
@@ -206,11 +222,11 @@ func (s *Server) policyFor(ctx context.Context, eco, name string) (*pkgPolicy, e
 		return nil, err
 	}
 	data.Malware = append(slices.Clip(data.Malware), custom...)
-	findings, err := s.inspectionsFor(ctx, eco, name)
+	findings, uninspected, err := s.inspectionsFor(ctx, eco, name)
 	if err != nil {
 		return nil, err
 	}
-	p := &pkgPolicy{s: s, quarantine: q, mal: data.Malware, vulns: data.Vulns, rules: rules, overrides: m, findings: findings}
+	p := &pkgPolicy{s: s, quarantine: q, mal: data.Malware, vulns: data.Vulns, rules: rules, overrides: m, findings: findings, uninspected: uninspected}
 	if rules["typosquat"].Mode != modeOff {
 		p.typosquatOf = typosquatTarget(eco, name)
 	}
@@ -222,7 +238,8 @@ func (p *pkgPolicy) check(version string, published time.Time, facts versionFact
 	signals := p.signalsFor(version, facts)
 	exact, hasExact := p.overrides[version]
 	wild, hasWild := p.overrides["*"]
-	if hasExact && exact.Action == "block" {
+	// A person's whole-package allow outranks an AI hold, because an AI can't override a person.
+	if hasExact && exact.Action == "block" && !(exact.aiHold() && hasWild && wild.Action == "allow") {
 		return verdict{Rule: "override", Reason: "blocked by " + exact.Actor + ": " + exact.Reason}
 	}
 	if hasWild && wild.Action == "block" {
@@ -352,6 +369,12 @@ func (s *Server) intel(ctx context.Context, eco, name string, force bool) (intel
 	if s.cfg.Managed != nil && s.cfg.Managed.OSVDisabled {
 		return intelData{}, nil
 	}
+	// An internal name is never sent outside, and public reports about that name aren't about this package.
+	if private, err := s.isPrivate(ctx, eco, name); err != nil {
+		return intelData{}, err
+	} else if private {
+		return intelData{}, nil
+	}
 	var body []byte
 	var fetched int64
 	err := s.db.QueryRowContext(ctx, `SELECT body, fetched_at FROM intel WHERE eco=? AND name=?`, eco, name).Scan(&body, &fetched)
@@ -412,6 +435,8 @@ type osvVuln struct {
 		Severity string   `json:"severity"`
 	} `json:"database_specific"`
 }
+
+var ecoFromOSV = map[string]string{"npm": "npm", "PyPI": "pypi", "Packagist": "composer"}
 
 func osvEcosystem(eco string) string {
 	switch eco {
@@ -506,8 +531,11 @@ func malwareEntry(v osvVuln, name, ecosystem string) (malEntry, bool) {
 func affectedEntry(v osvVuln, name, ecosystem string) (malEntry, bool) {
 	e := malEntry{ID: v.ID, Summary: v.Summary}
 	found := false
+	eco := ecoFromOSV[ecosystem]
+	want := normalizeForEco(eco, name)
 	for _, a := range v.Affected {
-		if a.Package.Ecosystem != ecosystem || !strings.EqualFold(a.Package.Name, name) {
+		// A record may spell a Python name as it was published, such as Evil_Pkg for evil-pkg.
+		if a.Package.Ecosystem != ecosystem || !strings.EqualFold(normalizeForEco(eco, a.Package.Name), want) {
 			continue
 		}
 		found = true

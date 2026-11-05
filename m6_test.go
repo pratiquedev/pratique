@@ -44,11 +44,15 @@ func TestExampleConfigIsValid(t *testing.T) {
 	cleanConfigEnv(t)
 	t.Setenv("OIDC_CLIENT_SECRET", "secret-from-the-environment")
 	t.Setenv("PRATIQUE_CI_TOKEN", "ci-token-0123456789")
+	t.Setenv("INTEL_KEY", "feed-key")
+	t.Setenv("DATABASE_URL", "")
 	f, m, err := parseConfigFile("pratique.example.yaml")
 	if err != nil {
 		t.Fatal(err)
 	}
-	applyConfigToEnv(f)
+	if err := applyConfigToEnv(f); err != nil {
+		t.Fatal(err)
+	}
 	c, err := configFromEnv()
 	if err != nil {
 		t.Fatal(err)

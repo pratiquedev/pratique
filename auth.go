@@ -227,12 +227,20 @@ func (s *Server) emailAllowed(email string) bool {
 func (s *Server) currentUser(r *http.Request) (principal, bool) {
 	// Scripts authenticate on each request. A token that doesn't match still falls through to the
 	// cookie, because browsers keep resending old Basic credentials for an address.
-	if tok := requestToken(r); tok != "" && tokenEqual(tok, s.cfg.AdminToken) {
+	// Guesses here share the login form's limit, or they'd be a way around it.
+	tok, ip := requestToken(r), s.clientIP(r)
+	if tok != "" && !s.limiter.blocked(ip, s.now()) && tokenEqual(tok, s.cfg.AdminToken) {
 		return s.userFor(adminActor)
+	}
+	failed := func() (principal, bool) {
+		if tok != "" {
+			s.limiter.fail(ip, s.now())
+		}
+		return principal{}, false
 	}
 	c, err := r.Cookie(sessionCookie)
 	if err != nil {
-		return principal{}, false
+		return failed()
 	}
 	var email string
 	err = s.db.QueryRowContext(r.Context(), `SELECT email FROM sessions WHERE hash=? AND expires_at>?`,
@@ -241,7 +249,7 @@ func (s *Server) currentUser(r *http.Request) (principal, bool) {
 		if !errors.Is(err, sql.ErrNoRows) {
 			slog.Error("session lookup failed", "err", err)
 		}
-		return principal{}, false
+		return failed()
 	}
 	return s.userFor(email)
 }

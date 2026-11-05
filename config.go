@@ -155,6 +155,26 @@ func parseHold(v string) (time.Duration, error) {
 	return d, nil
 }
 
+var configVar = regexp.MustCompile(`\$\{([A-Za-z_][A-Za-z0-9_]*)\}`)
+
+// expandVars fills in ${VAR} and leaves any other $ alone, because passwords can contain one. A
+// variable that isn't set is an error: a typo mustn't quietly turn a token or a setting off.
+func expandVars(value string) (string, error) {
+	var missing string
+	out := configVar.ReplaceAllStringFunc(value, func(m string) string {
+		name := configVar.FindStringSubmatch(m)[1]
+		v, ok := os.LookupEnv(name)
+		if !ok && missing == "" {
+			missing = name
+		}
+		return v
+	})
+	if missing != "" {
+		return "", fmt.Errorf("the environment variable %s isn't set. Set it, or remove the setting that uses it", missing)
+	}
+	return out, nil
+}
+
 // parseConfigFile reads and validates a file, expanding ${VAR} in values, so secrets can stay out of
 // it. Expansion runs on values, after parsing, so a variable's contents can't change the structure.
 func parseConfigFile(path string) (*fileConfig, *managedSettings, error) {
@@ -250,7 +270,9 @@ func parseConfigFile(path string) (*fileConfig, *managedSettings, error) {
 	}
 	seenFeeds := map[string]bool{}
 	for i, c := range f.ThreatFeeds.Custom {
-		c.URL = os.ExpandEnv(c.URL)
+		if c.URL, err = expandVars(c.URL); err != nil {
+			return nil, nil, fmt.Errorf("threat_feeds.custom[%d]: %w", i, err)
+		}
 		if !feedNameRe.MatchString(c.Name) || seenFeeds[c.Name] {
 			return nil, nil, fmt.Errorf("threat_feeds.custom[%d]: name must be unique, with letters, numbers and dashes", i)
 		}
@@ -271,7 +293,26 @@ func parseConfigFile(path string) (*fileConfig, *managedSettings, error) {
 
 // applyConfigToEnv feeds server settings through the same code and validation as environment
 // variables. A variable that's already set wins, so one deployment can override a shared file.
-func applyConfigToEnv(f *fileConfig) {
+func applyConfigToEnv(f *fileConfig) error {
+	var failed error
+	// Lists are expanded one item at a time, so a comma in a variable can't add an item to the list.
+	list := func(key string, items []string) string {
+		if os.Getenv(key) != "" {
+			return ""
+		}
+		out := make([]string, 0, len(items))
+		for _, item := range items {
+			v, err := expandVars(item)
+			if err == nil && strings.Contains(v, ",") {
+				err = errors.New("a value in a list can't contain a comma")
+			}
+			if err != nil && failed == nil {
+				failed = fmt.Errorf("%s: %w", key, err)
+			}
+			out = append(out, v)
+		}
+		return strings.Join(out, ",")
+	}
 	boolText := func(b *bool) string {
 		if b == nil {
 			return ""
@@ -284,46 +325,59 @@ func applyConfigToEnv(f *fileConfig) {
 	}
 	sort.Strings(tokens)
 	for key, value := range map[string]string{
-		"PRATIQUE_LISTEN":              f.Server.Listen,
-		"PRATIQUE_PUBLIC_URL":          f.Server.PublicURL,
-		"PRATIQUE_DATA":                f.Server.DataDir,
-		"PRATIQUE_TRUST_PROXY":         boolText(f.Server.TrustProxy),
-		"PRATIQUE_ADMIN_TOKEN":         f.Server.AdminToken,
-		"PRATIQUE_AUDIT_KEY":           f.Server.AuditKey,
-		"PRATIQUE_METRICS_TOKEN":       f.Server.MetricsToken,
-		"PRATIQUE_WEBHOOK_URL":         f.Server.WebhookURL,
-		"PRATIQUE_OIDC_ISSUER":         f.SSO.Issuer,
-		"PRATIQUE_OIDC_CLIENT_ID":      f.SSO.ClientID,
-		"PRATIQUE_OIDC_CLIENT_SECRET":  f.SSO.ClientSecret,
-		"PRATIQUE_OIDC_ALLOWED":        strings.Join(f.SSO.Allowed, ","),
-		"PRATIQUE_ADMINS":              strings.Join(f.SSO.Admins, ","),
-		"PRATIQUE_OIDC_TRUST_EMAIL":    boolText(f.SSO.TrustEmail),
-		"PRATIQUE_DATABASE_URL":        f.Storage.DatabaseURL,
-		"PRATIQUE_S3_BUCKET":           f.Storage.S3.Bucket,
-		"PRATIQUE_S3_ENDPOINT":         f.Storage.S3.Endpoint,
-		"PRATIQUE_S3_REGION":           f.Storage.S3.Region,
-		"PRATIQUE_S3_PREFIX":           f.Storage.S3.Prefix,
-		"PRATIQUE_S3_ACCESS_KEY":       f.Storage.S3.AccessKey,
-		"PRATIQUE_S3_SECRET_KEY":       f.Storage.S3.SecretKey,
-		"PRATIQUE_S3_INSECURE":         boolText(f.Storage.S3.Insecure),
-		"PRATIQUE_NPM_UPSTREAM":        f.Upstreams.NPM,
-		"PRATIQUE_PYPI_UPSTREAM":       f.Upstreams.PyPI,
-		"PRATIQUE_PYPI_FILES":          f.Upstreams.PyPIFiles,
-		"PRATIQUE_PACKAGIST_URL":       f.Upstreams.Packagist,
-		"PRATIQUE_PACKAGIST_API":       f.Upstreams.PackagistAPI,
-		"PRATIQUE_COMPOSER_DIST_HOSTS": strings.Join(f.Upstreams.ComposerDistHosts, ","),
-		"PRATIQUE_REQUIRE_TOKENS":      boolText(f.Access.RequireTokens),
-		"PRATIQUE_RESERVED":            strings.Join(f.Access.Reserved, ","),
-		"PRATIQUE_CLIENT_TOKENS":       strings.Join(tokens, ","),
-		"PRATIQUE_QUARANTINE":          holdAsGoDuration(f.Quarantine.Default),
-		"PRATIQUE_OSV_URL":             f.ThreatFeeds.OSV.URL,
-		"PRATIQUE_OSV_FEED_URL":        f.ThreatFeeds.OSV.FeedURL,
+		"PRATIQUE_LISTEN":             f.Server.Listen,
+		"PRATIQUE_PUBLIC_URL":         f.Server.PublicURL,
+		"PRATIQUE_DATA":               f.Server.DataDir,
+		"PRATIQUE_TRUST_PROXY":        boolText(f.Server.TrustProxy),
+		"PRATIQUE_ADMIN_TOKEN":        f.Server.AdminToken,
+		"PRATIQUE_AUDIT_KEY":          f.Server.AuditKey,
+		"PRATIQUE_METRICS_TOKEN":      f.Server.MetricsToken,
+		"PRATIQUE_WEBHOOK_URL":        f.Server.WebhookURL,
+		"PRATIQUE_OIDC_ISSUER":        f.SSO.Issuer,
+		"PRATIQUE_OIDC_CLIENT_ID":     f.SSO.ClientID,
+		"PRATIQUE_OIDC_CLIENT_SECRET": f.SSO.ClientSecret,
+		"PRATIQUE_OIDC_TRUST_EMAIL":   boolText(f.SSO.TrustEmail),
+		"PRATIQUE_DATABASE_URL":       f.Storage.DatabaseURL,
+		"PRATIQUE_S3_BUCKET":          f.Storage.S3.Bucket,
+		"PRATIQUE_S3_ENDPOINT":        f.Storage.S3.Endpoint,
+		"PRATIQUE_S3_REGION":          f.Storage.S3.Region,
+		"PRATIQUE_S3_PREFIX":          f.Storage.S3.Prefix,
+		"PRATIQUE_S3_ACCESS_KEY":      f.Storage.S3.AccessKey,
+		"PRATIQUE_S3_SECRET_KEY":      f.Storage.S3.SecretKey,
+		"PRATIQUE_S3_INSECURE":        boolText(f.Storage.S3.Insecure),
+		"PRATIQUE_NPM_UPSTREAM":       f.Upstreams.NPM,
+		"PRATIQUE_PYPI_UPSTREAM":      f.Upstreams.PyPI,
+		"PRATIQUE_PYPI_FILES":         f.Upstreams.PyPIFiles,
+		"PRATIQUE_PACKAGIST_URL":      f.Upstreams.Packagist,
+		"PRATIQUE_PACKAGIST_API":      f.Upstreams.PackagistAPI,
+		"PRATIQUE_REQUIRE_TOKENS":     boolText(f.Access.RequireTokens),
+		"PRATIQUE_QUARANTINE":         holdAsGoDuration(f.Quarantine.Default),
+		"PRATIQUE_OSV_URL":            f.ThreatFeeds.OSV.URL,
+		"PRATIQUE_OSV_FEED_URL":       f.ThreatFeeds.OSV.FeedURL,
 	} {
-		value = os.ExpandEnv(value)
-		if value != "" && os.Getenv(key) == "" {
+		if os.Getenv(key) != "" {
+			continue
+		}
+		value, err := expandVars(value)
+		if err != nil {
+			return fmt.Errorf("%s: %w", key, err)
+		}
+		if value != "" {
 			os.Setenv(key, value)
 		}
 	}
+	for key, value := range map[string]string{
+		"PRATIQUE_OIDC_ALLOWED":        list("PRATIQUE_OIDC_ALLOWED", f.SSO.Allowed),
+		"PRATIQUE_ADMINS":              list("PRATIQUE_ADMINS", f.SSO.Admins),
+		"PRATIQUE_COMPOSER_DIST_HOSTS": list("PRATIQUE_COMPOSER_DIST_HOSTS", f.Upstreams.ComposerDistHosts),
+		"PRATIQUE_RESERVED":            list("PRATIQUE_RESERVED", f.Access.Reserved),
+		"PRATIQUE_CLIENT_TOKENS":       list("PRATIQUE_CLIENT_TOKENS", tokens),
+	} {
+		if value != "" {
+			os.Setenv(key, value)
+		}
+	}
+	return failed
 }
 
 func holdAsGoDuration(v string) string {
@@ -349,7 +403,9 @@ func loadConfigFile(path string) (*managedSettings, error) {
 	if err != nil {
 		return nil, err
 	}
-	applyConfigToEnv(f)
+	if err := applyConfigToEnv(f); err != nil {
+		return nil, err
+	}
 	return m, nil
 }
 
@@ -398,7 +454,9 @@ func runConfig(args []string) error {
 		if err != nil {
 			return err
 		}
-		applyConfigToEnv(f)
+		if err := applyConfigToEnv(f); err != nil {
+			return err
+		}
 		if _, err := configFromEnv(); err != nil {
 			return err
 		}

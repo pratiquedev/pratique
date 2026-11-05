@@ -40,8 +40,10 @@ version, when, and from what address, and you can filter it and export it as CSV
 as an admin by choosing **A bot or CI system**, so records name the system rather than whoever made
 the token. Tokens set in the config file count as bots too.
 
-Without a token, a client on a local address shows as `anonymous`. Set `access.require_tokens: true`
-to rule that out. Only files clients actually received count, so resolving a dependency doesn't.
+Anonymous access is only on for a server that's entirely local: a loopback listener, a local public
+URL and no trusted proxy. Otherwise every client needs a token. A local client without one shows as
+`anonymous`, and `access.require_tokens: true` rules that out. Only files clients actually received
+count, so resolving a dependency or sending a HEAD request doesn't.
 
 ## Threat feeds
 
@@ -91,11 +93,14 @@ established package, only the first release containing it is flagged. Young pack
 check, because that's where a malicious package's second release could hide behind its first.
 
 A high-severity finding alerts your webhook. The **Suspicious code** rule starts on warn, and blocking
-with it refuses flagged versions. Treat a flag as a reason to look, not as proof, and treat a clean
+with it refuses flagged versions. It also withholds any release that couldn't be inspected, because
+otherwise padding an archive past a limit would get it through. So a large package needs an exception
+in block mode, and one that failed because a registry was down stays withheld until someone decides.
+Treat a flag as a reason to look, not as proof, and treat a clean
 result as "nothing found", not "safe". It has only been tested against samples written for the purpose,
 because registries remove real malware quickly, so how much it would catch in practice isn't proven.
 
-Limits: inspected releases stay in the cache, so storage grows with what clients request. Archives over 256 MB are skipped, prereleases aren't inspected unless requested, and each
+Limits: inspected releases stay in the cache, so storage grows with what clients request. Archives are skipped if they're over 256 MB, hold over 20,000 entries, unpack to over 512 MB, or have entries that can't be read here, such as names over 4 KB or compression Go doesn't support. Prereleases aren't inspected unless requested, and each
 release gets one file inspected, a universal wheel or else the source archive.
 
 ## Compare releases
@@ -158,6 +163,8 @@ delay, so holds are limited:
 - Up to 14 days at a time, and 30 days in total.
 - At most 20 active holds per agent.
 - Never over a decision a person or the config file has made, including for a whole package.
+- Once per version. A hold that was lifted or has ended can't be placed again, so a person's decision stays.
+- A person's allow for the whole package outranks a running hold.
 
 Holds alert your webhook and appear under **Blocked and allowed**. Lift one with **Remove** on the
 package's page, or allow the version, which replaces the hold.
@@ -301,13 +308,19 @@ What it can and can't prove:
 | Change made with database access | Without the key | Detected by |
 |---|---|---|
 | Editing, inserting or removing an event | Can't re-sign the chain | `--public-key` |
-| Removing the newest events | Chain still looks valid | `--anchor` |
-| Clearing every hash, so the log looks older than the chain | Passes with a warning | `--anchor` |
+| Removing the newest events | Chain still looks valid | `--anchor`, back to when that head was published |
+| Adding unchained events, or clearing every hash so the log looks older than the chain | Fails, unless you pass `--allow-legacy` | Always |
+
+A server that ran before the chain existed has old events that can't be checked, so it needs
+`--allow-legacy`. Those events could have been added or changed, so with that flag only `--anchor` can
+show that the chain itself is intact.
 
 An anchor is the chain's head at a point in time. With `PRATIQUE_WEBHOOK_URL` set, Pratique posts one
-daily, so keep those messages somewhere the database's admins can't change. Without anchors, a
-warning about events "not protected by the chain" on a server that never ran an older version means
-the log was probably tampered with.
+daily, so keep those messages somewhere the database's admins can't change. Anything newer than the
+latest anchor can be removed without being detected, so that's up to a day of events, which could be
+the record of an intrusion. If that matters, ship the log to another system as it's written. On a
+server that never ran an older version, events "not protected by the chain" mean the log was probably
+tampered with.
 
 Someone who has the signing key, such as a person with access to the running server, can forge
 events going forward. So this protects past records from database access, and doesn't protect

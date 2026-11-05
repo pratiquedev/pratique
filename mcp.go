@@ -151,7 +151,7 @@ func (s *Server) mcpServer(p principal) *mcp.Server {
 	mcp.AddTool(server, &mcp.Tool{Name: "get_release", Annotations: readOnly,
 		Description: "One release: Pratique's decision and why, inspection findings, threat reports, warnings, and earlier assessments."},
 		func(ctx context.Context, _ *mcp.CallToolRequest, in mcpReleaseArgs) (*mcp.CallToolResult, any, error) {
-			out, err := s.mcpRelease(ctx, in)
+			out, err := s.mcpRelease(ctx, p, in)
 			if err != nil {
 				return nil, nil, err
 			}
@@ -276,6 +276,10 @@ func (s *Server) triageQueue(ctx context.Context, actor string, includeAssessed 
 		if seen[key] || len(out) >= maxQueueItems || (mine[key] && !includeAssessed) {
 			return
 		}
+		// An agent can't read internal packages, so it doesn't get to learn their names here either.
+		if private, err := s.isPrivate(ctx, eco, name); err != nil || private {
+			return
+		}
 		seen[key] = true
 		out = append(out, triageItem{kind, ecoYAML(eco), name, version, why, mine[key]})
 	}
@@ -352,7 +356,7 @@ func (s *Server) triageQueue(ctx context.Context, actor string, includeAssessed 
 	return out, nil
 }
 
-func (s *Server) mcpRelease(ctx context.Context, in mcpReleaseArgs) (map[string]any, error) {
+func (s *Server) mcpRelease(ctx context.Context, p principal, in mcpReleaseArgs) (map[string]any, error) {
 	eco, name, err := s.mcpPackage(ctx, in.Registry, in.Name)
 	if err != nil {
 		return nil, err
@@ -381,13 +385,22 @@ func (s *Server) mcpRelease(ctx context.Context, in mcpReleaseArgs) (map[string]
 			reports = append(reports, "vulnerability ("+strings.ToLower(m.Severity)+"): "+m.ID+" "+m.Summary)
 		}
 	}
+	// Who approved something is identifying, so it needs the same permission as who pulled it.
+	reason := v.Reason
+	if !p.WhoPulled {
+		for _, o := range pol.overrides {
+			if strings.Contains(o.Actor, "@") {
+				reason = strings.ReplaceAll(reason, o.Actor, "a person")
+			}
+		}
+	}
 	warnings := []map[string]string{}
 	for _, sig := range pol.signalsFor(in.Version, info.Facts) {
 		warnings = append(warnings, map[string]string{"rule": ruleLabel(sig.Code), "detail": sig.Detail})
 	}
 	out := map[string]any{
 		"registry": ecoYAML(eco), "name": name, "version": in.Version,
-		"decision": v.Status(), "decision_reason": v.Reason,
+		"decision": v.Status(), "decision_reason": reason,
 		"published": info.Published.UTC().Format(time.RFC3339), "reports": reports, "warnings": warnings,
 	}
 	if !v.Until.IsZero() {
@@ -620,6 +633,10 @@ func (s *Server) saveAssessment(ctx context.Context, p principal, in mcpReleaseA
 	if err != nil {
 		return err
 	}
+	var before string
+	if err := s.db.QueryRowContext(ctx, `SELECT verdict FROM assessments WHERE eco=? AND name=? AND version=? AND actor=?`, eco, name, in.Version, p.Actor).Scan(&before); err != nil && !errors.Is(err, sql.ErrNoRows) {
+		return err
+	}
 	_, err = s.db.ExecContext(ctx, `INSERT INTO assessments (eco, name, version, actor, verdict, confidence, reasoning, files, created_at) VALUES (?,?,?,?,?,?,?,?,?)
 		ON CONFLICT (eco, name, version, actor) DO UPDATE SET verdict=excluded.verdict, confidence=excluded.confidence, reasoning=excluded.reasoning, files=excluded.files, created_at=excluded.created_at`,
 		eco, name, in.Version, p.Actor, verdict, confidence, reasoning, string(cited), s.now().Unix())
@@ -627,7 +644,8 @@ func (s *Server) saveAssessment(ctx context.Context, p principal, in mcpReleaseA
 		return err
 	}
 	s.logEvent(ctx, event{Actor: p.Actor, Eco: eco, Name: name, Version: in.Version, Action: "assessment", Rule: verdict, Detail: titleCase(verdict) + ", " + confidence + " confidence"})
-	if verdict == "suspicious" || verdict == "malicious" {
+	// Only when the verdict changes, so an agent repeating itself can't flood the channel.
+	if (verdict == "suspicious" || verdict == "malicious") && verdict != before {
 		// Only fixed words here: a chat message shouldn't relay text a package may have influenced.
 		s.notify(fmt.Sprintf("Pratique: AI assessed %s@%s as %s (%s confidence)", name, in.Version, verdict, confidence), s.cfg.PublicURL+"/packages/"+eco+"/"+name)
 	}
@@ -693,15 +711,25 @@ func (s *Server) placeHold(ctx context.Context, p principal, in mcpReleaseArgs, 
 		return time.Time{}, errors.New("this package's decision is set in the config file, so it can't be changed here")
 	}
 	until := s.now().AddDate(0, 0, days)
-	var existingReason string
+	personDecided := errors.New("a person has already made a decision about this version, and an AI hold can't replace it. Say so in your assessment instead")
+	// A decision about the whole package counts for extending a hold as well as for placing one.
+	var wild string
+	err = s.db.QueryRowContext(ctx, `SELECT action FROM overrides WHERE eco=? AND name=? AND version='*'`, eco, name).Scan(&wild)
+	if err != nil && !errors.Is(err, sql.ErrNoRows) {
+		return time.Time{}, err
+	}
+	if err == nil {
+		return time.Time{}, errors.New("a person has already made a decision about this whole package, and an AI hold can't replace it. Say so in your assessment instead")
+	}
+	var existing override
 	var created, expires int64
-	err = s.db.QueryRowContext(ctx, `SELECT reason, created_at, coalesce(expires_at, 0) FROM overrides WHERE eco=? AND name=? AND version=?`, eco, name, in.Version).Scan(&existingReason, &created, &expires)
+	err = s.db.QueryRowContext(ctx, `SELECT action, actor, reason, created_at, coalesce(expires_at, 0) FROM overrides WHERE eco=? AND name=? AND version=?`, eco, name, in.Version).Scan(&existing.Action, &existing.Actor, &existing.Reason, &created, &expires)
 	switch {
 	case errors.Is(err, sql.ErrNoRows):
 	case err != nil:
 		return time.Time{}, err
-	case !strings.HasPrefix(existingReason, aiHoldPrefix):
-		return time.Time{}, errors.New("a person has already made a decision about this version, and an AI hold can't replace it. Say so in your assessment instead")
+	case existing.Action != "block" || existing.Actor != p.Actor || !existing.aiHold():
+		return time.Time{}, personDecided
 	default:
 		// An extension keeps counting from the first day, so a hold can't go on forever.
 		first := time.Unix(created, 0)
@@ -711,8 +739,15 @@ func (s *Server) placeHold(ctx context.Context, p principal, in mcpReleaseArgs, 
 		if !until.After(s.now()) {
 			return time.Time{}, errors.New("this hold has reached its limit, so a person needs to decide now")
 		}
-		if _, err := s.db.ExecContext(ctx, `UPDATE overrides SET expires_at=? WHERE eco=? AND name=? AND version=?`, until.Unix(), eco, name, in.Version); err != nil {
+		// Conditional, in case a person decided in the meantime.
+		res, err := s.db.ExecContext(ctx, `UPDATE overrides SET expires_at=? WHERE eco=? AND name=? AND version=? AND action='block' AND actor=? AND reason=?`, until.Unix(), eco, name, in.Version, p.Actor, existing.Reason)
+		if err != nil {
 			return time.Time{}, err
+		}
+		if n, err := res.RowsAffected(); err != nil {
+			return time.Time{}, err
+		} else if n == 0 {
+			return time.Time{}, personDecided
 		}
 		s.logEvent(ctx, event{Actor: p.Actor, Eco: eco, Name: name, Version: in.Version, Action: "hold", Rule: "extended", Detail: "held until " + until.UTC().Format("2006-01-02") + ": " + reason})
 		return until, nil
@@ -722,13 +757,14 @@ func (s *Server) placeHold(ctx context.Context, p principal, in mcpReleaseArgs, 
 	if !inQuarantine && s.now().Sub(info.Published) > holdableAge {
 		return time.Time{}, errors.New("this version is too old to hold: it may already be in use, and holding it could break builds. Tell a person in your assessment instead")
 	}
-	var wild string
-	err = s.db.QueryRowContext(ctx, `SELECT action FROM overrides WHERE eco=? AND name=? AND version='*'`, eco, name).Scan(&wild)
-	if err != nil && !errors.Is(err, sql.ErrNoRows) {
+	// A hold that's gone was lifted by a person, or ran its course. Placing it again would undo the
+	// person's decision and restart the overall limit.
+	var placed int
+	if err := s.db.QueryRowContext(ctx, `SELECT count(*) FROM events WHERE eco=? AND name=? AND version=? AND action='hold' AND rule='placed'`, eco, name, in.Version).Scan(&placed); err != nil {
 		return time.Time{}, err
 	}
-	if err == nil {
-		return time.Time{}, errors.New("a person has already made a decision about this whole package, and an AI hold can't replace it. Say so in your assessment instead")
+	if placed > 0 {
+		return time.Time{}, errors.New("this version has already been held once, and that hold was lifted or has ended, so a person needs to decide now. Say so in your assessment instead")
 	}
 	var active int
 	if err := s.db.QueryRowContext(ctx, `SELECT count(*) FROM overrides WHERE actor=? AND expires_at>? AND reason LIKE ?`, p.Actor, s.now().Unix(), aiHoldPrefix+"%").Scan(&active); err != nil {
@@ -737,8 +773,16 @@ func (s *Server) placeHold(ctx context.Context, p principal, in mcpReleaseArgs, 
 	if active >= maxActiveHolds {
 		return time.Time{}, fmt.Errorf("this agent already has %d active holds, so ask a person to review them", maxActiveHolds)
 	}
-	if err := s.saveOverride(ctx, s.db, eco, name, in.Version, "block", aiHoldPrefix+reason, p.Actor, until.Unix()); err != nil {
+	// Never an upsert, so a person's decision made since the check above can't be overwritten.
+	res, err := s.db.ExecContext(ctx, `INSERT INTO overrides (eco, name, version, action, reason, actor, created_at, expires_at) VALUES (?,?,?,'block',?,?,?,?) ON CONFLICT DO NOTHING`,
+		eco, name, in.Version, aiHoldPrefix+reason, p.Actor, s.now().Unix(), until.Unix())
+	if err != nil {
 		return time.Time{}, err
+	}
+	if n, err := res.RowsAffected(); err != nil {
+		return time.Time{}, err
+	} else if n == 0 {
+		return time.Time{}, personDecided
 	}
 	s.logEvent(ctx, event{Actor: p.Actor, Eco: eco, Name: name, Version: in.Version, Action: "hold", Rule: "placed", Detail: "held until " + until.UTC().Format("2006-01-02") + ": " + reason})
 	s.notify(fmt.Sprintf("Pratique: AI placed a hold on %s@%s until %s", name, in.Version, until.UTC().Format("2006-01-02")), "Review or lift it at "+s.cfg.PublicURL+"/packages/"+eco+"/"+name)

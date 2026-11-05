@@ -185,6 +185,7 @@ func runVerifyLog(args []string) error {
 	fl := flag.NewFlagSet("verify-log", flag.ContinueOnError)
 	pubText := fl.String("public-key", "", "public key from audit-keygen, to require valid signatures")
 	anchor := fl.String("anchor", "", "a head published earlier, to detect removed events")
+	allowLegacy := fl.Bool("allow-legacy", false, "accept events from before the chain existed, which can't be checked")
 	if err := fl.Parse(args); err != nil {
 		return err
 	}
@@ -207,9 +208,13 @@ func runVerifyLog(args []string) error {
 	if err != nil {
 		return fmt.Errorf("the audit log failed verification after %d good events: %w", r.Chained, err)
 	}
+	// Unchained rows are read like any other by who-pulled and incident queries, so they're not a footnote.
+	if r.Legacy > 0 && !*allowLegacy {
+		return fmt.Errorf("%d events aren't protected by the chain. If this server ran before the chain existed, pass --allow-legacy. Otherwise someone added or cleared them", r.Legacy)
+	}
 	fmt.Printf("Audit log verified: %d chained events, %d signed, %d from before the chain.\nHead: %s\n", r.Chained, r.Signed, r.Legacy, r.Head)
 	if r.Legacy > 0 {
-		fmt.Printf("WARNING: %d events aren't protected by the chain. That's expected only if this server ran before the chain existed. Otherwise someone cleared them, and only --anchor can prove it.\n", r.Legacy)
+		fmt.Printf("WARNING: %d events aren't protected by the chain, so they could have been added or changed.\n", r.Legacy)
 	}
 	if pub == nil {
 		fmt.Println("Signatures weren't checked. Pass --public-key to require them.")

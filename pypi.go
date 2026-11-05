@@ -2,6 +2,7 @@ package main
 
 import (
 	"bytes"
+	"context"
 	"encoding/json"
 	"fmt"
 	"html/template"
@@ -141,17 +142,47 @@ func (s *Server) pypiLoad(w http.ResponseWriter, r *http.Request, rawName string
 		http.Error(w, "pratique: "+name+" is a reserved internal name and is never fetched upstream", http.StatusNotFound)
 		return "", nil, false
 	}
-	body, err := s.fetchMeta(r.Context(), "pypi", name)
+	release, err := s.metaGate(r.Context(), "pypi", name)
 	if err != nil {
 		s.metaError(w, err)
 		return "", nil, false
 	}
-	doc, err := parsePyPI(body)
+	defer release()
+	doc, err := s.pypiLoadDoc(r.Context(), name)
 	if err != nil {
 		s.metaError(w, err)
 		return "", nil, false
 	}
 	return name, doc, true
+}
+
+// pypiLoadDoc returns a project's metadata, with any file that appeared backdated moved to when it
+// was first seen. It's per file, because a new wheel can be added to an old release.
+func (s *Server) pypiLoadDoc(ctx context.Context, name string) (*pypiDoc, error) {
+	body, err := s.fetchMeta(ctx, "pypi", name)
+	if err != nil {
+		return nil, err
+	}
+	doc, err := parsePyPI(body)
+	if err != nil {
+		return nil, err
+	}
+	dates := make(map[string]time.Time, len(doc.Files))
+	for _, f := range doc.Files {
+		if pypiInstallable(f.Filename) {
+			dates[f.Filename] = f.uploaded()
+		}
+	}
+	moved, err := s.firstSeen(ctx, "pypi", name, dates)
+	if err != nil {
+		return nil, err
+	}
+	for i := range doc.Files {
+		if t, ok := moved[doc.Files[i].Filename]; ok {
+			doc.Files[i].UploadTime = t.UTC().Format(time.RFC3339)
+		}
+	}
+	return doc, nil
 }
 
 func (s *Server) pypiProject(w http.ResponseWriter, r *http.Request, rawName string) {

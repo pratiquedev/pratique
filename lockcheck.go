@@ -20,11 +20,12 @@ import (
 var lockSources = map[string][]*regexp.Regexp{
 	"package-lock.json":   {regexp.MustCompile(`"resolved":\s*"([^"]+)"`)},
 	"npm-shrinkwrap.json": {regexp.MustCompile(`"resolved":\s*"([^"]+)"`)},
-	"yarn.lock":           {regexp.MustCompile(`^\s*resolved:?\s+"?([^"\s]+)"?`)},
-	"pnpm-lock.yaml":      {regexp.MustCompile(`tarball:\s*([^\s,}]+)`), regexp.MustCompile(`repo:\s*([^\s,}]+)`)},
-	"uv.lock":             {regexp.MustCompile(`\b(?:registry|url|git)\s*=\s*"([^"]+)"`)},
-	"poetry.lock":         {regexp.MustCompile(`^\s*url\s*=\s*"([^"]+)"`)},
-	"composer.lock":       nil, // parsed as JSON, because funding and homepage links also use "url"
+	// Yarn Berry writes `resolution: "name@url"`. Registry packages there say npm:, which isn't a source.
+	"yarn.lock":      {regexp.MustCompile(`^\s*resolved:?\s+"?([^"\s]+)"?`), regexp.MustCompile(`^\s*resolution:\s+"[^"]*?@((?:[a-z+]+://|git@)[^"]+)"`)},
+	"pnpm-lock.yaml": {regexp.MustCompile(`tarball:\s*([^\s,}]+)`), regexp.MustCompile(`repo:\s*([^\s,}]+)`)},
+	"uv.lock":        {regexp.MustCompile(`\b(?:registry|url|git)\s*=\s*"([^"]+)"`)},
+	"poetry.lock":    {regexp.MustCompile(`^\s*url\s*=\s*"([^"]+)"`)},
+	"composer.lock":  nil, // parsed as JSON, because funding and homepage links also use "url"
 }
 
 var (

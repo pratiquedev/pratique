@@ -8,11 +8,14 @@ import (
 	"encoding/hex"
 	"errors"
 	"fmt"
+	"io"
 	"log/slog"
 	"net"
 	"net/http"
+	"net/url"
 	"os"
 	"os/signal"
+	"path"
 	"path/filepath"
 	"strings"
 	"sync"
@@ -162,7 +165,6 @@ func configFromEnv() (Config, error) {
 	}
 	ip := net.ParseIP(host)
 	loopback := host == "localhost" || (ip != nil && ip.IsLoopback())
-	c.AllowAnonymous = loopback && len(c.ClientTokens) == 0 && os.Getenv("PRATIQUE_REQUIRE_TOKENS") != "true"
 
 	c.PublicURL = strings.TrimRight(os.Getenv("PRATIQUE_PUBLIC_URL"), "/")
 	if c.PublicURL == "" {
@@ -171,7 +173,25 @@ func configFromEnv() (Config, error) {
 		}
 		c.PublicURL = "http://" + c.Listen
 	}
+	// A reverse proxy makes a loopback listener reachable from anywhere, so loopback alone isn't enough.
+	localOnly := loopback && !c.TrustProxy && publicURLIsLocal(c.PublicURL)
+	c.AllowAnonymous = localOnly && len(c.ClientTokens) == 0 && os.Getenv("PRATIQUE_REQUIRE_TOKENS") != "true"
+
+	for _, p := range c.Reserved {
+		if _, err := path.Match(p, ""); err != nil {
+			return c, fmt.Errorf("PRATIQUE_RESERVED: %q isn't a valid pattern. A pattern that can't match would send internal names upstream", p)
+		}
+	}
 	return c, nil
+}
+
+func publicURLIsLocal(raw string) bool {
+	u, err := url.Parse(raw)
+	if err != nil {
+		return false
+	}
+	ip := net.ParseIP(u.Hostname())
+	return u.Hostname() == "localhost" || (ip != nil && ip.IsLoopback())
 }
 
 func env(k, def string) string {
@@ -237,7 +257,51 @@ func (s *Server) routes() http.Handler {
 		}
 	}
 	mux.Handle("/", cop.Handler(s.uiRoutes()))
-	return mux
+	return limitBodies(mux)
+}
+
+const (
+	maxFormBytes  = 1 << 20
+	uploadTimeout = 30 * time.Minute
+)
+
+// bodyTimeout is how long anything other than a package route has to send its request body.
+var bodyTimeout = time.Minute
+
+// limitBodies applies to every route, so that nothing reads an endless or very slow body. Only package
+// routes take uploads, and those check their own, larger limits. Forms are small, including /login,
+// where anyone can send one, and Go would otherwise spool a multipart body of any size to disk.
+func limitBodies(next http.Handler) http.Handler {
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		timeout := uploadTimeout
+		if p := r.URL.Path; !strings.HasPrefix(p, "/npm/") && !strings.HasPrefix(p, "/pypi/") && !strings.HasPrefix(p, "/composer/") {
+			timeout = bodyTimeout
+			r.Body = http.MaxBytesReader(w, r.Body, maxFormBytes)
+		}
+		// No deadline without a body: it would also cut off a download that takes longer.
+		if r.ContentLength != 0 {
+			rc := http.NewResponseController(w)
+			if rc.SetReadDeadline(time.Now().Add(timeout)) == nil {
+				r.Body = &deadlineBody{ReadCloser: r.Body, rc: rc}
+			}
+		}
+		next.ServeHTTP(w, r)
+	})
+}
+
+// deadlineBody lifts the read deadline once the body has arrived. Left in place, it would end up
+// cancelling the request while the handler is still working.
+type deadlineBody struct {
+	io.ReadCloser
+	rc *http.ResponseController
+}
+
+func (b *deadlineBody) Read(p []byte) (int, error) {
+	n, err := b.ReadCloser.Read(p)
+	if errors.Is(err, io.EOF) {
+		_ = b.rc.SetReadDeadline(time.Time{})
+	}
+	return n, err
 }
 
 // clientIP returns the caller's address. Behind a proxy the right-most forwarded address is the
@@ -384,6 +448,10 @@ func run(configPath string) error {
 	if err != nil {
 		return err
 	}
+	// Rotating the admin token takes a restart, and that has to end what the old token signed in.
+	if _, err := s.db.ExecContext(context.Background(), `DELETE FROM sessions WHERE email=?`, adminActor); err != nil {
+		slog.Warn("could not end admin token sessions", "err", err)
+	}
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
 	s.recordConfigLoad(ctx)
@@ -400,6 +468,7 @@ func run(configPath string) error {
 		Addr:              cfg.Listen,
 		Handler:           s.routes(),
 		ReadHeaderTimeout: 10 * time.Second,
+		IdleTimeout:       2 * time.Minute,
 	}
 	stopped := make(chan struct{})
 	go func() {

@@ -13,7 +13,8 @@
 # Anything set here is read-only in the UI, so this file stays the source of truth. Anything you leave
 # out keeps its default, or stays editable in the UI. An environment variable, such as
 # PRATIQUE_PUBLIC_URL, overrides the same server setting here. Keep secrets out of this file by using
-# ${VAR}, which is filled in from the environment.
+# ${VAR}, which is filled in from the environment. A variable that isn't set stops Pratique starting,
+# so a typo can't quietly turn something off. Remove any setting you don't use.
 
 server:
   listen: 0.0.0.0:8484

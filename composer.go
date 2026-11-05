@@ -101,6 +101,11 @@ func composerLicense(m map[string]json.RawMessage) string {
 // from Git commit data, which an author can backdate to dodge quarantine, so a release's age is
 // counted from the latest of "time", "published-time" and when Pratique first saw it.
 func (s *Server) composerLoad(ctx context.Context, name string) ([]composerVersion, error) {
+	release, err := s.metaGate(ctx, "composer", name)
+	if err != nil {
+		return nil, err
+	}
+	defer release()
 	body, err := s.fetchMeta(ctx, "composer", name)
 	if err != nil {
 		return nil, err

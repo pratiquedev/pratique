@@ -79,12 +79,15 @@ func (s *Server) npmAudit(w http.ResponseWriter, r *http.Request) {
 // notify sends an alert without blocking the request that raised it.
 // ponytail: retries live in memory, so an alert can be lost on restart. The incident itself is
 // stored, so nothing is lost from the UI. Add an outbox table if missed alerts become a problem.
+var chatEscaper = strings.NewReplacer("&", "&amp;", "<", "&lt;", ">", "&gt;")
+
 func (s *Server) notify(title, body string) {
 	if s.cfg.WebhookURL == "" {
 		return
 	}
 	go func() {
-		payload := map[string]string{"text": title + "\n" + body}
+		// Chat apps treat <...> as links and mentions, and these messages can quote package names and requests.
+		payload := map[string]string{"text": chatEscaper.Replace(title + "\n" + body)}
 		if u, err := url.Parse(s.cfg.WebhookURL); err == nil && u.Host != "hooks.slack.com" {
 			payload["title"], payload["body"] = title, body
 		}
