@@ -1,7 +1,7 @@
 {{define "content"}}{{with .Data}}
 {{$admin := $.User.Admin}}{{$me := $.User.Actor}}
 <header class="page-head">
-  <div><h1>Access tokens</h1><p class="page-sub">Tokens let npm, pip, uv, Composer and CI use Pratique, and are how <a href="/downloads">Downloads</a> knows who pulled each package. Give each person and each bot their own.</p></div>
+  <div><h1>Access tokens</h1><p class="page-sub">Tokens let npm, pip, uv, Composer and CI use Pratique, and are how <a href="/activity?status=cleared">Activity</a> knows who pulled each package. Give each person and each bot their own.</p></div>
 </header>
 
 {{with .Created}}

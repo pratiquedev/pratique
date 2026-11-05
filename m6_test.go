@@ -365,27 +365,27 @@ func TestDownloadsShowWhoPulledWhat(t *testing.T) {
 		t.Fatalf("only admins make bot tokens: %d", code)
 	}
 
-	code, page := w.page(admin, "/downloads")
+	code, page := w.page(admin, "/activity?status=cleared")
 	if code != 200 || !strings.Contains(page, "dev@example.com (laptop)") || !strings.Contains(page, "bot:release-ci") || !strings.Contains(page, "3 downloads") {
 		t.Fatalf("downloads: %d\n%s", code, page)
 	}
-	_, page = w.page(admin, "/downloads?actor="+url.QueryEscape("bot:release-ci"))
+	_, page = w.page(admin, "/activity?status=cleared&actor="+url.QueryEscape("bot:release-ci"))
 	if !strings.Contains(page, "2 downloads") || strings.Contains(page, `>1.0.0</td>`) && !strings.Contains(page, "beta") {
 		t.Fatalf("by person:\n%s", page)
 	}
-	_, page = w.page(admin, "/downloads?package=alph&version=1.0.0")
+	_, page = w.page(admin, "/activity?status=cleared&package=alph&version=1.0.0")
 	if !strings.Contains(page, "1 download") || !strings.Contains(page, "dev@example.com") {
 		t.Fatalf("by version:\n%s", page)
 	}
-	if _, page = w.page(admin, "/downloads?package=nothing-like-this"); !strings.Contains(page, "No downloads match") {
+	if _, page = w.page(admin, "/activity?status=cleared&package=nothing-like-this"); !strings.Contains(page, "No downloads match") {
 		t.Fatal("empty result")
 	}
 	// Filters are parameters, whatever they contain.
-	if code, _ := w.page(admin, "/downloads?package="+url.QueryEscape("' OR 1=1 --")+"&actor="+url.QueryEscape("x' OR 'a'='a")); code != 200 {
+	if code, _ := w.page(admin, "/activity?status=cleared&package="+url.QueryEscape("' OR 1=1 --")+"&actor="+url.QueryEscape("x' OR 'a'='a")); code != 200 {
 		t.Fatalf("hostile search: %d", code)
 	}
 
-	resp, err := admin.Get(w.front.URL + "/downloads.csv?package=alpha")
+	resp, err := admin.Get(w.front.URL + "/activity.csv?status=cleared&package=alpha")
 	if err != nil {
 		t.Fatal(err)
 	}

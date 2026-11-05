@@ -35,8 +35,8 @@ pratique config export > pratique.yaml     # start from what's been set in the U
 
 ## Know who downloaded what
 
-Give each person and each bot their own token. **Downloads** then shows who pulled which package and
-version, when, and from what address, and you can filter it and export it as CSV. Create a bot's token
+Give each person and each bot their own token. The **Downloads** tab of **Activity** then shows who pulled which
+package and version, when, and from what address, and you can filter it and export it as CSV. Create a bot's token
 as an admin by choosing **A bot or CI system**, so records name the system rather than whoever made
 the token. Tokens set in the config file count as bots too.
 

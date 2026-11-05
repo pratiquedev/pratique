@@ -1,15 +1,58 @@
 {{define "content"}}{{with .Data}}
-{{$cur := .Filter}}
+{{$s := .Search}}
 <header class="page-head">
-  <div><h1>Activity</h1><p class="page-sub">The audit log of every decision and admin change.</p></div>
+  <div><h1>Activity</h1><p class="page-sub">The audit log of every decision and admin change, including who downloaded what. Each person or bot is identified by their access token.</p></div>
 </header>
 <nav class="tabs" aria-label="Filter activity">
-  {{range .Filters}}<a href="/activity{{if .Value}}?status={{.Value}}{{end}}" {{if eq $cur .Value}}aria-current="true"{{end}}>{{.Label}}</a>{{end}}
+  {{range .Tabs}}<a href="{{.Href}}" {{if .Current}}aria-current="true"{{end}}>{{.Label}}</a>{{end}}
 </nav>
-{{if .Events}}
-  {{template "eventrows" .Events}}
-  {{if .Next}}<p class="pager"><a class="button" href="/activity?{{if .Filter}}status={{.Filter}}&amp;{{end}}before={{.Next}}">Show older activity</a></p>{{end}}
-{{else}}
-  <p class="empty panel">Nothing matches this filter yet.</p>
+
+{{if .Anonymous}}
+<p class="callout callout-warn">Some downloads show as “anonymous”, because a client on this machine connected without a token. Set <code>access.require_tokens: true</code> to require one everywhere.</p>
 {{end}}
+
+<form class="toolbar toolbar-wide" action="/activity" method="get" role="search">
+  {{if $s.Status}}<input type="hidden" name="status" value="{{$s.Status}}">{{end}}
+  <div class="field field-grow"><label for="package">Package</label><input id="package" name="package" value="{{$s.Package}}" autocomplete="off" spellcheck="false"></div>
+  <div class="field"><label for="version">Version</label><input id="version" name="version" value="{{$s.Version}}" autocomplete="off" spellcheck="false" class="input-mid"></div>
+  <div class="field"><label for="actor">Who</label><input id="actor" name="actor" value="{{$s.Actor}}" autocomplete="off" spellcheck="false"></div>
+  <div class="field"><label for="days">Period</label>
+    <select id="days" name="days">{{range .Windows}}<option value="{{.}}" {{if eq . $s.Days}}selected{{end}}>{{if eq . 0}}Any time{{else if eq . 1}}Last day{{else}}Last {{.}} days{{end}}</option>{{end}}</select></div>
+  <button type="submit" class="button">Search</button>
+</form>
+
+{{if .Actors}}
+<section class="section section-first">
+  <div class="section-head"><h2>Who</h2></div>
+  <div class="table-wrap"><table>
+    <thead><tr><th scope="col">Person or bot</th><th scope="col">Type</th><th scope="col" class="num">Downloads</th><th scope="col" class="num">Packages</th><th scope="col">Last download</th></tr></thead>
+    <tbody>
+    {{range .Actors}}
+      <tr>
+        <td class="cell-who"><a href="{{.Href}}">{{.Actor}}</a></td>
+        <td>{{if .Bot}}<span class="tag">Bot</span>{{else if eq .Actor "anonymous"}}<span class="tag">No token</span>{{else}}Person{{end}}</td>
+        <td class="num">{{.Downloads}}</td>
+        <td class="num">{{.Packages}}</td>
+        <td class="nowrap muted" title="{{absolute .Last}}">{{ago .Last}}</td>
+      </tr>
+    {{end}}
+    </tbody>
+  </table></div>
+</section>
+{{end}}
+
+<section class="section">
+  <div class="section-head">
+    <h2>{{if .ShowTotal}}{{if .Downloads}}{{plural .Total "download"}}{{else}}{{plural .Total "event"}}{{end}}{{else}}Latest{{end}}</h2>
+    <a class="small" href="{{.CSVLink}}">Export CSV</a>
+  </div>
+  {{if .Events}}
+    {{template "eventrows" .Events}}
+    {{if .NextLink}}<p class="pager"><a class="button" href="{{.NextLink}}">Show older activity</a></p>{{end}}
+  {{else if .Downloads}}
+    <p class="empty panel">No downloads match this search. Metadata lookups aren't counted, only files clients actually received.</p>
+  {{else}}
+    <p class="empty panel">Nothing matches this search yet.</p>
+  {{end}}
+</section>
 {{end}}{{end}}

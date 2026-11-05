@@ -14,7 +14,6 @@
   <nav aria-label="Main">
     <a href="/" {{if eq .Nav "overview"}}aria-current="page"{{end}}>{{template "icon" "home"}}Overview</a>
     <a href="/packages" {{if eq .Nav "packages"}}aria-current="page"{{end}}>{{template "icon" "box"}}Packages</a>
-    <a href="/downloads" {{if eq .Nav "downloads"}}aria-current="page"{{end}}>{{template "icon" "download"}}Downloads</a>
     <a href="/activity" {{if eq .Nav "activity"}}aria-current="page"{{end}}>{{template "icon" "list"}}Activity</a>
     <a href="/exceptions" {{if eq .Nav "exceptions"}}aria-current="page"{{end}}>{{template "icon" "inbox"}}Blocked and allowed{{if .PendingRequests}}<span class="badge">{{.PendingRequests}}<span class="sr"> requests pending</span></span>{{end}}</a>
     <a href="/incidents" {{if eq .Nav "incidents"}}aria-current="page"{{end}}>{{template "icon" "alert"}}Incidents{{if .OpenIncidents}}<span class="badge badge-alert">{{.OpenIncidents}}<span class="sr"> open</span></span>{{end}}</a>
@@ -64,7 +63,7 @@
       <td class="nowrap"><span class="pill pill-{{eventClass .Action}}"><span class="dot" aria-hidden="true"></span>{{eventLabel .}}</span></td>
       <td class="cell-pkg">{{if .Name}}<a class="code" href="{{pkgpath .Eco .Name}}">{{.Name}}</a>{{if .Version}} <span class="code muted">{{.Version}}</span>{{end}}<div class="muted small">{{ecoLabel .Eco}}</div>{{else}}<span class="muted">System</span>{{end}}</td>
       <td class="cell-why">{{if eq .Action "cleared"}}<span title="{{.Detail}}">Hash verified</span>{{else}}{{.Detail}}{{end}}</td>
-      <td class="cell-who">{{.Actor}}</td>
+      <td class="cell-who">{{.Actor}}{{if .IP}}<div class="muted small code">{{.IP}}</div>{{end}}</td>
       <td class="nowrap muted" title="{{absolute .TS}}">{{ago .TS}}</td>
     </tr>
   {{end}}

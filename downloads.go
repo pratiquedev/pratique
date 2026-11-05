@@ -5,36 +5,53 @@ import (
 	"encoding/csv"
 	"log/slog"
 	"net/http"
+	"net/url"
+	"slices"
 	"sort"
 	"strconv"
 	"strings"
 	"time"
 )
 
-const downloadsPageSize = 50
+const activityPageSize = 50
 
-// downloadFilter narrows the record of who pulled what. Every value is a bound parameter.
-type downloadFilter struct {
-	Actor, Package, Version, Eco string
-	Days                         int
+// activitySearch narrows the audit log. Every value is a bound parameter, and Status must be one of
+// the fixed activityFilters.
+type activitySearch struct {
+	Status, Actor, Package, Version, Eco string
+	Days                                 int // 0 means any time
 }
 
-func parseDownloadFilter(r *http.Request) downloadFilter {
+func parseActivitySearch(r *http.Request) activitySearch {
 	q := r.URL.Query()
-	f := downloadFilter{Actor: q.Get("actor"), Package: strings.TrimSpace(q.Get("package")), Version: strings.TrimSpace(q.Get("version")), Eco: q.Get("eco")}
+	f := activitySearch{Status: q.Get("status"), Actor: q.Get("actor"), Package: strings.TrimSpace(q.Get("package")), Version: strings.TrimSpace(q.Get("version")), Eco: q.Get("eco")}
 	f.Days, _ = strconv.Atoi(q.Get("days"))
-	if f.Days != 1 && f.Days != 7 && f.Days != 30 && f.Days != 90 && f.Days != 365 {
-		f.Days = 30
+	if !slices.Contains(activityWindows, f.Days) {
+		f.Days = 0
 	}
 	if ecoLabel(f.Eco) == "" {
 		f.Eco = ""
 	}
+	if !slices.ContainsFunc(activityFilters, func(a activityFilter) bool { return a.Value == f.Status }) {
+		f.Status = ""
+	}
 	return f
 }
 
-func (f downloadFilter) where(now time.Time) (string, []any) {
-	clauses := []string{"action='cleared'", "ts>?"}
-	args := []any{now.Add(-time.Duration(f.Days) * 24 * time.Hour).Unix()}
+var activityWindows = []int{0, 1, 7, 30, 90, 365}
+
+func (f activitySearch) where(now time.Time) (string, []any) {
+	var clauses []string
+	var args []any
+	for _, a := range activityFilters {
+		if a.Value == f.Status && a.Actions != "" {
+			clauses = append(clauses, "action IN ("+a.Actions+")")
+		}
+	}
+	if f.Days > 0 {
+		clauses = append(clauses, "ts>?")
+		args = append(args, now.Add(-time.Duration(f.Days)*24*time.Hour).Unix())
+	}
 	if f.Actor != "" {
 		clauses = append(clauses, "actor=?")
 		args = append(args, f.Actor)
@@ -54,14 +71,38 @@ func (f downloadFilter) where(now time.Time) (string, []any) {
 	return strings.Join(clauses, " AND "), args
 }
 
+// query is this search as URL parameters, for the links that keep it.
+func (f activitySearch) query() url.Values {
+	v := url.Values{}
+	for key, value := range map[string]string{"status": f.Status, "actor": f.Actor, "package": f.Package, "version": f.Version, "eco": f.Eco} {
+		if value != "" {
+			v.Set(key, value)
+		}
+	}
+	if f.Days > 0 {
+		v.Set("days", strconv.Itoa(f.Days))
+	}
+	return v
+}
+
+func activityLink(path string, v url.Values) string {
+	if len(v) == 0 {
+		return path
+	}
+	return path + "?" + v.Encode()
+}
+
 type actorSummary struct {
 	Actor               string
 	Bot                 bool
 	Downloads, Packages int
 	Last                time.Time
+	Href                string
 }
 
-func (s *Server) downloadActors(ctx context.Context, f downloadFilter) ([]actorSummary, error) {
+// downloadActors sums up who pulled what, ignoring any person already picked, so the list still
+// offers the others.
+func (s *Server) downloadActors(ctx context.Context, f activitySearch) ([]actorSummary, error) {
 	f.Actor = ""
 	where, args := f.where(s.now())
 	rows, err := s.db.QueryContext(ctx, `SELECT actor, count(*), count(DISTINCT eco || ':' || name), max(ts) FROM events WHERE `+where+` GROUP BY actor ORDER BY 2 DESC LIMIT 200`, args...)
@@ -78,50 +119,85 @@ func (s *Server) downloadActors(ctx context.Context, f downloadFilter) ([]actorS
 		}
 		a.Last = time.Unix(ts, 0)
 		a.Bot = strings.HasPrefix(a.Actor, botPrefix)
+		v := f.query()
+		v.Set("actor", a.Actor)
+		a.Href = activityLink("/activity", v)
 		out = append(out, a)
 	}
 	return out, rows.Err()
 }
 
-func (s *Server) uiDownloads(w http.ResponseWriter, r *http.Request) {
+func (s *Server) uiActivity(w http.ResponseWriter, r *http.Request) {
 	ctx := r.Context()
-	f := parseDownloadFilter(r)
+	f := parseActivitySearch(r)
 	where, args := f.where(s.now())
-	var total int
-	if err := s.db.QueryRowContext(ctx, `SELECT count(*) FROM events WHERE `+where, args...).Scan(&total); err != nil {
-		s.serverError(w, r, err)
-		return
+	searching := f.Actor != "" || f.Package != "" || f.Version != "" || f.Eco != "" || f.Days > 0
+	downloads := f.Status == "cleared"
+	total := 0
+	if searching || downloads {
+		q := `SELECT count(*) FROM events`
+		if where != "" {
+			q += " WHERE " + where
+		}
+		if err := s.db.QueryRowContext(ctx, q, args...).Scan(&total); err != nil {
+			s.serverError(w, r, err)
+			return
+		}
 	}
 	if b, err := strconv.ParseInt(r.URL.Query().Get("before"), 10, 64); err == nil && b > 0 {
-		where += " AND id<?"
+		if where != "" {
+			where += " AND "
+		}
+		where += "id<?"
 		args = append(args, b)
 	}
-	events, err := s.recentEvents(ctx, where, downloadsPageSize+1, args...)
+	events, err := s.recentEvents(ctx, where, activityPageSize+1, args...)
 	if err != nil {
 		s.serverError(w, r, err)
 		return
 	}
-	var next int64
-	if len(events) > downloadsPageSize {
-		events = events[:downloadsPageSize]
-		next = events[downloadsPageSize-1].ID
+	nextLink := ""
+	if len(events) > activityPageSize {
+		events = events[:activityPageSize]
+		v := f.query()
+		v.Set("before", strconv.FormatInt(events[activityPageSize-1].ID, 10))
+		nextLink = activityLink("/activity", v)
 	}
-	actors, err := s.downloadActors(ctx, f)
-	if err != nil {
-		s.serverError(w, r, err)
-		return
-	}
+	var actors []actorSummary
 	anonymous := false
-	for _, a := range actors {
-		anonymous = anonymous || a.Actor == "anonymous"
+	if downloads {
+		if actors, err = s.downloadActors(ctx, f); err != nil {
+			s.serverError(w, r, err)
+			return
+		}
+		for _, a := range actors {
+			anonymous = anonymous || a.Actor == "anonymous"
+		}
 	}
-	query := r.URL.Query()
-	query.Del("before")
-	s.render(w, r, http.StatusOK, "downloads", "Downloads", map[string]any{
-		"Filter": f, "Events": events, "Next": next, "Total": total, "Actors": actors,
-		"Anonymous": anonymous, "Query": query.Encode(), "HasQuery": len(query) > 0,
-		"Windows": []int{1, 7, 30, 90, 365},
+	type tab struct {
+		Label, Href string
+		Current     bool
+	}
+	tabs := make([]tab, 0, len(activityFilters))
+	for _, a := range activityFilters {
+		other := f
+		other.Status = a.Value
+		tabs = append(tabs, tab{a.Label, activityLink("/activity", other.query()), a.Value == f.Status})
+	}
+	s.render(w, r, http.StatusOK, "activity", "Activity", map[string]any{
+		"Search": f, "Tabs": tabs, "Events": events, "NextLink": nextLink, "Total": total, "ShowTotal": searching || downloads,
+		"Downloads": downloads, "Actors": actors, "Anonymous": anonymous, "Windows": activityWindows,
+		"CSVLink": activityLink("/activity.csv", f.query()),
 	})
+}
+
+// redirectToDownloads keeps old links to the Downloads page working, with their search.
+func redirectToDownloads(path string) http.HandlerFunc {
+	return func(w http.ResponseWriter, r *http.Request) {
+		v := r.URL.Query()
+		v.Set("status", "cleared")
+		http.Redirect(w, r, activityLink(path, v), http.StatusMovedPermanently)
+	}
 }
 
 // csvSafe stops a spreadsheet treating a value as a formula. Actor and package names can start
@@ -133,9 +209,8 @@ func csvSafe(v string) string {
 	return v
 }
 
-func (s *Server) uiDownloadsCSV(w http.ResponseWriter, r *http.Request) {
-	f := parseDownloadFilter(r)
-	where, args := f.where(s.now())
+func (s *Server) uiActivityCSV(w http.ResponseWriter, r *http.Request) {
+	where, args := parseActivitySearch(r).where(s.now())
 	const maxRows = 200000
 	events, err := s.recentEvents(r.Context(), where, maxRows, args...)
 	if err != nil {
@@ -143,13 +218,13 @@ func (s *Server) uiDownloadsCSV(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	w.Header().Set("Content-Type", "text/csv; charset=utf-8")
-	w.Header().Set("Content-Disposition", `attachment; filename="pratique-downloads.csv"`)
+	w.Header().Set("Content-Disposition", `attachment; filename="pratique-activity.csv"`)
 	out := csv.NewWriter(w)
-	out.Write([]string{"time_utc", "who", "address", "registry", "package", "version", "file", "sha256"})
+	out.Write([]string{"time_utc", "who", "address", "registry", "package", "version", "file", "action", "rule", "detail"})
 	for _, e := range events {
 		out.Write([]string{
 			e.TS.UTC().Format(time.RFC3339), csvSafe(e.Actor), e.IP, ecoLabel(e.Eco), csvSafe(e.Name), csvSafe(e.Version), csvSafe(e.File),
-			strings.TrimPrefix(e.Detail, "sha256:"),
+			e.Action, csvSafe(e.Rule), csvSafe(e.Detail),
 		})
 	}
 	out.Flush()

@@ -406,6 +406,7 @@ pre code { font-size: 0.8125rem; }
 
 .panel-note { margin-top: 1rem; max-width: 80ch; }
 .toolbar-wide { max-width: none; }
+.panel > .inline-form { margin-top: 0.875rem; }
 .input-mid { max-width: 9rem; }
 .decision-key > div { display: grid; grid-template-columns: 7rem minmax(0, 1fr); gap: 0.75rem; padding: 0.4rem 0; align-items: start; }
 .decision-key { margin: 0.5rem 0 0.75rem; }

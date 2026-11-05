@@ -13,14 +13,12 @@
   <section class="panel">
     <div class="panel-head"><h2>Quarantine</h2></div>
     <p class="big-fact">{{window .Quarantine}}</p>
-    <p class="muted small">{{if eq .QuarantineSource "package"}}Set for this package.{{else if eq .QuarantineSource "registry"}}Inherited from the {{ecoLabel .Eco}} setting.{{else}}Inherited from the server default.{{end}}</p>
-    {{if $admin}}
-    <details class="disclosure">
-      <summary>Change for this package</summary>
+    <p class="muted small">{{if .QuarantineManaged}}Set in the config file. <span class="tag">In code</span>{{else if eq .QuarantineSource "package"}}Set for this package.{{else if eq .QuarantineSource "registry"}}Inherited from the {{ecoLabel .Eco}} setting.{{else}}Inherited from the server default.{{end}}</p>
+    {{if and $admin (not .QuarantineManaged)}}
       <form action="/settings/quarantine" method="post" class="inline-form">
         <input type="hidden" name="eco" value="{{.Eco}}"><input type="hidden" name="name" value="{{.Name}}"><input type="hidden" name="back" value="package">
-        <div class="field"><label for="q-value">Hold new releases for</label><input id="q-value" name="value" type="number" min="0" max="8760" required class="input-short"></div>
-        <div class="field"><label for="q-unit">Unit</label><select id="q-unit" name="unit"><option value="days">Days</option><option value="hours">Hours</option></select></div>
+        <div class="field"><label for="q-value">Hold new releases for</label><input id="q-value" name="value" type="number" min="0" max="8760" required class="input-short" value="{{.QuarantineValue}}"></div>
+        <div class="field"><label for="q-unit">Unit</label><select id="q-unit" name="unit"><option value="days">Days</option><option value="hours" {{if .QuarantineHours}}selected{{end}}>Hours</option></select></div>
         <button type="submit" class="button">Save</button>
       </form>
       {{if eq .QuarantineSource "package"}}
@@ -29,7 +27,6 @@
         <button type="submit" class="link-button">Use the {{ecoLabel .Eco}} setting instead</button>
       </form>
       {{end}}
-    </details>
     {{end}}
   </section>
 

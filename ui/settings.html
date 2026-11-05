@@ -8,7 +8,7 @@
 
 <section class="panel">
   <div class="panel-head"><h2>Quarantine by registry</h2></div>
-  <p class="muted panel-intro">Longer windows give more time for malware to be reported. Shorter windows get fixes to developers sooner. Use 0 for no quarantine. Known malware is refused either way.</p>
+  <p class="muted panel-intro">Longer windows give more time for malware to be reported. Shorter windows get fixes to developers sooner. Use 0 for no quarantine. Known malware is refused either way. To give one package its own window, find it in <a href="/packages">Packages</a>.</p>
   <div class="setting-rows">
   {{range .Registries}}
     <form action="/settings/quarantine" method="post" class="setting-row">
@@ -24,46 +24,6 @@
     </form>
   {{end}}
   </div>
-</section>
-
-<section class="panel section">
-  <div class="panel-head"><h2>Quarantine by package</h2></div>
-  <p class="muted panel-intro">A package rule replaces its registry's setting. Use one to fast-track a package you trust, or to hold a risky one for longer.</p>
-  {{if .ManagedPackages}}
-  <ul class="rows">
-    {{range .ManagedPackages}}
-    <li><div><a class="code" href="{{pkgpath .Eco .Name}}">{{.Name}}</a> <span class="muted small">{{ecoLabel .Eco}}</span> <span class="tag">In code</span>
-      <div class="muted small">{{window .Window}}</div></div></li>
-    {{end}}
-  </ul>
-  {{end}}
-  {{if .Packages}}
-  <ul class="rows">
-    {{range .Packages}}
-    <li>
-      <div><a class="code" href="{{pkgpath .Eco .Name}}">{{.Name}}</a> <span class="muted small">{{ecoLabel .Eco}}</span>
-      <div class="muted small">{{window .Window}}, set by {{.Actor}} {{ago .UpdatedAt}}</div></div>
-      {{if $admin}}
-      <form action="/settings/quarantine/delete" method="post">
-        <input type="hidden" name="eco" value="{{.Eco}}"><input type="hidden" name="name" value="{{.Name}}">
-        <button type="submit" class="button button-small">Remove<span class="sr"> rule for {{.Name}}</span></button>
-      </form>
-      {{end}}
-    </li>
-    {{end}}
-  </ul>
-  {{end}}
-  {{if $admin}}
-  <form action="/settings/quarantine" method="post" class="inline-form">
-    <div class="field field-grow"><label for="p-name">Package name</label><input id="p-name" name="name" required spellcheck="false" autocomplete="off"></div>
-    <div class="field"><label for="p-eco">Registry</label><select id="p-eco" name="eco"><option value="npm">npm</option><option value="pypi">Python</option><option value="composer">Composer</option></select></div>
-    <div class="field"><label for="p-value">Hold for</label><input id="p-value" name="value" type="number" min="0" max="8760" required class="input-short"></div>
-    <div class="field"><label for="p-unit">Unit</label><select id="p-unit" name="unit"><option value="days">Days</option><option value="hours">Hours</option></select></div>
-    <button type="submit" class="button">Add rule</button>
-  </form>
-  {{else if not .Packages}}
-  <p class="muted">No package rules.</p>
-  {{end}}
 </section>
 
 <section class="panel section">

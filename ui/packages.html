@@ -1,6 +1,6 @@
 {{define "content"}}{{with .Data}}
 <header class="page-head">
-  <div><h1>Packages</h1><p class="page-sub">Everything requested through Pratique, plus your private packages.</p></div>
+  <div><h1>Packages</h1><p class="page-sub">Everything requested through Pratique, plus your private packages. Search for any package to see which versions would be cleared and set its quarantine, even if nobody has requested it yet.</p></div>
 </header>
 
 <form class="toolbar" action="/packages" method="get" role="search">
@@ -20,10 +20,37 @@
 </form>
 
 {{if .CanLookup}}
-<p class="callout">Nobody has requested this yet. <a href="{{pkgpath .Eco .LookupName}}">Check {{.LookupName}} on {{ecoLabel .Eco}}</a> to see which versions would be cleared.</p>
+<p class="callout">Nobody has requested exactly this name on {{ecoLabel .Eco}} yet. <a href="{{pkgpath .Eco .LookupName}}">Look up {{.LookupName}} on {{ecoLabel .Eco}}</a>.</p>
+{{end}}
+
+{{if or .Rules .ManagedRules}}
+<section class="panel section">
+  <div class="panel-head"><h2>Packages with their own quarantine</h2></div>
+  <p class="muted panel-intro">These replace their registry's setting. Use one to fast-track a package you trust, or to hold a risky one for longer.</p>
+  <ul class="rows">
+    {{range .ManagedRules}}
+    <li><div><a class="code" href="{{pkgpath .Eco .Name}}">{{.Name}}</a> <span class="muted small">{{ecoLabel .Eco}}</span> <span class="tag">In code</span>
+      <div class="muted small">{{window .Window}}</div></div></li>
+    {{end}}
+    {{range .Rules}}
+    <li>
+      <div><a class="code" href="{{pkgpath .Eco .Name}}">{{.Name}}</a> <span class="muted small">{{ecoLabel .Eco}}</span>
+      <div class="muted small">{{window .Window}}, set by {{.Actor}} {{ago .UpdatedAt}}</div></div>
+      {{if $.User.Admin}}
+      <form action="/settings/quarantine/delete" method="post">
+        <input type="hidden" name="eco" value="{{.Eco}}"><input type="hidden" name="name" value="{{.Name}}"><input type="hidden" name="back" value="packages">
+        <button type="submit" class="button button-small">Remove<span class="sr"> rule for {{.Name}}</span></button>
+      </form>
+      {{end}}
+    </li>
+    {{end}}
+  </ul>
+</section>
 {{end}}
 
 {{if .List}}
+<section class="section">
+<div class="section-head"><h2>Requested packages</h2></div>
 <div class="table-wrap"><table>
   <thead><tr><th scope="col">Package</th><th scope="col">Registry</th><th scope="col" class="num">Files cleared</th><th scope="col" class="num">Held or refused</th><th scope="col">Last checked</th></tr></thead>
   <tbody>
@@ -38,6 +65,7 @@
   {{end}}
   </tbody>
 </table></div>
+</section>
 {{else if .Q}}
 <p class="empty panel">No client has requested a package matching “{{.Q}}”.</p>
 {{else}}

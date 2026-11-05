@@ -53,7 +53,7 @@ func newUI() (*uiT, error) {
 		return nil, err
 	}
 	u := &uiT{pages: map[string]*template.Template{}, bare: map[string]*template.Template{}}
-	for _, p := range []string{"overview", "packages", "package", "activity", "requests", "incidents", "tokens", "settings", "connect", "message", "diff", "simulate", "downloads", "feeds", "exceptions"} {
+	for _, p := range []string{"overview", "packages", "package", "activity", "requests", "incidents", "tokens", "settings", "connect", "message", "diff", "simulate", "feeds", "exceptions"} {
 		t, err := base.Clone()
 		if err != nil {
 			return nil, err
@@ -218,8 +218,10 @@ func (s *Server) uiRoutes() http.Handler {
 	mux.HandleFunc("GET /settings", user(s.uiSettings))
 	mux.HandleFunc("GET /diff/{eco}/{name...}", user(s.uiDiff))
 	mux.HandleFunc("GET /simulate", user(s.uiSimulate))
-	mux.HandleFunc("GET /downloads", user(s.uiDownloads))
-	mux.HandleFunc("GET /downloads.csv", user(s.uiDownloadsCSV))
+	mux.HandleFunc("GET /activity.csv", user(s.uiActivityCSV))
+	// Downloads used to be its own page, and these links may be bookmarked or in scripts.
+	mux.HandleFunc("GET /downloads", user(redirectToDownloads("/activity")))
+	mux.HandleFunc("GET /downloads.csv", user(redirectToDownloads("/activity.csv")))
 	mux.HandleFunc("GET /feeds", user(s.uiFeeds))
 	mux.HandleFunc("GET /exceptions", user(s.uiExceptions))
 
@@ -556,9 +558,22 @@ func (s *Server) uiPackages(w http.ResponseWriter, r *http.Request) {
 		exact = exact || (p.Eco == eco && p.Name == lookupName)
 		list = append(list, p)
 	}
-	s.render(w, r, http.StatusOK, "packages", "Packages", map[string]any{
-		"Q": q, "Eco": eco, "List": list, "CanLookup": q != "" && !exact && validName(eco, lookupName), "LookupName": lookupName,
-	})
+	canLookup := q != "" && !exact && validName(eco, lookupName)
+	// A package nobody has requested yet is looked up upstream by its own page.
+	if canLookup && len(list) == 0 {
+		http.Redirect(w, r, "/packages/"+eco+"/"+lookupName, http.StatusSeeOther)
+		return
+	}
+	data := map[string]any{"Q": q, "Eco": eco, "List": list, "CanLookup": canLookup, "LookupName": lookupName}
+	if q == "" {
+		rules, managed, err := s.packageQuarantines(r.Context())
+		if err != nil {
+			s.serverError(w, r, err)
+			return
+		}
+		data["Rules"], data["ManagedRules"] = rules, managed
+	}
+	s.render(w, r, http.StatusOK, "packages", "Packages", data)
 }
 
 func validName(eco, name string) bool {
@@ -720,10 +735,11 @@ func (s *Server) uiPackage(w http.ResponseWriter, r *http.Request) {
 		s.serverError(w, r, err)
 		return
 	}
+	qValue, qHours := windowInputs(q)
 	s.render(w, r, http.StatusOK, "package", name, map[string]any{
 		"Eco": eco, "Name": name, "Private": private, "Releases": rels, "Total": total, "Shown": len(rels),
 		"Cleared": counts["cleared"], "Held": counts["held"], "Refused": counts["refused"],
-		"Overrides": ovs, "Events": events, "Quarantine": q, "QuarantineSource": source,
+		"Overrides": ovs, "Events": events, "Quarantine": q, "QuarantineSource": source, "QuarantineValue": qValue, "QuarantineHours": qHours, "QuarantineManaged": s.managedQuarantine(eco, name),
 		"Expiries": expiryOptions,
 	})
 }
@@ -731,12 +747,14 @@ func (s *Server) uiPackage(w http.ResponseWriter, r *http.Request) {
 // --- Activity
 
 // activityFilters map a filter to event actions. The list is fixed, so it's safe to build SQL from.
-var activityFilters = []struct {
+type activityFilter struct {
 	Value, Label string
 	Actions      string
-}{
+}
+
+var activityFilters = []activityFilter{
 	{"", "All", ""},
-	{"cleared", "Cleared", "'cleared'"},
+	{"cleared", "Downloads", "'cleared'"},
 	{"held", "Held", "'held'"},
 	{"flagged", "Flagged", "'flagged'"},
 	{"refused", "Refused", "'refused'"},
@@ -744,41 +762,6 @@ var activityFilters = []struct {
 	{"exceptions", "Exceptions", "'override','request'"},
 	{"ai", "AI", "'assessment','hold','ai-access'"},
 	{"admin", "Admin", "'setting','token','login','published'"},
-}
-
-func (s *Server) uiActivity(w http.ResponseWriter, r *http.Request) {
-	const pageSize = 50
-	filter := r.URL.Query().Get("status")
-	where, args := []string{}, []any{}
-	known := false
-	for _, f := range activityFilters {
-		if f.Value == filter {
-			known = true
-			if f.Actions != "" {
-				where = append(where, "action IN ("+f.Actions+")")
-			}
-		}
-	}
-	if !known {
-		filter = ""
-	}
-	if b, err := strconv.ParseInt(r.URL.Query().Get("before"), 10, 64); err == nil && b > 0 {
-		where = append(where, "id<?")
-		args = append(args, b)
-	}
-	events, err := s.recentEvents(r.Context(), strings.Join(where, " AND "), pageSize+1, args...)
-	if err != nil {
-		s.serverError(w, r, err)
-		return
-	}
-	var next int64
-	if len(events) > pageSize {
-		events = events[:pageSize]
-		next = events[pageSize-1].ID
-	}
-	s.render(w, r, http.StatusOK, "activity", "Activity", map[string]any{
-		"Filter": filter, "Events": events, "Next": next, "Filters": activityFilters,
-	})
 }
 
 // --- Incidents
@@ -1309,16 +1292,55 @@ type quarantineRule struct {
 	UpdatedAt        time.Time
 }
 
+// packageQuarantines lists the packages with their own window, from the UI and the config file.
+func (s *Server) packageQuarantines(ctx context.Context) ([]quarantineRule, []quarantineRule, error) {
+	rows, err := s.db.QueryContext(ctx, `SELECT eco, name, seconds, actor, updated_at FROM quarantine WHERE name<>'' ORDER BY name, eco`)
+	if err != nil {
+		return nil, nil, err
+	}
+	defer rows.Close()
+	var list []quarantineRule
+	for rows.Next() {
+		var q quarantineRule
+		var secs, ts int64
+		if err := rows.Scan(&q.Eco, &q.Name, &secs, &q.Actor, &ts); err != nil {
+			return nil, nil, err
+		}
+		q.Window, q.UpdatedAt = time.Duration(secs)*time.Second, time.Unix(ts, 0)
+		list = append(list, q)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, nil, err
+	}
+	var managed []quarantineRule
+	if s.cfg.Managed != nil {
+		for key, d := range s.cfg.Managed.Quarantine {
+			if eco, name, _ := strings.Cut(key, "\x00"); name != "" {
+				managed = append(managed, quarantineRule{Eco: eco, Name: name, Actor: "config file", Window: d})
+			}
+		}
+		sort.Slice(managed, func(i, j int) bool { return managed[i].Name < managed[j].Name })
+	}
+	return list, managed, nil
+}
+
+// windowInputs splits a window into what the form fields show.
+func windowInputs(d time.Duration) (int, bool) {
+	if d%(24*time.Hour) == 0 {
+		return int(d / (24 * time.Hour)), false
+	}
+	return int(d / time.Hour), true
+}
+
 func (s *Server) uiSettings(w http.ResponseWriter, r *http.Request) {
 	ctx := r.Context()
-	rows, err := s.db.QueryContext(ctx, `SELECT eco, name, seconds, actor, updated_at FROM quarantine ORDER BY eco, name`)
+	rows, err := s.db.QueryContext(ctx, `SELECT eco, name, seconds, actor, updated_at FROM quarantine WHERE name='' ORDER BY eco`)
 	if err != nil {
 		s.serverError(w, r, err)
 		return
 	}
 	defer rows.Close()
 	registry := map[string]*quarantineRule{}
-	var packages []quarantineRule
 	for rows.Next() {
 		var q quarantineRule
 		var secs, ts int64
@@ -1328,12 +1350,8 @@ func (s *Server) uiSettings(w http.ResponseWriter, r *http.Request) {
 		}
 		q.Window = time.Duration(secs) * time.Second
 		q.UpdatedAt = time.Unix(ts, 0)
-		if q.Name == "" {
-			c := q
-			registry[q.Eco] = &c
-		} else {
-			packages = append(packages, q)
-		}
+		c := q
+		registry[q.Eco] = &c
 	}
 	type regView struct {
 		Eco     string
@@ -1354,11 +1372,7 @@ func (s *Server) uiSettings(w http.ResponseWriter, r *http.Request) {
 				v.Window, v.Managed, v.Rule = d, true, nil
 			}
 		}
-		if v.Window%(24*time.Hour) == 0 {
-			v.Value = int(v.Window / (24 * time.Hour))
-		} else {
-			v.Value, v.Hours = int(v.Window/time.Hour), true
-		}
+		v.Value, v.Hours = windowInputs(v.Window)
 		regs = append(regs, v)
 	}
 	rules, err := s.rules(ctx)
@@ -1379,21 +1393,13 @@ func (s *Server) uiSettings(w http.ResponseWriter, r *http.Request) {
 	if feedAt > 0 {
 		feedTime = time.Unix(feedAt, 0)
 	}
-	var managedPackages []quarantineRule
 	configFile := ""
 	if s.cfg.Managed != nil {
 		configFile = filepath.Base(s.cfg.Managed.File)
-		for key, d := range s.cfg.Managed.Quarantine {
-			eco, name, _ := strings.Cut(key, "\x00")
-			if name != "" {
-				managedPackages = append(managedPackages, quarantineRule{Eco: eco, Name: name, Actor: "config file", Window: d})
-			}
-		}
-		sort.Slice(managedPackages, func(i, j int) bool { return managedPackages[i].Name < managedPackages[j].Name })
 	}
 	s.render(w, r, http.StatusOK, "settings", "Settings", map[string]any{
-		"Rules": ruleList, "FeedAt": feedTime, "ManagedPackages": managedPackages, "ConfigFile": configFile,
-		"Registries": regs, "Packages": packages, "Default": s.cfg.Quarantine,
+		"Rules": ruleList, "FeedAt": feedTime, "ConfigFile": configFile,
+		"Registries": regs, "Default": s.cfg.Quarantine,
 		"Reserved": s.cfg.Reserved, "SSO": s.cfg.OIDCIssuer != "", "Issuer": s.cfg.OIDCIssuer,
 		"AuditSigned": s.cfg.AuditKey != nil, "Database": databaseLabel(s.db), "Storage": storageLabel(s.store),
 		"Webhook": s.cfg.WebhookURL != "", "Metrics": s.cfg.MetricsToken != "", "Anonymous": s.cfg.AllowAnonymous,
@@ -1407,6 +1413,18 @@ func (s *Server) managedQuarantine(eco, name string) bool {
 	}
 	_, ok := s.cfg.Managed.Quarantine[eco+"\x00"+name]
 	return ok
+}
+
+// quarantineBack returns to where the change was made. Registry settings live on the settings page,
+// and a package's rule lives on its own page or in the list on the packages page.
+func quarantineBack(r *http.Request, eco, name string) string {
+	switch {
+	case name == "":
+		return "/settings"
+	case r.PostFormValue("back") == "packages":
+		return "/packages"
+	}
+	return "/packages/" + eco + "/" + name
 }
 
 func (s *Server) uiSetQuarantine(w http.ResponseWriter, r *http.Request) {
@@ -1445,11 +1463,7 @@ func (s *Server) uiSetQuarantine(w http.ResponseWriter, r *http.Request) {
 	}
 	s.logEvent(ctx, event{Actor: actorOf(r), IP: s.clientIP(r), Eco: eco, Name: name, Action: "setting", Rule: "quarantine",
 		Detail: "quarantine for " + scope + " set to " + quarantineLabel(window)})
-	back := "/settings"
-	if r.PostFormValue("back") == "package" && name != "" {
-		back = "/packages/" + eco + "/" + name
-	}
-	noticeRedirect(w, r, back, "quarantine-saved")
+	noticeRedirect(w, r, quarantineBack(r, eco, name), "quarantine-saved")
 }
 
 func (s *Server) uiDeleteQuarantine(w http.ResponseWriter, r *http.Request) {
@@ -1467,11 +1481,7 @@ func (s *Server) uiDeleteQuarantine(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	s.logEvent(r.Context(), event{Actor: actorOf(r), IP: s.clientIP(r), Eco: eco, Name: name, Action: "setting", Rule: "quarantine", Detail: "quarantine rule removed"})
-	back := "/settings"
-	if r.PostFormValue("back") == "package" && name != "" {
-		back = "/packages/" + eco + "/" + name
-	}
-	noticeRedirect(w, r, back, "quarantine-removed")
+	noticeRedirect(w, r, quarantineBack(r, eco, name), "quarantine-removed")
 }
 
 func databaseLabel(d *dbT) string {
