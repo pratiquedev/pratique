@@ -144,6 +144,16 @@ func (s *Server) composerLoad(ctx context.Context, name string) ([]composerVersi
 	if err := s.composerSeen(ctx, name, out); err != nil {
 		return nil, err
 	}
+	var first time.Time
+	for _, v := range out {
+		if !v.Published.IsZero() && (first.IsZero() || v.Published.Before(first)) {
+			first = v.Published
+		}
+	}
+	established := isEstablished(first, len(out), s.now())
+	for i := range out {
+		out[i].Facts.Established = established
+	}
 	return out, nil
 }
 
@@ -332,6 +342,7 @@ func (s *Server) composerMetadata(w http.ResponseWriter, r *http.Request, name s
 	}
 
 	held := map[string]time.Time{}
+	var newestOffered time.Time
 	kept := []map[string]json.RawMessage{}
 	withheld := 0
 	var newest string
@@ -376,9 +387,12 @@ func (s *Server) composerMetadata(w http.ResponseWriter, r *http.Request, name s
 			delete(out, k)
 		}
 		kept = append(kept, out)
+		if v.Published.After(newestOffered) {
+			newestOffered = v.Published
+		}
 	}
 	s.enqueueHeld(ctx, "composer", name, held)
-	if withheld > 0 {
+	if withheld > 0 && worthLogging(newestVerdict, newestAt, newestOffered) {
 		s.logEventOnce(ctx, event{
 			Actor: actorOf(r), IP: s.clientIP(r), Eco: "composer", Name: name, Version: newest,
 			Action: newestVerdict.Status(), Rule: newestVerdict.Rule,

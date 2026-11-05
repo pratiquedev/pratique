@@ -400,16 +400,23 @@ func run(configPath string) error {
 		Handler:           s.routes(),
 		ReadHeaderTimeout: 10 * time.Second,
 	}
+	stopped := make(chan struct{})
 	go func() {
+		defer close(stopped)
 		<-ctx.Done()
-		shutdown, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+		shutdown, cancel := context.WithTimeout(context.Background(), 30*time.Second)
 		defer cancel()
-		srv.Shutdown(shutdown)
+		if err := srv.Shutdown(shutdown); err != nil {
+			slog.Warn("shutdown cut off requests still in progress", "err", err)
+		}
 		s.releaseLeases()
 	}()
 	slog.Info("pratique listening", "url", cfg.PublicURL, "quarantine", cfg.Quarantine.String(), "sso", cfg.OIDCIssuer != "")
 	if err := srv.ListenAndServe(); !errors.Is(err, http.ErrServerClosed) {
 		return err
 	}
+	// ListenAndServe returns as soon as shutdown begins, so wait for it to finish, or downloads in
+	// progress get cut off and job leases stay held.
+	<-stopped
 	return nil
 }

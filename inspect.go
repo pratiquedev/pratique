@@ -17,6 +17,7 @@ import (
 	"os"
 	"path"
 	"regexp"
+	"slices"
 	"sort"
 	"strings"
 	"time"
@@ -33,9 +34,12 @@ const (
 	maxInspectTotal   = 512 << 20 // uncompressed bytes read from one archive, across all entries
 	maxInspectFile    = 2 << 20   // bytes of each file that are scanned
 	maxSnippet        = 160
-	inspectBatch      = 6
-	inspectAttempts   = 3
-	inspectEvery      = 30 * time.Second
+	inspectBatch      = 40
+	inspectBudget     = 25 * time.Second // of each run, so the next one isn't left waiting
+	// inspectUrgent sorts ahead of ordinary downloads. queued_at only ever orders the queue.
+	inspectUrgent   = 365 * 24 * time.Hour
+	inspectAttempts = 3
+	inspectEvery    = 30 * time.Second
 )
 
 type finding struct {
@@ -359,9 +363,21 @@ var preVersion = regexp.MustCompile(`(a|b|rc|alpha|beta|dev|pre|preview)[._-]?[0
 // enqueueInspections asks for releases to be inspected. It's cheap enough for request paths, since
 // a release already queued or inspected is left alone.
 func (s *Server) enqueueInspections(ctx context.Context, eco, name string, versions []string) {
+	s.enqueueAt(ctx, eco, name, versions, s.now())
+}
+
+// enqueueUrgent is for releases someone is waiting on: held ones, and those with a pending request.
+// A busy day of ordinary downloads mustn't delay them. A release already queued moves up.
+func (s *Server) enqueueUrgent(ctx context.Context, eco, name string, versions []string) {
+	s.enqueueAt(ctx, eco, name, versions, s.now().Add(-inspectUrgent))
+}
+
+func (s *Server) enqueueAt(ctx context.Context, eco, name string, versions []string, at time.Time) {
 	for _, v := range versions {
 		_, err := s.db.ExecContext(ctx, `INSERT INTO inspections (eco, name, version, status, findings, new_findings, attempts, queued_at)
-			VALUES (?,?,?,'queued','[]','[]',0,?) ON CONFLICT DO NOTHING`, eco, name, v, s.now().Unix())
+			VALUES (?,?,?,'queued','[]','[]',0,?)
+			ON CONFLICT (eco, name, version) DO UPDATE SET queued_at=excluded.queued_at
+			WHERE inspections.status='queued' AND inspections.queued_at>excluded.queued_at`, eco, name, v, at.Unix())
 		if err != nil {
 			slog.Warn("could not queue an inspection", "name", name, "version", v, "err", err)
 		}
@@ -381,7 +397,7 @@ func (s *Server) enqueueHeld(ctx context.Context, eco, name string, held map[str
 	if len(stable) > 3 {
 		stable = stable[:3]
 	}
-	s.enqueueInspections(ctx, eco, name, stable)
+	s.enqueueUrgent(ctx, eco, name, stable)
 }
 
 // runInspections drains a batch of the queue. It goes around policy on purpose: inspecting a held
@@ -405,7 +421,11 @@ func (s *Server) runInspections(ctx context.Context) error {
 	if err := rows.Err(); err != nil {
 		return err
 	}
+	deadline := time.Now().Add(inspectBudget)
 	for _, it := range batch {
+		if time.Now().After(deadline) {
+			break
+		}
 		if err := s.inspectRelease(ctx, it.eco, it.name, it.version); err != nil {
 			if ctx.Err() != nil {
 				return ctx.Err()
@@ -423,6 +443,9 @@ func (s *Server) runInspections(ctx context.Context) error {
 }
 
 func publicInspectError(err error) string {
+	if errors.Is(err, errReportedMalware) {
+		return "this release is reported as malware, so it wasn't downloaded"
+	}
 	if errors.Is(err, errInspectSkipped) {
 		return "the package is too large to inspect"
 	}
@@ -430,6 +453,32 @@ func publicInspectError(err error) string {
 }
 
 var errInspectSkipped = errors.New("too large to inspect")
+
+// errReportedMalware stops inspection fetching a version a threat feed has reported. Reading it could
+// tell us nothing we don't already know, and known malware shouldn't be pulled onto this server.
+var errReportedMalware = errors.New("reported as malware, so it isn't downloaded")
+
+// reportedMalware returns the check every inspection download goes through. It covers OSV and custom
+// feeds. When threat data is unavailable it returns an error, so nothing is fetched on a guess.
+func (s *Server) reportedMalware(ctx context.Context, eco, name string) (func(string) string, error) {
+	mal, err := s.malware(ctx, eco, name, false)
+	if err != nil {
+		return nil, err
+	}
+	custom, err := s.customFeedEntries(ctx, eco, name)
+	if err != nil {
+		return nil, err
+	}
+	all := append(slices.Clip(mal), custom...)
+	return func(version string) string {
+		for _, m := range all {
+			if m.matches(version) {
+				return m.ID
+			}
+		}
+		return ""
+	}, nil
+}
 
 // inspectRelease scans a release and compares it with the newest stable release published before
 // it. Most heuristics only count when they're new, because what changed is what matters.
@@ -442,19 +491,29 @@ func (s *Server) inspectRelease(ctx context.Context, eco, name, version string) 
 	if !ok {
 		return fmt.Errorf("no such version")
 	}
-	current, file, err := s.scanVersion(ctx, eco, name, version)
-	if errors.Is(err, errInspectSkipped) || errors.Is(err, errUnsupportedArchive) {
+	reported, err := s.reportedMalware(ctx, eco, name)
+	if err != nil {
+		return err
+	}
+	current, file, err := s.scanVersion(ctx, eco, name, version, reported)
+	if errors.Is(err, errInspectSkipped) || errors.Is(err, errUnsupportedArchive) || errors.Is(err, errReportedMalware) {
 		_, dbErr := s.db.ExecContext(ctx, `UPDATE inspections SET status='skipped', error=?, scanned_at=? WHERE eco=? AND name=? AND version=?`,
-			publicInspectError(errInspectSkipped), s.now().Unix(), eco, name, version)
+			publicInspectError(err), s.now().Unix(), eco, name, version)
 		return dbErr
 	}
 	if err != nil {
 		return err
 	}
 	var previous []finding
-	prevVersion := previousVersion(eco, versions, version, target.Published)
+	clean := make(map[string]versionInfo, len(versions))
+	for v, info := range versions {
+		if reported(v) == "" {
+			clean[v] = info
+		}
+	}
+	prevVersion := previousVersion(eco, clean, version, target.Published)
 	if prevVersion != "" {
-		previous, _, err = s.scanVersion(ctx, eco, name, prevVersion)
+		previous, _, err = s.scanVersion(ctx, eco, name, prevVersion, reported)
 		if err != nil {
 			// Without a comparison everything looks new, which is noisy but errs on the safe side.
 			slog.Warn("could not inspect the previous release", "name", name, "version", prevVersion, "err", err)
@@ -572,7 +631,10 @@ func (s *Server) spoolBlob(ctx context.Context, sum string) (string, func(), err
 	return tmp.Name(), cleanup, nil
 }
 
-func (s *Server) scanVersion(ctx context.Context, eco, name, version string) ([]finding, string, error) {
+func (s *Server) scanVersion(ctx context.Context, eco, name, version string, reported func(string) string) ([]finding, string, error) {
+	if reported(version) != "" {
+		return nil, "", errReportedMalware
+	}
 	a, err := s.artifactFor(ctx, eco, name, version)
 	if err != nil {
 		return nil, "", err

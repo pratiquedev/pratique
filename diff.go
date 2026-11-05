@@ -332,7 +332,16 @@ func (s *Server) uiDiff(w http.ResponseWriter, r *http.Request) {
 	}
 	from := r.URL.Query().Get("from")
 	if from == "" {
-		from = previousVersion(eco, versions, to, target.Published)
+		// Reported versions are left out, so the default comparison doesn't land on one.
+		if check, err := s.reportedMalware(ctx, eco, name); err == nil {
+			clean := make(map[string]versionInfo, len(versions))
+			for v, info := range versions {
+				if check(v) == "" {
+					clean[v] = info
+				}
+			}
+			from = previousVersion(eco, clean, to, target.Published)
+		}
 	}
 	if _, ok := versions[from]; !ok && from != "" {
 		s.message(w, r, http.StatusNotFound, "No such version", name+" has no version called “"+from+"”.")
@@ -353,7 +362,12 @@ func (s *Server) uiDiff(w http.ResponseWriter, r *http.Request) {
 	page := map[string]any{"Eco": eco, "Name": name, "To": to, "From": from, "Options": options}
 
 	// Comparing needs both files in the store. Fetching a package is slow, so it happens in the
-	// background, and this page asks to be reloaded.
+	// background, and this page asks to be reloaded. A version reported as malware is never fetched.
+	reported, err := s.reportedMalware(ctx, eco, name)
+	if err != nil {
+		s.message(w, r, http.StatusServiceUnavailable, "Threat data is unavailable", "Pratique can't check whether these releases are safe to download, so it won't compare them right now. Try again once OSV is reachable.")
+		return
+	}
 	ready := true
 	var trees [2]map[string]treeEntry
 	for i, v := range []string{from, to} {
@@ -369,7 +383,12 @@ func (s *Server) uiDiff(w http.ResponseWriter, r *http.Request) {
 		var sum string
 		err = s.db.QueryRowContext(ctx, `SELECT sha256 FROM artifacts WHERE eco=? AND name=? AND file=?`, eco, name, a.File).Scan(&sum)
 		if errors.Is(err, sql.ErrNoRows) {
-			s.enqueueInspections(ctx, eco, name, []string{v})
+			if id := reported(v); id != "" {
+				page["Error"] = v + " is reported as malware (" + id + "), so Pratique won't download it to compare."
+				s.render(w, r, http.StatusOK, "diff", name+" "+to, page)
+				return
+			}
+			s.enqueueUrgent(ctx, eco, name, []string{v}) // someone is looking at this page
 			ready = false
 			continue
 		}

@@ -1059,7 +1059,7 @@ func (s *Server) uiCreateRequest(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	// Whoever reviews this should be able to see what the release changes.
-	s.enqueueInspections(ctx, eco, name, []string{version})
+	s.enqueueUrgent(ctx, eco, name, []string{version})
 	back := "/packages/" + eco + "/" + name
 	if n, _ := res.RowsAffected(); n == 0 {
 		noticeRedirect(w, r, back, "request-exists")

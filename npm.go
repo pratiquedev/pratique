@@ -140,6 +140,7 @@ func (s *Server) npmMetadata(w http.ResponseWriter, r *http.Request, name string
 	abbreviated := strings.Contains(r.Header.Get("Accept"), "application/vnd.npm.install-v1+json")
 	facts := npmFacts(doc, s.now())
 	held := map[string]time.Time{}
+	var newestOffered time.Time
 	for ver, raw := range doc.versions {
 		pub := doc.published(ver)
 		v := pol.check(ver, pub, facts[ver])
@@ -159,11 +160,14 @@ func (s *Server) npmMetadata(w http.ResponseWriter, r *http.Request, name string
 			continue
 		}
 		kept[ver] = out
+		if pub.After(newestOffered) {
+			newestOffered = pub
+		}
 		allowed = append(allowed, ver)
 	}
 
 	s.enqueueHeld(ctx, "npm", name, held)
-	if len(withheld) > 0 {
+	if len(withheld) > 0 && worthLogging(newestVerdict, newestBlockedAt, newestOffered) {
 		s.logEventOnce(ctx, event{
 			Actor: actorOf(r), IP: s.clientIP(r), Eco: "npm", Name: name, Version: newestBlocked,
 			Action: newestVerdict.Status(), Rule: newestVerdict.Rule,

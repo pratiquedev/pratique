@@ -31,6 +31,26 @@ type versionFacts struct {
 	License string
 	Signals []riskSignal
 	Refuse  string // a registry-level finding that blocks regardless of rules
+	// Established means a long release history. Typosquats are nearly always new, while an old,
+	// busy package that happens to be one edit from another isn't imitating it.
+	Established bool
+}
+
+// establishedAge and establishedReleases define a long history for typosquat checks.
+const (
+	establishedAge      = 365 * 24 * time.Hour
+	establishedReleases = 5
+)
+
+func isEstablished(first time.Time, releases int, now time.Time) bool {
+	return !first.IsZero() && releases >= establishedReleases && now.Sub(first) > establishedAge
+}
+
+// worthLogging decides whether withholding versions from metadata goes in the audit log. Nobody needs
+// to hear that a 2016 release of a package was left out. It matters when it changes what clients get,
+// because the withheld version is newer than anything offered, or when it's reported malware.
+func worthLogging(v verdict, withheldAt, newestOffered time.Time) bool {
+	return v.Rule == "malware" || newestOffered.IsZero() || !withheldAt.Before(newestOffered)
 }
 
 const (
@@ -170,7 +190,7 @@ func (p *pkgPolicy) signalsFor(version string, facts versionFacts) []riskSignal 
 		}
 		all = append(all, riskSignal{Code: "license", Detail: "the license is " + license})
 	}
-	if p.typosquatOf != "" {
+	if p.typosquatOf != "" && !facts.Established {
 		all = append(all, riskSignal{Code: "typosquat", Detail: "the name is very close to the popular package " + p.typosquatOf})
 	}
 	out := all[:0]
@@ -307,6 +327,7 @@ func npmFacts(doc *npmDoc, now time.Time) map[string]versionFacts {
 		return semver.Compare(a, b) < 0
 	})
 	out := make(map[string]versionFacts, len(list))
+	established := len(list) > 0 && isEstablished(list[0].at, len(list), now)
 	publishers := map[string]bool{}
 	prevScripts, prevProvenance, first := false, false, true
 	for _, e := range list {
@@ -318,7 +339,8 @@ func npmFacts(doc *npmDoc, now time.Time) map[string]versionFacts {
 			HasInstallScript bool              `json:"hasInstallScript"`
 			License          json.RawMessage   `json:"license"`
 			NPMUser          struct {
-				Name string `json:"name"`
+				Name             string          `json:"name"`
+				TrustedPublisher json.RawMessage `json:"trustedPublisher"`
 			} `json:"_npmUser"`
 			Dist struct {
 				Attestations json.RawMessage `json:"attestations"`
@@ -328,7 +350,7 @@ func npmFacts(doc *npmDoc, now time.Time) map[string]versionFacts {
 			slog.Warn("could not read npm version facts", "version", e.version, "err", err)
 			continue
 		}
-		f := versionFacts{License: npmLicense(m.License)}
+		f := versionFacts{License: npmLicense(m.License), Established: established}
 		for _, deps := range []map[string]string{m.Dependencies, m.Optional, m.Peer} {
 			names := make([]string, 0, len(deps))
 			for name := range deps {
@@ -353,7 +375,9 @@ func npmFacts(doc *npmDoc, now time.Time) map[string]versionFacts {
 				f.Signals = append(f.Signals, riskSignal{Code: "install-script-added", Detail: "the previous version had no install script"})
 			}
 		}
-		if recent && m.NPMUser.Name != "" && len(publishers) > 0 && !publishers[m.NPMUser.Name] {
+		// A move to trusted publishing shows up as a new account, but it's a project tightening its
+		// security, with the release tied to its repository instead of a person's token.
+		if recent && m.NPMUser.Name != "" && len(m.NPMUser.TrustedPublisher) == 0 && len(publishers) > 0 && !publishers[m.NPMUser.Name] {
 			f.Signals = append(f.Signals, riskSignal{Code: "new-publisher", Detail: "first release published by " + m.NPMUser.Name})
 		}
 		if recent && prevProvenance && !provenance {
@@ -404,6 +428,9 @@ func pypiFacts(doc *pypiDoc, license string, now time.Time) map[string]versionFa
 	}
 	byVersion := map[string]*info{}
 	for _, f := range doc.Files {
+		if !pypiInstallable(f.Filename) {
+			continue
+		}
 		v := pypiVersion(f.Filename)
 		e := byVersion[v]
 		if e == nil {
@@ -423,10 +450,11 @@ func pypiFacts(doc *pypiDoc, license string, now time.Time) map[string]versionFa
 	}
 	sort.Slice(versions, func(i, j int) bool { return byVersion[versions[i]].at.Before(byVersion[versions[j]].at) })
 	out := make(map[string]versionFacts, len(versions))
+	established := len(versions) > 0 && isEstablished(byVersion[versions[0]].at, len(versions), now)
 	prev := false
 	for _, v := range versions {
 		e := byVersion[v]
-		f := versionFacts{License: license}
+		f := versionFacts{License: license, Established: established}
 		if now.Sub(e.at) < signalWindow && prev && !e.provenance {
 			f.Signals = append(f.Signals, riskSignal{Code: "provenance-dropped", Detail: "the previous version had build provenance, and this one doesn't"})
 		}

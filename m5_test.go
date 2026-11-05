@@ -341,6 +341,79 @@ func TestInspectionComparesWithPreviousRelease(t *testing.T) {
 	}
 }
 
+// Reported malware must never reach this server, even to be read, and the upstream hit count proves it.
+func TestInspectionNeverFetchesReportedMalware(t *testing.T) {
+	w := newWorld(t)
+	files := map[string]string{"a.js": "x"}
+	w.addNPMArchive("mixed", []npmRel{{"1.0.0", 60, files}, {"1.0.1", 30, files}, {"1.0.2", 2, files}})
+	w.osv["mixed"] = `{"vulns":[{"id":"MAL-1","affected":[{"package":{"name":"mixed","ecosystem":"npm"},"versions":["1.0.1"]}]}]}`
+	w.addNPMArchive("allbad", []npmRel{{"2.0.0", 2, files}})
+	w.osv["allbad"] = `{"vulns":[{"id":"MAL-2","affected":[{"package":{"name":"allbad","ecosystem":"npm"},"versions":["2.0.0"]}]}]}`
+	w.s.enqueueInspections(t.Context(), "npm", "mixed", []string{"1.0.2"})
+	w.s.enqueueInspections(t.Context(), "npm", "allbad", []string{"2.0.0"})
+	if err := w.s.runInspections(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	stored := func(name, version string) bool {
+		var n int
+		w.s.db.QueryRow(`SELECT count(*) FROM artifacts WHERE name=? AND version=?`, name, version).Scan(&n)
+		return n > 0
+	}
+	if stored("mixed", "1.0.1") || stored("allbad", "2.0.0") {
+		t.Fatal("a version reported as malware was downloaded")
+	}
+	if !stored("mixed", "1.0.2") || !stored("mixed", "1.0.0") {
+		t.Fatal("the clean releases should still be compared")
+	}
+	var prev, status, errText string
+	w.s.db.QueryRow(`SELECT previous FROM inspections WHERE name='mixed' AND version='1.0.2'`).Scan(&prev)
+	if prev != "1.0.0" {
+		t.Fatalf("comparison must skip over the reported version, got %q", prev)
+	}
+	w.s.db.QueryRow(`SELECT status, error FROM inspections WHERE name='allbad'`).Scan(&status, &errText)
+	if status != "skipped" || !strings.Contains(errText, "malware") {
+		t.Fatalf("%s: %s", status, errText)
+	}
+
+	// The comparison page explains itself, rather than waiting forever for a file it won't fetch.
+	admin := w.adminBrowser()
+	code, page := w.page(admin, "/diff/npm/allbad?to=2.0.0")
+	if code != 200 || !strings.Contains(page, "reported as malware") || strings.Contains(page, "downloading these releases") {
+		t.Fatalf("diff page: %d", code)
+	}
+	var queued int
+	w.s.db.QueryRow(`SELECT count(*) FROM inspections WHERE name='mixed' AND version='1.0.1'`).Scan(&queued)
+	if code, page := w.page(admin, "/diff/npm/mixed?to=1.0.2&from=1.0.1"); code != 200 || !strings.Contains(page, "reported as malware") {
+		t.Fatalf("choosing a reported version to compare with: %d", code)
+	}
+	w.s.db.QueryRow(`SELECT count(*) FROM inspections WHERE name='mixed' AND version='1.0.1'`).Scan(&queued)
+	if queued != 0 {
+		t.Fatal("a reported version was queued")
+	}
+	if err := w.s.runInspections(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	if stored("mixed", "1.0.1") {
+		t.Fatal("a reported version was downloaded after visiting the page")
+	}
+}
+
+// With no threat data, nothing can be called safe to fetch.
+func TestInspectionWaitsWhenThreatDataIsDown(t *testing.T) {
+	w := newWorld(t)
+	w.addNPMArchive("demo", []npmRel{{"1.0.0", 2, map[string]string{"a.js": "x"}}})
+	w.osvDown.Store(true)
+	w.s.enqueueInspections(t.Context(), "npm", "demo", []string{"1.0.0"})
+	if err := w.s.runInspections(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	var n int
+	w.s.db.QueryRow(`SELECT count(*) FROM artifacts WHERE name='demo'`).Scan(&n)
+	if n != 0 {
+		t.Fatal("downloaded a release without knowing whether it's reported")
+	}
+}
+
 func TestPreviousVersionForBackports(t *testing.T) {
 	at := func(d int) time.Time { return clock.Add(-time.Duration(d) * 24 * time.Hour) }
 	versions := map[string]versionInfo{
@@ -611,4 +684,37 @@ func newHookServer(got chan string) *httptest.Server {
 		b, _ := io.ReadAll(r.Body)
 		got <- string(b)
 	}))
+}
+
+func TestHeldReleasesAreInspectedFirst(t *testing.T) {
+	w := newWorld(t)
+	var names []string
+	for i := range inspectBatch + 5 {
+		n := fmt.Sprintf("ordinary%d", i)
+		names = append(names, n)
+		w.addNPMArchive(n, []npmRel{{"1.0.0", 60, map[string]string{"a.js": "x"}}})
+		w.s.enqueueInspections(t.Context(), "npm", n, []string{"1.0.0"})
+	}
+	w.addNPMArchive("urgent", []npmRel{{"1.0.0", 60, map[string]string{"a.js": "x"}}, {"1.0.1", 2, map[string]string{"a.js": "y"}}})
+	w.s.enqueueInspections(t.Context(), "npm", "urgent", []string{"1.0.1"}) // first queued as an ordinary download
+	w.packument("urgent")                                                   // then seen held, which moves it up
+	if err := w.s.runInspections(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	var status string
+	w.s.db.QueryRow(`SELECT status FROM inspections WHERE name='urgent' AND version='1.0.1'`).Scan(&status)
+	if status != "done" {
+		t.Fatalf("a held release waited behind ordinary downloads: %s", status)
+	}
+	var left int
+	w.s.db.QueryRow(`SELECT count(*) FROM inspections WHERE status='queued'`).Scan(&left)
+	if left == 0 {
+		t.Fatal("expected ordinary items still queued after one batch")
+	}
+	// Moving up never reopens finished work.
+	w.s.enqueueUrgent(t.Context(), "npm", "urgent", []string{"1.0.1"})
+	w.s.db.QueryRow(`SELECT status FROM inspections WHERE name='urgent' AND version='1.0.1'`).Scan(&status)
+	if status != "done" {
+		t.Fatalf("status changed to %s", status)
+	}
 }

@@ -64,6 +64,9 @@ func (s *Server) packageVersions(ctx context.Context, eco, name string) (map[str
 		}
 		facts := pypiFacts(doc, s.pypiLicense(ctx, name, rules["license"].Param), s.now())
 		for _, f := range doc.Files {
+			if !pypiInstallable(f.Filename) {
+				continue
+			}
 			v := pypiVersion(f.Filename)
 			info := out[v]
 			if t := f.uploaded(); t.After(info.Published) {

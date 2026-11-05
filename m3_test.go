@@ -753,3 +753,114 @@ func TestLockcheckComposer(t *testing.T) {
 		t.Fatal("an unreadable lockfile must fail, not pass")
 	}
 }
+
+func TestTrustedPublishingIsNotANewPublisher(t *testing.T) {
+	doc, err := parseNPM([]byte(fmt.Sprintf(`{"versions":{
+		"1.0.0":{"_npmUser":{"name":"alice"},"dist":{}},
+		"1.1.0":{"_npmUser":{"name":"GitHub Actions","trustedPublisher":{"id":"github"}},"dist":{}},
+		"1.2.0":{"_npmUser":{"name":"mallory"},"dist":{}}
+	},"time":{"1.0.0":%q,"1.1.0":%q,"1.2.0":%q}}`, days(30), days(20), days(10))))
+	if err != nil {
+		t.Fatal(err)
+	}
+	facts := npmFacts(doc, clock)
+	if len(facts["1.1.0"].Signals) != 0 {
+		t.Fatalf("moving to trusted publishing: %+v", facts["1.1.0"].Signals)
+	}
+	if s := facts["1.2.0"].Signals; len(s) != 1 || s[0].Code != "new-publisher" {
+		t.Fatalf("a new person's token must still be flagged: %+v", s)
+	}
+}
+
+func TestEstablishedPackagesAreNotTyposquats(t *testing.T) {
+	w := newWorld(t)
+	old := map[string]string{}
+	for i := range establishedReleases {
+		old[fmt.Sprintf("1.0.%d", i)] = days(800 - i)
+	}
+	w.addNPM("lodahs", "1.0.4", old)                                                                                                              // an old, busy package one edit from lodash
+	w.addNPM("lodashh", "1.0.0", map[string]string{"1.0.0": days(800)})                                                                           // old, but with no history
+	w.addNPM("expres", "1.0.4", map[string]string{"1.0.0": days(30), "1.0.1": days(29), "1.0.2": days(28), "1.0.3": days(27), "1.0.4": days(26)}) // new
+	w.setRule("typosquat", modeBlock, "")
+	if code, _ := w.get("/npm/lodahs"); code != 200 {
+		t.Fatalf("established package: %d", code)
+	}
+	if code, _ := w.get("/npm/lodashh"); code != 403 {
+		t.Fatalf("a single old release isn't a history: %d", code)
+	}
+	if code, _ := w.get("/npm/expres"); code != 403 {
+		t.Fatalf("a new package with many releases: %d", code)
+	}
+}
+
+// Leaving an ancient version out isn't news, so it mustn't look like someone was refused.
+func TestOnlyMeaningfulWithholdingIsLogged(t *testing.T) {
+	cases := []struct {
+		name, want string
+		versions   []npmSpec
+		osv        string
+	}{
+		{name: "oldversiononly", want: "", versions: []npmSpec{
+			{Version: "0.1.0", Time: days(900), Publisher: "a", Scripts: false},
+			{Version: "1.0.0", Time: days(30), Publisher: "a"},
+		}, osv: `{}`},
+		{name: "malwareinold", want: "refused", versions: []npmSpec{
+			{Version: "0.1.0", Time: days(900), Publisher: "a"},
+			{Version: "1.0.0", Time: days(30), Publisher: "a"},
+		}, osv: `{"vulns":[{"id":"MAL-1","affected":[{"package":{"name":"malwareinold","ecosystem":"npm"},"versions":["0.1.0"]}]}]}`},
+		{name: "newestheld", want: "held", versions: []npmSpec{
+			{Version: "1.0.0", Time: days(30), Publisher: "a"},
+			{Version: "1.0.1", Time: days(1), Publisher: "a"},
+		}, osv: `{}`},
+	}
+	for _, c := range cases {
+		t.Run(c.name, func(t *testing.T) {
+			w := newWorld(t)
+			w.addNPMSpec(c.name, c.versions)
+			w.osv[c.name] = c.osv
+			if c.name == "oldversiononly" {
+				if _, err := w.s.db.Exec(`INSERT INTO overrides (eco, name, version, action, reason, actor, created_at) VALUES ('npm',?,'0.1.0','block','old','admin',0)`, c.name); err != nil {
+					t.Fatal(err)
+				}
+			}
+			w.packument(c.name)
+			var action string
+			w.s.db.QueryRow(`SELECT action FROM events WHERE name=? AND action IN ('held','refused')`, c.name).Scan(&action)
+			if action != c.want {
+				t.Fatalf("logged %q, want %q", action, c.want)
+			}
+		})
+	}
+	// A direct attempt at a withheld version is always recorded, however old it is.
+	w := newWorld(t)
+	w.addNPMSpec("direct", []npmSpec{{Version: "0.1.0", Time: days(900), Publisher: "a"}, {Version: "1.0.0", Time: days(30), Publisher: "a"}})
+	w.s.db.Exec(`INSERT INTO overrides (eco, name, version, action, reason, actor, created_at) VALUES ('npm','direct','0.1.0','block','old','admin',0)`)
+	if code, _ := w.get("/npm/direct/-/direct-0.1.0.tgz"); code != 403 {
+		t.Fatalf("direct: %d", code)
+	}
+	if w.events("refused") != 1 {
+		t.Fatal("a direct attempt must be logged")
+	}
+}
+
+func TestOldPythonInstallersAreIgnored(t *testing.T) {
+	w := newWorld(t)
+	wheel := []byte("w")
+	w.files["/f/pkg-1.0.0-py3-none-any.whl"] = wheel
+	w.docs["/simple/pkg/"] = fmt.Sprintf(`{"name":"pkg","versions":["1.0.0"],"files":[
+		{"filename":"pkg-0.1.win32-py2.5.exe","url":"https://files.pythonhosted.org/x.exe","hashes":{"sha256":"aa"},"upload-time":%q},
+		{"filename":"pkg-1.0.0-py3-none-any.whl","url":%q,"hashes":{"sha256":%q},"upload-time":%q}]}`, days(3000), w.up.URL+"/f/pkg-1.0.0-py3-none-any.whl", hexsum(wheel), days(30))
+	code, body := w.get("/pypi/simple/pkg/", "Accept", pypiJSON)
+	if code != 200 || strings.Contains(body, ".exe") {
+		t.Fatalf("%d %s", code, body)
+	}
+	if w.events("refused") != 0 {
+		t.Fatal("an installer no client can use isn't a refusal")
+	}
+	if code, page := w.page(w.adminBrowser(), "/packages/pypi/pkg"); code != 200 || strings.Contains(page, "Unreadable filename") {
+		t.Fatalf("package page: %d", code)
+	}
+	if code, _ := w.get("/pypi/files/pkg/pkg-0.1.win32-py2.5.exe"); code != 403 {
+		t.Fatalf("asked for directly, it's still refused: %d", code)
+	}
+}

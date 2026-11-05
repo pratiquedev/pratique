@@ -79,6 +79,18 @@ func pypiVersion(file string) string {
 	return ""
 }
 
+// pypiInstallable leaves out old Windows and Linux installers, such as numpy-1.3.0.win32-py2.5.exe.
+// pip and uv can't use them, so withholding one isn't a decision anyone needs to hear about.
+func pypiInstallable(file string) bool {
+	lower := strings.ToLower(file)
+	for _, ext := range []string{".exe", ".msi", ".rpm", ".deb", ".dmg"} {
+		if strings.HasSuffix(lower, ext) {
+			return false
+		}
+	}
+	return true
+}
+
 func (s *Server) handlePyPI(w http.ResponseWriter, r *http.Request) {
 	rest := strings.TrimPrefix(r.URL.Path, "/pypi/")
 	if r.Method == http.MethodPost && strings.TrimSuffix(rest, "/") == "legacy" {
@@ -165,7 +177,11 @@ func (s *Server) pypiProject(w http.ResponseWriter, r *http.Request, rawName str
 	var newest string
 	var newestAt time.Time
 	var newestVerdict verdict
+	var newestOffered time.Time
 	for _, f := range doc.Files {
+		if !pypiInstallable(f.Filename) {
+			continue
+		}
 		ver := pypiVersion(f.Filename)
 		// Evaluated per file: a new wheel added to an old release gets its own quarantine.
 		v := pol.check(ver, f.uploaded(), facts[ver])
@@ -185,10 +201,13 @@ func (s *Server) pypiProject(w http.ResponseWriter, r *http.Request, rawName str
 		f.URL = s.cfg.PublicURL + "/pypi/files/" + name + "/" + url.PathEscape(f.Filename)
 		kept = append(kept, f)
 		versions[ver] = true
+		if f.uploaded().After(newestOffered) {
+			newestOffered = f.uploaded()
+		}
 	}
 
 	s.enqueueHeld(ctx, "pypi", name, held)
-	if withheld > 0 {
+	if withheld > 0 && worthLogging(newestVerdict, newestAt, newestOffered) {
 		s.logEventOnce(ctx, event{
 			Actor: actorOf(r), IP: s.clientIP(r), Eco: "pypi", Name: name, Version: newest,
 			Action: newestVerdict.Status(), Rule: newestVerdict.Rule,
