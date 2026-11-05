@@ -1,0 +1,82 @@
+{{define "content"}}{{with .Data}}
+{{$eco := .Eco}}{{$name := .Name}}
+<h1 class="pkg-title">{{.Name}}</h1>
+<p class="lede">{{ecoLabel .Eco}} package with {{plural .Total "version"}}: {{.Cleared}} cleared, {{.Held}} held, {{.Refused}} refused.</p>
+
+{{if .Overrides}}
+<section>
+  <h2>Exceptions</h2>
+  <ul class="exceptions">
+  {{range .Overrides}}
+    <li>
+      <div><strong>{{if eq .Action "allow"}}Allow{{else}}Block{{end}} {{if eq .Version "*"}}all versions{{else}}<span class="ver">{{.Version}}</span>{{end}}</strong>
+      <div class="sub">{{.Reason}} (set by {{.Actor}}, {{ago .CreatedAt}})</div></div>
+      <form action="/overrides/delete" method="post">
+        <input type="hidden" name="eco" value="{{$eco}}"><input type="hidden" name="name" value="{{$name}}"><input type="hidden" name="version" value="{{.Version}}">
+        <button type="submit" class="quiet">Remove exception</button>
+      </form>
+    </li>
+  {{end}}
+  </ul>
+</section>
+{{end}}
+
+<section>
+  <h2>Versions</h2>
+  {{if .Releases}}
+  <div class="table-wrap"><table>
+    <thead><tr><th scope="col">Decision</th><th scope="col">Version</th><th scope="col">Why</th><th scope="col">Published</th><th scope="col">Pulled</th><th scope="col">Exception</th></tr></thead>
+    <tbody>
+    {{range .Releases}}
+      <tr>
+        <td>{{template "status" .Status}}</td>
+        <td class="pkg"><span class="ver">{{.Version}}</span></td>
+        <td class="why">{{.Verdict.Reason}}</td>
+        <td class="when">{{if .Published.IsZero}}Unknown{{else}}<span title="{{absolute .Published}}">{{ago .Published}}</span>{{end}}</td>
+        <td>{{if .PulledBy}}By {{join .PulledBy ", "}}{{else}}<span class="sub">Not pulled</span>{{end}}</td>
+        <td>
+          <details class="exception">
+            <summary>Set exception<span class="sr"> for {{.Version}}</span></summary>
+            <form action="/overrides" method="post">
+              <input type="hidden" name="eco" value="{{$eco}}"><input type="hidden" name="name" value="{{$name}}"><input type="hidden" name="version" value="{{.Version}}">
+              {{if eq .Verdict.Rule "malware"}}<p class="warn">This version is reported as malware. Allow it only if you have confirmed the report is wrong.</p>{{end}}
+              <label for="reason-{{.Version}}">Reason</label>
+              <input id="reason-{{.Version}}" name="reason" required maxlength="500">
+              <div class="row">
+                {{if ne .Status "cleared"}}<button type="submit" name="action" value="allow">Allow this version</button>{{end}}
+                <button type="submit" name="action" value="block" class="danger">Block this version</button>
+              </div>
+            </form>
+          </details>
+        </td>
+      </tr>
+    {{end}}
+    </tbody>
+  </table></div>
+  {{if lt .Shown .Total}}<p class="sub">Showing the newest {{.Shown}} of {{.Total}} versions.</p>{{end}}
+  {{else}}
+  <p class="empty">The registry lists no versions for this package.</p>
+  {{end}}
+</section>
+
+<section>
+  <h2>Exception for every version</h2>
+  <form class="whole" action="/overrides" method="post">
+    <input type="hidden" name="eco" value="{{.Eco}}"><input type="hidden" name="name" value="{{.Name}}"><input type="hidden" name="version" value="*">
+    <label for="reason-all">Reason</label>
+    <input id="reason-all" name="reason" required maxlength="500">
+    <p class="sub">Allowing skips quarantine for future releases too, but known malware stays refused. Blocking refuses every version.</p>
+    <div class="row">
+      <button type="submit" name="action" value="allow">Allow all versions</button>
+      <button type="submit" name="action" value="block" class="danger">Block all versions</button>
+    </div>
+  </form>
+</section>
+
+{{if .Events}}
+<section>
+  <h2>Recent activity</h2>
+  {{template "eventrows" .Events}}
+</section>
+{{end}}
+{{end}}{{end}}

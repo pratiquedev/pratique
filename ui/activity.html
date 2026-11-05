@@ -1,0 +1,13 @@
+{{define "content"}}{{with .Data}}
+{{$cur := .Filter}}
+<h1>Activity</h1>
+<nav class="filters" aria-label="Filter activity">
+  {{range .Filters}}<a href="/activity{{if .Value}}?status={{.Value}}{{end}}" {{if eq $cur .Value}}aria-current="true"{{end}}>{{.Label}}</a>{{end}}
+</nav>
+{{if .Events}}
+  {{template "eventrows" .Events}}
+  {{if .Next}}<p><a href="/activity?{{if .Filter}}status={{.Filter}}&amp;{{end}}before={{.Next}}">Show older activity</a></p>{{end}}
+{{else}}
+  <p class="empty">Nothing matches this filter yet.</p>
+{{end}}
+{{end}}{{end}}

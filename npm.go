@@ -1,0 +1,317 @@
+package main
+
+import (
+	"bytes"
+	"crypto/sha256"
+	"encoding/hex"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"log/slog"
+	"net/http"
+	"net/url"
+	"path"
+	"regexp"
+	"sort"
+	"strings"
+	"time"
+
+	"golang.org/x/mod/semver"
+)
+
+var npmName = regexp.MustCompile(`^(@[A-Za-z0-9~-][A-Za-z0-9._~-]*/)?[A-Za-z0-9~-][A-Za-z0-9._~-]*$`)
+
+// abbreviated fields, per npm's install-v1 metadata format.
+var npmAbbrevFields = []string{
+	"name", "version", "dist", "deprecated", "dependencies", "optionalDependencies",
+	"devDependencies", "peerDependencies", "peerDependenciesMeta", "bundleDependencies",
+	"bundledDependencies", "acceptDependencies", "bin", "directories", "engines", "cpu", "os",
+	"libc", "funding", "_hasShrinkwrap", "hasInstallScript",
+}
+
+func (s *Server) handleNPM(w http.ResponseWriter, r *http.Request) {
+	// Scoped names arrive as @scope%2Fname, so routing must use the escaped path.
+	rest := strings.TrimPrefix(r.URL.EscapedPath(), "/npm/")
+	if strings.HasPrefix(rest, "-/") {
+		// Audit and search aren't offered in M1. This runs before the method check because a
+		// default npm install POSTs to the audit endpoint.
+		http.NotFound(w, r)
+		return
+	}
+	if r.Method != http.MethodGet && r.Method != http.MethodHead {
+		http.Error(w, "pratique: publishing is not supported yet", http.StatusMethodNotAllowed)
+		return
+	}
+	escName, file, isTarball := strings.Cut(rest, "/-/")
+	name, err := url.PathUnescape(escName)
+	if err != nil || !npmName.MatchString(name) {
+		http.Error(w, "pratique: invalid package name", http.StatusBadRequest)
+		return
+	}
+	if s.reserved(name) {
+		http.Error(w, "pratique: "+name+" is a reserved internal name and is never fetched upstream", http.StatusNotFound)
+		return
+	}
+	if isTarball {
+		s.npmTarball(w, r, name, file)
+		return
+	}
+	s.npmMetadata(w, r, name)
+}
+
+type npmDoc struct {
+	raw      map[string]json.RawMessage
+	versions map[string]json.RawMessage
+	times    map[string]string
+	tags     map[string]string
+}
+
+func parseNPM(body []byte) (*npmDoc, error) {
+	d := &npmDoc{}
+	if err := json.Unmarshal(body, &d.raw); err != nil {
+		return nil, fmt.Errorf("parsing npm metadata: %w", err)
+	}
+	for key, dst := range map[string]any{"versions": &d.versions, "time": &d.times, "dist-tags": &d.tags} {
+		if b, ok := d.raw[key]; ok {
+			if err := json.Unmarshal(b, dst); err != nil {
+				return nil, fmt.Errorf("parsing npm %s: %w", key, err)
+			}
+		}
+	}
+	return d, nil
+}
+
+func (d *npmDoc) published(version string) time.Time {
+	t, err := time.Parse(time.RFC3339, d.times[version])
+	if err != nil {
+		return time.Time{}
+	}
+	return t
+}
+
+// metaError turns a metadata failure into the right client response.
+func (s *Server) metaError(w http.ResponseWriter, err error) {
+	if errors.Is(err, errNotFound) {
+		http.Error(w, "pratique: package not found upstream", http.StatusNotFound)
+		return
+	}
+	slog.Error("metadata fetch failed", "err", err)
+	http.Error(w, "pratique: could not reach the upstream registry", http.StatusBadGateway)
+}
+
+func (s *Server) npmMetadata(w http.ResponseWriter, r *http.Request, name string) {
+	ctx := r.Context()
+	body, err := s.fetchMeta(ctx, "npm", name)
+	if err != nil {
+		s.metaError(w, err)
+		return
+	}
+	doc, err := parseNPM(body)
+	if err != nil {
+		s.metaError(w, err)
+		return
+	}
+	pol, err := s.policyFor(ctx, "npm", name)
+	if err != nil {
+		s.unavailable(w, err)
+		return
+	}
+
+	kept := map[string]json.RawMessage{}
+	allowed := []string{}
+	var withheld []string
+	var newestBlocked string
+	var newestBlockedAt time.Time
+	var newestVerdict verdict
+	abbreviated := strings.Contains(r.Header.Get("Accept"), "application/vnd.npm.install-v1+json")
+	for ver, raw := range doc.versions {
+		pub := doc.published(ver)
+		v := pol.check(ver, pub)
+		if !v.OK {
+			withheld = append(withheld, ver)
+			if newestBlocked == "" || pub.After(newestBlockedAt) {
+				newestBlocked, newestBlockedAt, newestVerdict = ver, pub, v
+			}
+			continue
+		}
+		out, err := s.rewriteNPMVersion(raw, name, abbreviated)
+		if err != nil {
+			slog.Warn("dropping unparseable npm version", "name", name, "version", ver, "err", err)
+			continue
+		}
+		kept[ver] = out
+		allowed = append(allowed, ver)
+	}
+
+	if len(withheld) > 0 {
+		s.logEventOnce(ctx, event{
+			Actor: actorOf(r), IP: r.RemoteAddr, Eco: "npm", Name: name, Version: newestBlocked,
+			Action: newestVerdict.Status(), Rule: newestVerdict.Rule,
+			Detail: fmt.Sprintf("%d of %s withheld from metadata. Newest: %s", len(withheld), plural(len(doc.versions), "version"), newestVerdict.Reason),
+		})
+	}
+	if len(kept) == 0 && len(withheld) > 0 {
+		// The JSON "error" field is what npm prints to the developer.
+		writeJSON(w, http.StatusForbidden, map[string]string{"error": fmt.Sprintf("pratique: no version of %s is cleared. %s", name, newestVerdict.Reason)})
+		return
+	}
+
+	tags := repointTags(doc.tags, kept, allowed)
+	times := map[string]string{}
+	for k, t := range doc.times {
+		_, keep := kept[k]
+		if keep || k == "created" || k == "modified" {
+			times[k] = t
+		}
+	}
+
+	out := map[string]any{"name": name, "dist-tags": tags, "versions": kept, "time": times}
+	if !abbreviated {
+		for _, k := range []string{"description", "homepage", "repository", "license", "maintainers", "keywords", "author", "bugs"} {
+			if b, ok := doc.raw[k]; ok {
+				out[k] = b
+			}
+		}
+	} else if b, ok := doc.times["modified"]; ok {
+		out["modified"] = b
+	}
+
+	serveBytes(w, r, out, "application/json")
+}
+
+// serveBytes writes JSON with an ETag derived from the filtered output, so a policy change
+// invalidates client caches. Metadata is never cacheable without revalidation.
+func serveBytes(w http.ResponseWriter, r *http.Request, v any, contentType string) {
+	b, err := json.Marshal(v)
+	if err != nil {
+		http.Error(w, "pratique: encoding failed", http.StatusInternalServerError)
+		return
+	}
+	serveRaw(w, r, b, contentType)
+}
+
+func serveRaw(w http.ResponseWriter, r *http.Request, b []byte, contentType string) {
+	sum := sha256.Sum256(b)
+	w.Header().Set("ETag", `"`+hex.EncodeToString(sum[:16])+`"`)
+	w.Header().Set("Content-Type", contentType)
+	w.Header().Set("Cache-Control", "no-cache")
+	// ponytail: no gzip on metadata; large documents are slow over real networks. Planned in M2.
+	http.ServeContent(w, r, "", time.Time{}, bytes.NewReader(b))
+}
+
+func writeJSON(w http.ResponseWriter, code int, v any) {
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(code)
+	json.NewEncoder(w).Encode(v)
+}
+
+func (s *Server) rewriteNPMVersion(raw json.RawMessage, name string, abbreviated bool) (json.RawMessage, error) {
+	var v map[string]json.RawMessage
+	if err := json.Unmarshal(raw, &v); err != nil {
+		return nil, err
+	}
+	var dist map[string]json.RawMessage
+	if err := json.Unmarshal(v["dist"], &dist); err != nil {
+		return nil, err
+	}
+	var tarball string
+	if err := json.Unmarshal(dist["tarball"], &tarball); err != nil {
+		return nil, err
+	}
+	nu, err := json.Marshal(s.cfg.PublicURL + "/npm/" + name + "/-/" + path.Base(tarball))
+	if err != nil {
+		return nil, err
+	}
+	dist["tarball"] = nu
+	if v["dist"], err = json.Marshal(dist); err != nil {
+		return nil, err
+	}
+	if abbreviated {
+		short := make(map[string]json.RawMessage, len(npmAbbrevFields))
+		for _, k := range npmAbbrevFields {
+			if b, ok := v[k]; ok {
+				short[k] = b
+			}
+		}
+		v = short
+	}
+	return json.Marshal(v)
+}
+
+// repointTags keeps tags on cleared versions and moves latest to the best cleared stable release
+// not newer than the original. Other tags on withheld versions are removed.
+func repointTags(tags map[string]string, kept map[string]json.RawMessage, allowed []string) map[string]string {
+	out := map[string]string{}
+	for tag, ver := range tags {
+		if _, ok := kept[ver]; ok {
+			out[tag] = ver
+		}
+	}
+	if _, ok := out["latest"]; ok {
+		return out
+	}
+	orig := "v" + tags["latest"]
+	var below, stable []string
+	for _, v := range allowed {
+		sv := "v" + v
+		if !semver.IsValid(sv) || semver.Prerelease(sv) != "" {
+			continue
+		}
+		stable = append(stable, sv)
+		if !semver.IsValid(orig) || semver.Compare(sv, orig) < 0 {
+			below = append(below, sv)
+		}
+	}
+	pool := below
+	if len(pool) == 0 {
+		pool = stable
+	}
+	if len(pool) > 0 {
+		sort.Slice(pool, func(i, j int) bool { return semver.Compare(pool[i], pool[j]) < 0 })
+		out["latest"] = strings.TrimPrefix(pool[len(pool)-1], "v")
+	}
+	return out
+}
+
+func (s *Server) npmTarball(w http.ResponseWriter, r *http.Request, name, file string) {
+	ctx := r.Context()
+	if file == "" || strings.ContainsAny(file, "/\\") {
+		http.Error(w, "pratique: invalid file name", http.StatusBadRequest)
+		return
+	}
+	body, err := s.fetchMeta(ctx, "npm", name)
+	if err != nil {
+		s.metaError(w, err)
+		return
+	}
+	doc, err := parseNPM(body)
+	if err != nil {
+		s.metaError(w, err)
+		return
+	}
+	for ver, raw := range doc.versions {
+		var v struct {
+			Dist struct {
+				Tarball   string `json:"tarball"`
+				Integrity string `json:"integrity"`
+				Shasum    string `json:"shasum"`
+			} `json:"dist"`
+		}
+		if json.Unmarshal(raw, &v) != nil || path.Base(v.Dist.Tarball) != file {
+			continue
+		}
+		declared := ""
+		switch {
+		case strings.HasPrefix(v.Dist.Integrity, "sha512-"):
+			declared = v.Dist.Integrity
+		case v.Dist.Shasum != "":
+			declared = "sha1-" + v.Dist.Shasum
+		}
+		s.serveArtifact(w, r, artifactReq{
+			Eco: "npm", Name: name, Version: ver, File: file,
+			UpstreamURL: v.Dist.Tarball, Declared: declared, Published: doc.published(ver),
+		})
+		return
+	}
+	http.Error(w, "pratique: "+name+" has no published file named "+file, http.StatusNotFound)
+}

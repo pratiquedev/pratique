@@ -1,0 +1,127 @@
+#!/usr/bin/env bash
+# End-to-end check with real npm, pip and uv against the live registries and OSV.
+# Install scripts stay disabled: this tests resolution and download, not package behaviour.
+set -u
+cd "$(dirname "$0")/.."
+go build -o pratique . || exit 1
+
+work=$(mktemp -d)
+pids=()
+cleanup() { for p in "${pids[@]:-}"; do kill "$p" 2>/dev/null; done; rm -rf "$work"; }
+trap cleanup EXIT
+
+fails=0
+pass() { echo "PASS  $1"; }
+fail() { echo "FAIL  $1"; [ -n "${2:-}" ] && echo "$2" | tail -5 | sed 's/^/      /'; fails=$((fails + 1)); }
+
+start() { # port quarantine
+  PRATIQUE_LISTEN=127.0.0.1:$1 PRATIQUE_DATA=$work/data-$1 PRATIQUE_QUARANTINE=$2 \
+    PRATIQUE_ADMIN_TOKEN=e2e-admin-token ./pratique >"$work/server-$1.log" 2>&1 &
+  pids+=($!)
+  for _ in $(seq 50); do
+    node -e "fetch('http://127.0.0.1:$1/healthz').then(r=>process.exit(r.ok?0:1)).catch(()=>process.exit(1))" && return
+    sleep 0.2
+  done
+  echo "server on $1 did not start"; cat "$work/server-$1.log"; exit 1
+}
+
+npmproj() { rm -rf "$work/$1"; mkdir -p "$work/$1"; cd "$work/$1"; npm init -y >/dev/null; }
+installed() { node -p "require('$1/package.json').version"; }
+back() { cd - >/dev/null; }
+
+P=18484; R=http://127.0.0.1:$P
+start $P 168h
+NPM="npm --registry=$R/npm/ --ignore-scripts --no-audit --no-fund --cache=$work/npm-cache"
+
+echo "--- npm"
+npmproj a
+if out=$($NPM install lodash @types/node 2>&1) && [ -d node_modules/@types/node ]; then pass "installs plain and scoped packages"; else fail "installs plain and scoped packages" "$out"; fi
+if grep -q "127.0.0.1:$P/npm/lodash/-/" package-lock.json; then pass "lockfile records Pratique's URL"; else fail "lockfile records Pratique's URL"; fi
+back
+
+# Registries delete confirmed malware quickly, so a failed install alone proves nothing. These
+# checks use packages still published, and require a refusal in the audit log.
+refused() { sqlite3 "$work/data-$P/pratique.db" "SELECT count(*) FROM events WHERE action='refused' AND rule='malware' AND name='$1'"; }
+# Only the settings on the Connect page: audit stays on, as in a real first install.
+npmproj plain
+if out=$(npm --registry="$R/npm/" --cache="$work/npm-cache-plain" --ignore-scripts install lodash 2>&1) && [ -d node_modules/lodash ]; then
+  pass "default npm install with audit on"
+  echo "$out" | sed 's/^/      /'
+else
+  fail "default npm install with audit on" "$out"
+fi
+back
+
+npmproj b
+if out=$($NPM install getcookies 2>&1); then
+  fail "refuses known malware getcookies" "$out"
+elif [ "$(refused getcookies)" -gt 0 ] && echo "$out" | grep -q pratique; then
+  pass "refuses known malware getcookies, and npm shows the reason"
+else
+  fail "refuses known malware getcookies for the right reason" "$out"
+fi
+back
+
+npmproj c
+if out=$($NPM install lodash@4.17.21 2>&1); then
+  rm -rf node_modules "$work/npm-cache"
+  sed -i '' "s#http://127.0.0.1:$P/npm/#https://registry.npmjs.org/#g" package-lock.json
+  count="SELECT count(*) FROM events WHERE action='cleared' AND name='lodash' AND version='4.17.21'"
+  before=$(sqlite3 "$work/data-$P/pratique.db" "$count")
+  out=$($NPM ci 2>&1); status=$?
+  after=$(sqlite3 "$work/data-$P/pratique.db" "$count")
+  if [ "$status" -eq 0 ] && [ "$after" -gt "$before" ]; then
+    pass "a lockfile pointing at npmjs.org still downloads through Pratique"
+  else
+    fail "a lockfile pointing at npmjs.org still downloads through Pratique" "status=$status before=$before after=$after
+$out"
+  fi
+else fail "setup for npmjs.org lockfile" "$out"; fi
+back
+
+# Hold the current latest by setting the window just past its age.
+read -r latest hours <<<"$(node -e "
+fetch('https://registry.npmjs.org/lodash').then(r=>r.json()).then(d=>{
+  const l=d['dist-tags'].latest; console.log(l, Math.ceil((Date.now()-new Date(d.time[l]))/36e5)+1)})")"
+H=18485; HR=http://127.0.0.1:$H
+start $H "${hours}h"
+HNPM="npm --registry=$HR/npm/ --ignore-scripts --no-audit --no-fund --cache=$work/npm-cache-held"
+npmproj d
+if out=$($HNPM install lodash 2>&1); then
+  got=$(installed lodash)
+  if [ "$got" != "$latest" ]; then pass "held latest ($latest) resolves to an older version ($got)"; else fail "held latest resolves older" "got $got"; fi
+else fail "held latest resolves older" "$out"; fi
+back
+npmproj e
+if out=$($HNPM install "lodash@$latest" 2>&1); then fail "explicit install of held $latest is refused" "$out"; else pass "explicit install of held $latest is refused"; fi
+back
+code=$(node -e "fetch('$HR/npm/lodash/-/lodash-$latest.tgz').then(r=>console.log(r.status))")
+if [ "$code" = 403 ]; then pass "direct tarball URL of held version returns 403"; else fail "direct tarball URL returns 403" "got $code"; fi
+
+echo "--- Python"
+export UV_CACHE_DIR=$work/uv-cache UV_NO_CONFIG=1
+uv venv -q --seed "$work/venv" || exit 1
+if out=$(uv pip install -q --python "$work/venv/bin/python" --index-url "$R/pypi/simple/" requests 2>&1) && "$work/venv/bin/python" -c "import requests"; then pass "uv installs requests and its dependencies"; else fail "uv installs requests" "$out"; fi
+if out=$(env -u UV_CACHE_DIR "$work/venv/bin/python" -m pip install -q --no-cache-dir --index-url "$R/pypi/simple/" --trusted-host 127.0.0.1 "idna" "six" 2>&1) && "$work/venv/bin/python" -c "import six"; then pass "pip installs through the simple index"; else fail "pip installs" "$out"; fi
+# PyPI deletes malware outright, so no live malicious file exists to test against; unit tests cover
+# Python malware records. This proves a real client is refused on the same path, via the admin UI.
+node -e "
+const body=new URLSearchParams({eco:'pypi',name:'tomli',version:'*',action:'block',reason:'e2e check'});
+fetch('$R/overrides',{method:'POST',body,redirect:'manual',headers:{Authorization:'Basic '+btoa('x:e2e-admin-token')}}).then(r=>process.exit(r.status===303?0:1))" || fail "admin UI saves a block"
+if out=$(uv pip install -q --python "$work/venv/bin/python" --index-url "$R/pypi/simple/" --no-deps tomli 2>&1); then
+  fail "uv is refused a package blocked in the UI" "$out"
+elif [ "$(sqlite3 "$work/data-$P/pratique.db" "SELECT count(*) FROM events WHERE action='refused' AND name='tomli'")" -gt 0 ]; then
+  pass "uv is refused a package blocked in the UI"
+else
+  fail "uv is refused a package blocked in the UI, for the right reason" "$out"
+fi
+
+echo "--- Audit"
+db=$work/data-$P/pratique.db
+n=$(sqlite3 "$db" "SELECT count(*) FROM events WHERE action='cleared'")
+if [ "$n" -gt 0 ]; then pass "audit log recorded $n cleared downloads"; else fail "audit log has cleared downloads"; fi
+sqlite3 "$db" "SELECT action, count(*) FROM events GROUP BY action" | sed 's/^/      /'
+
+echo
+if [ "$fails" -gt 0 ]; then echo "$fails check(s) failed"; exit 1; fi
+echo "All end-to-end checks passed"

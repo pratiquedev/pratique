@@ -1,0 +1,34 @@
+{{define "content"}}{{with .Data}}
+<h1>Connect your tools</h1>
+<p class="lede">Point each tool at Pratique. Then block direct access to public registries, because a proxy only protects clients that can't go around it.</p>
+
+<section class="snippet">
+  <h2>npm</h2>
+  <p>Add this to <code>.npmrc</code> in your project or home directory:</p>
+<pre><code>registry={{.URL}}/npm/{{if .TokensRequired}}
+//{{.Host}}/npm/:_authToken=YOUR_TOKEN{{end}}</code></pre>
+</section>
+
+<section class="snippet">
+  <h2>pip</h2>
+  <p>Add this to <code>pip.conf</code>:</p>
+<pre><code>[global]
+index-url = {{.URL}}/pypi/simple/{{if .Insecure}}
+trusted-host = {{.HostName}}{{end}}</code></pre>
+  {{if .TokensRequired}}<p class="sub">Put your token in the URL as the password, for example <code>https://ci:YOUR_TOKEN@{{.Host}}/pypi/simple/</code>.</p>{{end}}
+</section>
+
+<section class="snippet">
+  <h2>uv</h2>
+  <p>Add this to <code>pyproject.toml</code>:</p>
+<pre><code>[[tool.uv.index]]
+name = "pratique"
+url = "{{.URL}}/pypi/simple/"
+default = true</code></pre>
+  {{if .TokensRequired}}<p class="sub">Set <code>UV_INDEX_PRATIQUE_USERNAME</code> and <code>UV_INDEX_PRATIQUE_PASSWORD</code>, with your token as the password.</p>{{end}}
+</section>
+
+{{if .Insecure}}
+<p class="alert">This server uses plain HTTP. Put it behind TLS before anyone uses it over a network.</p>
+{{end}}
+{{end}}{{end}}

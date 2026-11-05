@@ -1,0 +1,262 @@
+package main
+
+import (
+	"bytes"
+	"encoding/json"
+	"fmt"
+	"html/template"
+	"net/http"
+	"net/url"
+	"regexp"
+	"strings"
+	"time"
+)
+
+const pypiJSON = "application/vnd.pypi.simple.v1+json"
+
+var (
+	pypiNameRe = regexp.MustCompile(`^[A-Za-z0-9]([A-Za-z0-9._-]*[A-Za-z0-9])?$`)
+	pypiSep    = regexp.MustCompile(`[-_.]+`)
+)
+
+// normalizePyPI implements the PEP 503 name normalization.
+func normalizePyPI(name string) string {
+	return strings.ToLower(pypiSep.ReplaceAllString(name, "-"))
+}
+
+type pypiFile struct {
+	Filename     string            `json:"filename"`
+	URL          string            `json:"url"`
+	Hashes       map[string]string `json:"hashes"`
+	RequiresPy   string            `json:"requires-python,omitempty"`
+	Size         *int64            `json:"size,omitempty"`
+	UploadTime   string            `json:"upload-time,omitempty"`
+	Yanked       any               `json:"yanked,omitempty"`
+	CoreMetadata any               `json:"core-metadata,omitempty"`
+	DistInfo     any               `json:"dist-info-metadata,omitempty"`
+}
+
+type pypiDoc struct {
+	Name     string     `json:"name"`
+	Files    []pypiFile `json:"files"`
+	Versions []string   `json:"versions"`
+}
+
+func parsePyPI(body []byte) (*pypiDoc, error) {
+	var d pypiDoc
+	if err := json.Unmarshal(body, &d); err != nil {
+		return nil, fmt.Errorf("parsing PyPI metadata: %w", err)
+	}
+	return &d, nil
+}
+
+func (f pypiFile) uploaded() time.Time {
+	t, err := time.Parse(time.RFC3339, f.UploadTime)
+	if err != nil {
+		return time.Time{}
+	}
+	return t
+}
+
+// pypiVersion reads the version out of a filename, or returns "" when it can't, which policy
+// treats as a refusal.
+func pypiVersion(file string) string {
+	if strings.HasSuffix(file, ".whl") || strings.HasSuffix(file, ".egg") {
+		parts := strings.Split(file, "-")
+		if len(parts) >= 3 {
+			return strings.ToLower(parts[1])
+		}
+		return ""
+	}
+	for _, ext := range []string{".tar.gz", ".zip", ".tar.bz2", ".tgz", ".tar.xz"} {
+		if base, ok := strings.CutSuffix(file, ext); ok {
+			if i := strings.LastIndex(base, "-"); i > 0 {
+				return strings.ToLower(base[i+1:])
+			}
+		}
+	}
+	return ""
+}
+
+func (s *Server) handlePyPI(w http.ResponseWriter, r *http.Request) {
+	if r.Method != http.MethodGet && r.Method != http.MethodHead {
+		http.Error(w, "pratique: publishing is not supported yet", http.StatusMethodNotAllowed)
+		return
+	}
+	rest := strings.TrimPrefix(r.URL.Path, "/pypi/")
+	if sub, ok := strings.CutPrefix(rest, "simple/"); ok {
+		s.pypiProject(w, r, strings.TrimSuffix(sub, "/"))
+		return
+	}
+	if sub, ok := strings.CutPrefix(rest, "files/"); ok {
+		if name, file, ok := strings.Cut(sub, "/"); ok {
+			s.pypiFileGet(w, r, name, file)
+			return
+		}
+	}
+	http.NotFound(w, r)
+}
+
+func (s *Server) pypiLoad(w http.ResponseWriter, r *http.Request, rawName string) (string, *pypiDoc, bool) {
+	if !pypiNameRe.MatchString(rawName) {
+		http.Error(w, "pratique: invalid package name", http.StatusBadRequest)
+		return "", nil, false
+	}
+	name := normalizePyPI(rawName)
+	if s.reserved(name) {
+		http.Error(w, "pratique: "+name+" is a reserved internal name and is never fetched upstream", http.StatusNotFound)
+		return "", nil, false
+	}
+	body, err := s.fetchMeta(r.Context(), "pypi", name)
+	if err != nil {
+		s.metaError(w, err)
+		return "", nil, false
+	}
+	doc, err := parsePyPI(body)
+	if err != nil {
+		s.metaError(w, err)
+		return "", nil, false
+	}
+	return name, doc, true
+}
+
+func (s *Server) pypiProject(w http.ResponseWriter, r *http.Request, rawName string) {
+	ctx := r.Context()
+	name, doc, ok := s.pypiLoad(w, r, rawName)
+	if !ok {
+		return
+	}
+	pol, err := s.policyFor(ctx, "pypi", name)
+	if err != nil {
+		s.unavailable(w, err)
+		return
+	}
+
+	kept := []pypiFile{}
+	versions := map[string]bool{}
+	withheld := 0
+	var newest string
+	var newestAt time.Time
+	var newestVerdict verdict
+	for _, f := range doc.Files {
+		ver := pypiVersion(f.Filename)
+		// Evaluated per file: a new wheel added to an old release gets its own quarantine.
+		v := pol.check(ver, f.uploaded())
+		if !v.OK || f.Hashes["sha256"] == "" {
+			if v.OK {
+				v = verdict{Rule: "no-hash", Reason: "the registry declares no sha256 for this file"}
+			}
+			withheld++
+			if newest == "" || f.uploaded().After(newestAt) {
+				newest, newestAt, newestVerdict = ver, f.uploaded(), v
+			}
+			continue
+		}
+		f.URL = s.cfg.PublicURL + "/pypi/files/" + name + "/" + url.PathEscape(f.Filename)
+		kept = append(kept, f)
+		versions[ver] = true
+	}
+
+	if withheld > 0 {
+		s.logEventOnce(ctx, event{
+			Actor: actorOf(r), IP: r.RemoteAddr, Eco: "pypi", Name: name, Version: newest,
+			Action: newestVerdict.Status(), Rule: newestVerdict.Rule,
+			Detail: fmt.Sprintf("%d of %s withheld from metadata. Newest: %s", withheld, plural(len(doc.Files), "file"), newestVerdict.Reason),
+		})
+	}
+	if len(kept) == 0 && withheld > 0 {
+		http.Error(w, fmt.Sprintf("pratique: no file of %s is cleared. %s", name, newestVerdict.Reason), http.StatusForbidden)
+		return
+	}
+
+	if strings.Contains(r.Header.Get("Accept"), pypiJSON) {
+		vers := []string{}
+		for _, v := range doc.Versions {
+			if versions[strings.ToLower(v)] {
+				vers = append(vers, v)
+			}
+		}
+		serveBytes(w, r, map[string]any{
+			"meta": map[string]string{"api-version": "1.1"},
+			"name": name, "files": kept, "versions": vers,
+		}, pypiJSON)
+		return
+	}
+
+	var buf bytes.Buffer
+	if err := pypiHTML.Execute(&buf, map[string]any{"Name": name, "Files": kept}); err != nil {
+		s.unavailable(w, err)
+		return
+	}
+	serveRaw(w, r, buf.Bytes(), "text/html; charset=utf-8")
+}
+
+func metadataSHA(v any) string {
+	if m, ok := v.(map[string]any); ok {
+		if h, ok := m["sha256"].(string); ok {
+			return h
+		}
+	}
+	return ""
+}
+
+func yankedReason(v any) (string, bool) {
+	switch t := v.(type) {
+	case bool:
+		return "", t
+	case string:
+		return t, true
+	}
+	return "", false
+}
+
+var pypiHTML = template.Must(template.New("simple").Funcs(template.FuncMap{
+	"metasha": func(f pypiFile) string {
+		if h := metadataSHA(f.CoreMetadata); h != "" {
+			return h
+		}
+		return metadataSHA(f.DistInfo)
+	},
+	"yanked":       func(f pypiFile) bool { _, y := yankedReason(f.Yanked); return y },
+	"yankedReason": func(f pypiFile) string { r, _ := yankedReason(f.Yanked); return r },
+}).Parse(`<!DOCTYPE html>
+<html><head><meta name="pypi:repository-version" content="1.1"><title>{{.Name}}</title></head><body>
+{{range .Files}}<a href="{{.URL}}#sha256={{index .Hashes "sha256"}}"{{with .RequiresPy}} data-requires-python="{{.}}"{{end}}{{with metasha .}} data-core-metadata="sha256={{.}}" data-dist-info-metadata="sha256={{.}}"{{end}}{{if yanked .}} data-yanked="{{yankedReason .}}"{{end}}>{{.Filename}}</a><br>
+{{end}}</body></html>
+`))
+
+// pypiFileGet serves a distribution, or its PEP 658 metadata when the path ends in ".metadata".
+// Both use the parent file's policy result, so metadata can't reveal a withheld release.
+func (s *Server) pypiFileGet(w http.ResponseWriter, r *http.Request, rawName, file string) {
+	name, doc, ok := s.pypiLoad(w, r, rawName)
+	if !ok {
+		return
+	}
+	dist, sidecar := strings.CutSuffix(file, ".metadata")
+	for _, f := range doc.Files {
+		if f.Filename != dist {
+			continue
+		}
+		a := artifactReq{
+			Eco: "pypi", Name: name, Version: pypiVersion(f.Filename), File: file,
+			UpstreamURL: f.URL, Published: f.uploaded(), Sidecar: sidecar,
+		}
+		if sidecar {
+			h := metadataSHA(f.CoreMetadata)
+			if h == "" {
+				h = metadataSHA(f.DistInfo)
+			}
+			if h == "" {
+				http.NotFound(w, r) // clients fall back to the full file
+				return
+			}
+			a.UpstreamURL += ".metadata"
+			a.Declared = "sha256-" + h
+		} else if h := f.Hashes["sha256"]; h != "" {
+			a.Declared = "sha256-" + h
+		}
+		s.serveArtifact(w, r, a)
+		return
+	}
+	http.Error(w, "pratique: "+name+" has no published file named "+file, http.StatusNotFound)
+}

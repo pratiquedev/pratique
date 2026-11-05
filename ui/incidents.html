@@ -1,0 +1,30 @@
+{{define "content"}}{{with .Data}}
+<h1>Incidents</h1>
+{{if .List}}
+<ul class="incidents">
+  {{range .List}}
+  <li {{if .Resolved}}class="resolved"{{end}}>
+    <div class="head">
+      <div>
+        <h2>{{.Title}}</h2>
+        <p class="pkg"><a href="{{pkgpath .Eco .Name}}">{{.Name}}</a> <span class="ver">{{.Version}}</span> <span class="sub">{{ecoLabel .Eco}}, opened {{ago .TS}}</span></p>
+      </div>
+      {{if .Resolved}}<span class="sub">Resolved {{ago .ResolvedAt}}</span>{{else}}
+      <form action="/incidents/{{.ID}}/resolve" method="post"><button type="submit">Mark as resolved</button></form>
+      {{end}}
+    </div>
+    <p class="why">{{.Detail}}</p>
+    {{if .Pulled}}
+    <h3>Who pulled this version</h3>
+    <ul class="plain">{{range .Pulled}}<li><strong>{{.Actor}}</strong>: {{plural .Count "download"}}, most recent {{ago .Last}}</li>{{end}}</ul>
+    <p class="sub">Check these machines, and rotate any credentials they hold if the package ran there.</p>
+    {{else}}
+    <p class="sub">No client has downloaded this version through Pratique.</p>
+    {{end}}
+  </li>
+  {{end}}
+</ul>
+{{else}}
+<p class="empty">No incidents. One opens when a package you already pulled is reported as malware, or when a published file changes upstream.</p>
+{{end}}
+{{end}}{{end}}

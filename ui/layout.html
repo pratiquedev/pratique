@@ -1,0 +1,43 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>{{.Title}} | Pratique</title>
+<link rel="icon" href="/assets/icon.svg" type="image/svg+xml">
+<link rel="stylesheet" href="/assets/style.css">
+</head>
+<body>
+<a class="skip" href="#main">Skip to content</a>
+<header class="rail">
+  <a class="brand" href="/"><span class="flag flag-q" aria-hidden="true"></span>Pratique</a>
+  <nav aria-label="Main">
+    <a href="/" {{if eq .Nav "overview"}}aria-current="page"{{end}}>Overview</a>
+    <a href="/packages" {{if or (eq .Nav "packages") (eq .Nav "package")}}aria-current="page"{{end}}>Packages</a>
+    <a href="/activity" {{if eq .Nav "activity"}}aria-current="page"{{end}}>Activity</a>
+    <a href="/incidents" {{if eq .Nav "incidents"}}aria-current="page"{{end}}>Incidents{{if .OpenIncidents}} <span class="count">{{.OpenIncidents}}<span class="sr"> open</span></span>{{end}}</a>
+    <a href="/connect" {{if eq .Nav "connect"}}aria-current="page"{{end}}>Connect</a>
+  </nav>
+</header>
+<main id="main">
+{{template "content" .}}
+</main>
+</body>
+</html>
+{{define "status"}}<span class="status status-{{.}}"><span class="flag flag-{{.}}" aria-hidden="true"></span>{{.}}</span>{{end}}
+{{define "eventrows"}}
+<div class="table-wrap"><table>
+  <thead><tr><th scope="col">Decision</th><th scope="col">Package</th><th scope="col">Why</th><th scope="col">Who</th><th scope="col">When</th></tr></thead>
+  <tbody>
+  {{range .}}
+    <tr>
+      <td>{{if flagFor .Action}}{{template "status" .Action}}{{else}}<span class="status status-plain">{{if eq .Rule "allow"}}exception: allow{{else if eq .Rule "block"}}exception: block{{else}}{{.Rule}}{{end}}</span>{{end}}</td>
+      <td class="pkg">{{if .Name}}<a href="{{pkgpath .Eco .Name}}">{{.Name}}</a>{{if .Version}}<span class="ver">{{.Version}}</span>{{end}}<div class="sub">{{ecoLabel .Eco}}</div>{{else}}<span class="sub">System</span>{{end}}</td>
+      <td class="why">{{if eq .Action "cleared"}}<span title="{{.Detail}}">Hash verified</span>{{else}}{{.Detail}}{{end}}</td>
+      <td>{{.Actor}}</td>
+      <td class="when" title="{{absolute .TS}}">{{ago .TS}}</td>
+    </tr>
+  {{end}}
+  </tbody>
+</table></div>
+{{end}}

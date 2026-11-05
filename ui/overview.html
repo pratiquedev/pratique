@@ -1,0 +1,40 @@
+{{define "content"}}{{with .Data}}
+<h1>Last 24 hours</h1>
+<div class="hoist">
+  <a href="/activity?status=cleared"><span class="flag flag-cleared" aria-hidden="true"></span><strong>{{.Cleared}}</strong> {{if eq .Cleared 1}}file{{else}}files{{end}} cleared</a>
+  <a href="/activity?status=held"><span class="flag flag-held" aria-hidden="true"></span><strong>{{.Held}}</strong> held in quarantine</a>
+  <a href="/activity?status=refused"><span class="flag flag-refused" aria-hidden="true"></span><strong>{{.Refused}}</strong> refused</a>
+</div>
+
+{{if $.OpenIncidents}}
+<p class="alert"><a href="/incidents">{{plural $.OpenIncidents "open incident"}} {{if eq $.OpenIncidents 1}}needs{{else}}need{{end}} review.</a></p>
+{{end}}
+
+<div class="split">
+<section>
+  <h2>Latest decisions</h2>
+  {{if .Recent}}
+    {{template "eventrows" .Recent}}
+    <p><a href="/activity">See all activity</a></p>
+  {{else}}
+    <p class="empty">No packages have come through yet. <a href="/connect">Connect npm, pip or uv</a> to start.</p>
+  {{end}}
+</section>
+
+<aside>
+  <h2>Current setup</h2>
+  <dl class="facts">
+    <div><dt>Quarantine</dt><dd>{{.Quarantine}}</dd></div>
+    <div><dt>Threat data checked</dt><dd>{{if .IntelAt.IsZero}}Not yet{{else}}{{ago .IntelAt}}{{end}}</dd></div>
+    <div><dt>Packages seen</dt><dd>{{.Packages}}</dd></div>
+    <div><dt>Files stored</dt><dd>{{.Files}} ({{bytes .Stored}})</dd></div>
+  </dl>
+  {{if .HeldEvents}}
+  <h2>Recently held</h2>
+  <ul class="plain">
+    {{range .HeldEvents}}<li><a href="{{pkgpath .Eco .Name}}">{{.Name}}</a> <span class="ver">{{.Version}}</span></li>{{end}}
+  </ul>
+  {{end}}
+</aside>
+</div>
+{{end}}{{end}}
