@@ -14,15 +14,17 @@
   <p class="muted small">Need a version that's held or refused? Open it below, check what changed, and choose <strong>Request exception</strong>. Admins can allow it directly.</p>
 </section>
 
+<p class="muted panel-note">These are versions someone has asked for in the last 30 days that are still blocked today. A blocked old version isn't listed when clients get a newer one anyway, so check a package's page to see all its versions.</p>
+{{if .Truncated}}<p class="callout">This covers the {{.Limit}} most recently blocked packages.</p>{{end}}
+
 <section class="section">
-  <div class="section-head"><h2>Refused in the last 30 days</h2></div>
-  {{if .Refused}}{{template "blocked-table" .Refused}}{{else}}<p class="empty panel">Nothing has been refused.</p>{{end}}
+  <div class="section-head"><h2>Refused now</h2></div>
+  {{if .Refused}}{{template "blocked-table" .Refused}}{{else}}<p class="empty panel">No version anyone has asked for is refused right now.</p>{{end}}
 </section>
 
 <section class="section">
-  <div class="section-head"><h2>Held in the last 30 days</h2></div>
-  {{if .Held}}{{template "blocked-table" .Held}}{{else}}<p class="empty panel">Nothing has been held.</p>{{end}}
-  <p class="muted small table-note">A row shows the most recent decision. A held version may have cleared since then, and the package's page always shows its current state.</p>
+  <div class="section-head"><h2>Held now</h2></div>
+  {{if .Held}}{{template "blocked-table" .Held}}{{else}}<p class="empty panel">No new releases anyone has asked for are in quarantine.</p>{{end}}
 </section>
 
 <section class="section">
@@ -38,16 +40,16 @@
 
 {{define "blocked-table"}}
 <div class="table-wrap"><table>
-  <thead><tr><th scope="col">Package</th><th scope="col">Why</th><th scope="col">Last tried by</th><th scope="col" class="num">Times</th><th scope="col">When</th><th scope="col"><span class="sr">Actions</span></th></tr></thead>
+  <thead><tr><th scope="col">Package</th><th scope="col">Why</th><th scope="col">Clients get instead</th><th scope="col">Last requested by</th><th scope="col">When</th><th scope="col"><span class="sr">Actions</span></th></tr></thead>
   <tbody>
   {{range .}}
     <tr>
       <td class="cell-pkg"><a class="code" href="{{pkgpath .Eco .Name}}">{{.Name}}</a> <span class="code muted">{{.Version}}</span><div class="muted small">{{ecoLabel .Eco}}</div></td>
-      <td class="cell-why">{{title .Detail}}{{with .Scope}}<div class="muted small">{{.}}</div>{{end}}</td>
+      <td class="cell-why">{{title .Detail}}</td>
+      <td class="nowrap">{{if .Instead}}<span class="code">{{.Instead}}</span>{{else}}<span class="muted">Nothing</span>{{end}}</td>
       <td class="cell-who">{{.LastActor}}</td>
-      <td class="num">{{.Attempts}}</td>
       <td class="nowrap muted" title="{{absolute .Last}}">{{ago .Last}}</td>
-      <td class="cell-actions"><a class="row-link" href="{{pkgpath .Eco .Name}}">Open package<span class="sr"> {{.Name}}</span></a>{{if .Version}}<a class="row-link" href="/diff/{{.Eco}}/{{.Name}}?to={{.Version}}">See changes<span class="sr"> in {{.Version}}</span></a>{{end}}</td>
+      <td class="cell-actions"><a class="row-link" href="{{pkgpath .Eco .Name}}">Open package<span class="sr"> {{.Name}}</span></a><a class="row-link" href="/diff/{{.Eco}}/{{.Name}}?to={{.Version}}">See changes<span class="sr"> in {{.Version}}</span></a></td>
     </tr>
   {{end}}
   </tbody>

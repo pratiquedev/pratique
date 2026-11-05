@@ -2,6 +2,7 @@ package main
 
 import (
 	"encoding/csv"
+	"fmt"
 	"io"
 	"net/http"
 	"net/http/httptest"
@@ -412,7 +413,7 @@ func TestExceptionsPage(t *testing.T) {
 	if code != 200 {
 		t.Fatalf("page: %d", code)
 	}
-	for _, want := range []string{"How decisions work", "heldpkg", "badpkg", "MAL-5", "No exceptions are allowing anything", "Nobody has blocked"} {
+	for _, want := range []string{"How decisions work", "Held now", "Refused now", "heldpkg", "badpkg", "MAL-5", "No exceptions are allowing anything", "Nobody has blocked"} {
 		if !strings.Contains(page, want) {
 			t.Errorf("missing %q", want)
 		}
@@ -429,5 +430,83 @@ func TestExceptionsPage(t *testing.T) {
 	w.s.cfg.Allowed = []string{"@example.com"}
 	if code, _ := w.page(w.sessionFor("dev@example.com"), "/exceptions"); code != 200 {
 		t.Fatalf("viewers can see this: %d", code)
+	}
+}
+
+// The page says what's blocked now. The log says what happened, and the two drift apart.
+func TestBlockedPageShowsCurrentState(t *testing.T) {
+	w := newWorld(t)
+	logMeta := func(name, version, action, rule string) {
+		w.s.logEvent(t.Context(), event{Actor: "dev", Eco: "npm", Name: name, Version: version, Action: action, Rule: rule, Detail: "1 of 3 versions withheld from metadata. Newest: logged reason"})
+	}
+	// An old version withheld from metadata, while clients get a newer one: nobody is affected.
+	w.addNPMSpec("oldonly", []npmSpec{{Version: "0.1.0", Time: days(900), Publisher: "a"}, {Version: "1.0.0", Time: days(30), Publisher: "a"}})
+	w.s.db.Exec(`INSERT INTO overrides (eco, name, version, action, reason, actor, created_at) VALUES ('npm','oldonly','0.1.0','block','old','admin',0)`)
+	logMeta("oldonly", "0.1.0", "refused", "override")
+	// The same, but asked for directly: someone really wanted it.
+	w.addNPMSpec("direct", []npmSpec{{Version: "0.1.0", Time: days(900), Publisher: "a"}, {Version: "1.0.0", Time: days(30), Publisher: "a"}})
+	w.s.db.Exec(`INSERT INTO overrides (eco, name, version, action, reason, actor, created_at) VALUES ('npm','direct','0.1.0','block','do not use','admin',0)`)
+	if code, _ := w.get("/npm/direct/-/direct-0.1.0.tgz"); code != 403 {
+		t.Fatal("direct")
+	}
+	// An old entry with no version, from files nobody can install.
+	w.addNPMSpec("noversion", []npmSpec{{Version: "1.0.0", Time: days(30), Publisher: "a"}})
+	logMeta("noversion", "", "refused", "no-version")
+	// Held when logged, and cleared since.
+	w.addNPMSpec("clearedsince", []npmSpec{{Version: "1.0.0", Time: days(30), Publisher: "a"}})
+	logMeta("clearedsince", "1.0.0", "held", "quarantine")
+	// Removed upstream since.
+	w.addNPMSpec("removed", []npmSpec{{Version: "1.0.0", Time: days(30), Publisher: "a"}})
+	logMeta("removed", "9.9.9", "refused", "override")
+	// The newest release, in quarantine, so it changes what clients get.
+	w.addNPMSpec("heldnow", []npmSpec{{Version: "1.0.0", Time: days(30), Publisher: "a"}, {Version: "1.1.0", Time: days(1), Publisher: "a"}})
+	logMeta("heldnow", "1.1.0", "held", "quarantine")
+	// Old, but malware always counts.
+	w.addNPMSpec("oldmalware", []npmSpec{{Version: "0.1.0", Time: days(900), Publisher: "a"}, {Version: "1.0.0", Time: days(30), Publisher: "a"}})
+	w.osv["oldmalware"] = `{"vulns":[{"id":"MAL-44","affected":[{"package":{"name":"oldmalware","ecosystem":"npm"},"versions":["0.1.0"]}]}]}`
+	logMeta("oldmalware", "0.1.0", "refused", "malware")
+
+	code, page := w.page(w.adminBrowser(), "/exceptions")
+	if code != 200 {
+		t.Fatalf("page: %d", code)
+	}
+	// Hand-made blocks are also listed further down, so only the blocked sections are compared.
+	start, end := strings.Index(page, "Refused now"), strings.Index(page, "Allowed by exception")
+	if start < 0 || end < start {
+		t.Fatal("page layout changed")
+	}
+	blocked := page[start:end]
+	for _, gone := range []string{">oldonly<", ">noversion<", ">clearedsince<", ">removed<", "logged reason"} {
+		if strings.Contains(blocked, gone) {
+			t.Errorf("%s shouldn't be listed", gone)
+		}
+	}
+	for _, want := range []string{">direct<", "do not use", ">heldnow<", "In quarantine until", ">oldmalware<", "MAL-44"} {
+		if !strings.Contains(blocked, want) {
+			t.Errorf("missing %s", want)
+		}
+	}
+	if !strings.Contains(page, `<span class="code">1.0.0</span>`) {
+		t.Error("the page must say what clients get instead")
+	}
+}
+
+// The list has a limit, and hitting it must never make the page wrongly say nothing is refused.
+func TestBlockedPageNeverHidesRefusalsBehindHeldReleases(t *testing.T) {
+	w := newWorld(t)
+	w.addNPMSpec("oldmalware", []npmSpec{{Version: "0.1.0", Time: days(900), Publisher: "a"}, {Version: "1.0.0", Time: days(30), Publisher: "a"}})
+	w.osv["oldmalware"] = `{"vulns":[{"id":"MAL-44","affected":[{"package":{"name":"oldmalware","ecosystem":"npm"},"versions":["0.1.0"]}]}]}`
+	w.s.logEvent(t.Context(), event{Actor: "dev", Eco: "npm", Name: "oldmalware", Version: "0.1.0", Action: "refused", Rule: "malware", Detail: "1 of 2 versions withheld from metadata. Newest: x"})
+	for i := range maxBlockedPackages + 5 { // logged later, so these are the most recent
+		name := fmt.Sprintf("busy%d", i)
+		w.addNPMSpec(name, []npmSpec{{Version: "1.0.0", Time: days(30), Publisher: "a"}, {Version: "1.0.1", Time: days(1), Publisher: "a"}})
+		w.s.logEvent(t.Context(), event{Actor: "dev", Eco: "npm", Name: name, Version: "1.0.1", Action: "held", Rule: "quarantine", Detail: "1 of 2 versions withheld from metadata. Newest: x"})
+	}
+	code, page := w.page(w.adminBrowser(), "/exceptions")
+	if code != 200 || !strings.Contains(page, "MAL-44") {
+		t.Fatalf("a refusal was hidden by newer held releases: %d", code)
+	}
+	if !strings.Contains(page, "most recently blocked packages") {
+		t.Fatal("the page must say when it isn't showing everything")
 	}
 }

@@ -3,7 +3,9 @@ package main
 import (
 	"context"
 	"encoding/csv"
+	"log/slog"
 	"net/http"
+	"sort"
 	"strconv"
 	"strings"
 	"time"
@@ -156,10 +158,93 @@ func (s *Server) uiDownloadsCSV(w http.ResponseWriter, r *http.Request) {
 // --- Exceptions overview
 
 type blockedRow struct {
-	Eco, Name, Version, Status, Rule, Detail, Scope string
-	Attempts                                        int
-	LastActor                                       string
-	Last                                            time.Time
+	Eco, Name, Version, Status, Rule, Detail string
+	Instead                                  string // what clients are given instead, if anything
+	Attempts                                 int
+	LastActor                                string
+	Last                                     time.Time
+}
+
+// maxBlockedPackages bounds this page's work, since each package's versions have to be evaluated.
+const maxBlockedPackages = 60
+
+type blockedLookup struct {
+	versions map[string]versionInfo
+	pol      *pkgPolicy
+	newest   string
+	newestAt time.Time
+}
+
+func (s *Server) lookupBlocked(ctx context.Context, eco, name string) (*blockedLookup, error) {
+	versions, err := s.packageVersions(ctx, eco, name)
+	if err != nil {
+		return nil, err
+	}
+	pol, err := s.policyFor(ctx, eco, name)
+	if err != nil {
+		return nil, err
+	}
+	l := &blockedLookup{versions: versions, pol: pol}
+	for v, info := range versions {
+		if v == "" || isPrerelease(eco, v) || !pol.check(v, info.Published, info.Facts).OK {
+			continue
+		}
+		if info.Published.After(l.newestAt) {
+			l.newest, l.newestAt = v, info.Published
+		}
+	}
+	return l, nil
+}
+
+// currentlyBlocked turns the log into what's true now. The log records what happened, but people
+// reading this page want to know what's stopping someone today, so a row is dropped when:
+//   - the version has since cleared, or no longer exists
+//   - it was only left out of metadata and clients get something newer anyway, unless it's malware
+//
+// A direct attempt at a blocked version stays, because someone really asked for it.
+func (s *Server) currentlyBlocked(ctx context.Context, rows []blockedRow) ([]blockedRow, bool) {
+	// Refusals go first. Held releases are far more common, and if they used up the limit, this page
+	// could wrongly report that nothing is refused.
+	sort.SliceStable(rows, func(i, j int) bool { return rows[i].Status == "refused" && rows[j].Status != "refused" })
+	cache := map[string]*blockedLookup{}
+	var out []blockedRow
+	truncated := false
+	for _, b := range rows {
+		key := b.Eco + "\x00" + b.Name
+		l, seen := cache[key]
+		if !seen {
+			if len(cache) >= maxBlockedPackages {
+				truncated = true
+				continue
+			}
+			var err error
+			if l, err = s.lookupBlocked(ctx, b.Eco, b.Name); err != nil {
+				// If it can't be checked, showing the logged decision is the safer mistake.
+				slog.Warn("could not check a blocked package's current state", "name", b.Name, "err", err)
+			}
+			cache[key] = l
+		}
+		if l == nil {
+			out = append(out, b)
+			continue
+		}
+		info, exists := l.versions[b.Version]
+		if !exists || b.Version == "" {
+			continue
+		}
+		v := l.pol.check(b.Version, info.Published, info.Facts)
+		if v.OK {
+			continue
+		}
+		fromMetadata := strings.Contains(b.Detail, "withheld from metadata")
+		if fromMetadata && !worthLogging(v, info.Published, l.newestAt) {
+			continue
+		}
+		b.Status, b.Rule, b.Detail = v.Status(), v.Rule, v.Reason
+		b.Instead = l.newest
+		out = append(out, b)
+	}
+	return out, truncated
 }
 
 // activeExceptions lists every exception in force, from the UI and the config file.
@@ -205,7 +290,7 @@ func (s *Server) uiExceptions(w http.ResponseWriter, r *http.Request) {
 		s.serverError(w, r, err)
 		return
 	}
-	var held, refused []blockedRow
+	var logged []blockedRow
 	for rows.Next() {
 		var b blockedRow
 		var ts int64
@@ -215,20 +300,21 @@ func (s *Server) uiExceptions(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		b.Last = time.Unix(ts, 0)
-		// Metadata events say how much of a package was affected, then why. The why comes first here.
-		if scope, why, ok := strings.Cut(b.Detail, " Newest: "); ok {
-			b.Scope, b.Detail = strings.TrimSuffix(scope, "."), why
-		}
-		if b.Status == "held" {
-			held = append(held, b)
-		} else {
-			refused = append(refused, b)
-		}
+		logged = append(logged, b)
 	}
 	rows.Close()
 	if err := rows.Err(); err != nil {
 		s.serverError(w, r, err)
 		return
+	}
+	current, truncated := s.currentlyBlocked(ctx, logged)
+	var held, refused []blockedRow
+	for _, b := range current {
+		if b.Status == "held" {
+			held = append(held, b)
+		} else {
+			refused = append(refused, b)
+		}
 	}
 	active, err := s.activeExceptions(ctx)
 	if err != nil {
@@ -244,6 +330,6 @@ func (s *Server) uiExceptions(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 	s.render(w, r, http.StatusOK, "exceptions", "Blocked and allowed", map[string]any{
-		"Held": held, "Refused": refused, "Allows": allows, "Blocks": blocks,
+		"Held": held, "Refused": refused, "Allows": allows, "Blocks": blocks, "Truncated": truncated, "Limit": maxBlockedPackages,
 	})
 }

@@ -404,6 +404,7 @@ pre code { font-size: 0.8125rem; }
 .token-created { margin-bottom: 1rem; padding: 1rem 1.1rem; background: var(--cleared-bg); border: 1px solid color-mix(in srgb, var(--cleared) 30%, transparent); border-radius: 8px; }
 .token-created pre { background: var(--surface); user-select: all; }
 
+.panel-note { margin-top: 1rem; max-width: 80ch; }
 .toolbar-wide { max-width: none; }
 .input-mid { max-width: 9rem; }
 .decision-key > div { display: grid; grid-template-columns: 7rem minmax(0, 1fr); gap: 0.75rem; padding: 0.4rem 0; align-items: start; }
