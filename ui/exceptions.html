@@ -6,7 +6,13 @@
 
 
 <p class="muted panel-note">These are versions someone has asked for in the last 30 days that are still blocked today. A blocked old version isn't listed when clients get a newer one anyway, so check a package's page to see all its versions.</p>
-{{if .Truncated}}<p class="callout">There's more than fits here. This covers up to {{.Limit}} packages, refused versions first and then the most recent. Find anything else under Activity or Packages.</p>{{end}}
+<form class="toolbar" action="/exceptions" method="get" role="search">
+  <div class="field field-grow"><label for="q">Find a package in these lists</label><input id="q" name="q" value="{{.Q}}" autocomplete="off" spellcheck="false" placeholder="Package name"></div>
+  <button type="submit" class="button">Find</button>
+  {{if .Q}}<a class="button" href="/exceptions">Clear</a>{{end}}
+</form>
+<p class="muted small section-note">Checked <span title="{{absolute .CheckedAt}}">{{ago .CheckedAt}}</span>. A change you make here shows straight away.</p>
+{{if .Truncated}}<p class="callout">This covers the {{.Limit}} packages blocked most recently, with refused versions first. Find anything else under Activity or Packages.</p>{{end}}
 {{if .MoreExceptions}}<p class="callout">Only the newest {{.ExceptionLimit}} exceptions are listed. Find the rest on each package's page.</p>{{end}}
 
 {{if .Expiring}}
@@ -38,25 +44,25 @@
 </section>
 {{end}}
 
-<section class="section">
-  <div class="section-head"><h2>Refused now</h2></div>
-  {{if .Refused}}{{template "blocked-table" .Refused}}{{else}}<p class="empty panel">No version anyone has asked for is refused right now.</p>{{end}}
+<section class="section" id="refused">
+  <div class="section-head"><h2>Refused now{{if .RefusedTotal}} <span class="count">{{.RefusedTotal}}</span>{{end}}</h2></div>
+  {{if .Refused}}{{template "blocked-table" .Refused}}{{template "pager" .RefusedPager}}{{else if .Q}}<p class="empty panel">Nothing refused matches “{{.Q}}”.</p>{{else}}<p class="empty panel">No version anyone has asked for is refused right now.</p>{{end}}
 </section>
 
-<section class="section">
-  <div class="section-head"><h2>Held now</h2></div>
-  {{if .Held}}{{template "blocked-table" .Held}}{{else}}<p class="empty panel">No new releases anyone has asked for are in quarantine.</p>{{end}}
+<section class="section" id="held">
+  <div class="section-head"><h2>Held now{{if .HeldTotal}} <span class="count">{{.HeldTotal}}</span>{{end}}</h2></div>
+  {{if .Held}}{{template "blocked-table" .Held}}{{template "pager" .HeldPager}}{{else if .Q}}<p class="empty panel">Nothing held matches “{{.Q}}”.</p>{{else}}<p class="empty panel">No new releases anyone has asked for are in quarantine.</p>{{end}}
 </section>
 
-<section class="section">
-  <div class="section-head"><h2>Allowed by exception</h2></div>
+<section class="section" id="allowed">
+  <div class="section-head"><h2>Allowed by exception{{if .AllowTotal}} <span class="count">{{.AllowTotal}}</span>{{end}}</h2></div>
   {{if .Forever}}<p class="callout callout-warn">{{plural .Forever "allow"}} never {{if eq .Forever 1}}ends{{else}}end{{end}}. An exception nobody revisits outlives the reason for it, so give it an end date on the package's page.</p>{{end}}
-  {{if .Allows}}{{template "exception-table" .Allows}}{{else}}<p class="empty panel">No exceptions are allowing anything. Every package follows the standard rules.</p>{{end}}
+  {{if .Allows}}{{template "exception-table" .Allows}}{{template "pager" .AllowPager}}{{else if .Q}}<p class="empty panel">No exception allows anything matching “{{.Q}}”.</p>{{else}}<p class="empty panel">No exceptions are allowing anything. Every package follows the standard rules.</p>{{end}}
 </section>
 
-<section class="section">
-  <div class="section-head"><h2>Blocked by a person or an AI</h2></div>
-  {{if .Blocks}}{{template "exception-table" .Blocks}}{{else}}<p class="empty panel">Nobody has blocked a package this way. To do that, open the package and choose <strong>Set exception</strong>.</p>{{end}}
+<section class="section" id="blocked">
+  <div class="section-head"><h2>Blocked by a person or an AI{{if .BlockTotal}} <span class="count">{{.BlockTotal}}</span>{{end}}</h2></div>
+  {{if .Blocks}}{{template "exception-table" .Blocks}}{{template "pager" .BlockPager}}{{else if .Q}}<p class="empty panel">Nobody has blocked anything matching “{{.Q}}”.</p>{{else}}<p class="empty panel">Nobody has blocked a package this way. To do that, open the package and choose <strong>Set exception</strong>.</p>{{end}}
 </section>
 <details class="panel decision-panel section">
   <summary>How decisions work</summary>

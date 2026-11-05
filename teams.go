@@ -340,6 +340,7 @@ func teamPath(name string) string {
 
 // uiSaveTeam saves a team's whole policy at once, because what matters is the result taken together.
 func (s *Server) uiSaveTeam(w http.ResponseWriter, r *http.Request) {
+	defer s.forgetBlocked()
 	name := r.PathValue("name")
 	if s.managedTeam(name) {
 		s.managedConflict(w, r)

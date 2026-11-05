@@ -88,6 +88,7 @@ func newWorld(t *testing.T) *world {
 	if err != nil {
 		t.Fatal(err)
 	}
+	s.blockedMaxAge = 0 // tests change things and look straight away
 	t.Cleanup(func() { s.db.Close() })
 	s.now = func() time.Time { return clock }
 	w.s = s

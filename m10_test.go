@@ -1311,3 +1311,95 @@ func TestComplianceReport(t *testing.T) {
 		}
 	}
 }
+
+func (w *world) logBlocked(prefix, action string, n int) {
+	w.t.Helper()
+	for i := range n {
+		name := fmt.Sprintf("%s-%02d", prefix, i)
+		w.addNPMSpec(name, []npmSpec{{Version: "1.0.0", Time: days(60), Publisher: "a"}, {Version: "1.0.1", Time: days(1), Publisher: "a"}})
+		w.s.logEvent(w.t.Context(), event{Actor: "dev", Eco: "npm", Name: name, Version: "1.0.1", Action: action, Rule: "quarantine", Detail: "x"})
+	}
+}
+
+// You can reach everything that's held, and search it, with each list keeping its place.
+func TestBlockedListIsPagedAndSearchable(t *testing.T) {
+	w := newWorld(t)
+	w.logBlocked("waiting", "held", blockedExceptionsPageSize+5)
+	admin := w.adminBrowser()
+	_, page := w.page(admin, "/exceptions")
+	if !strings.Contains(page, fmt.Sprintf("Showing 1 to %d of %d", blockedExceptionsPageSize, blockedExceptionsPageSize+5)) {
+		t.Fatal("the held list should have pages")
+	}
+	if !strings.Contains(page, `href="/exceptions?held=2#held"`) {
+		t.Fatal("the next page should come back to the same list")
+	}
+	seen := map[string]bool{}
+	for _, path := range []string{"/exceptions", "/exceptions?held=2"} {
+		_, page := w.page(admin, path)
+		for i := range blockedExceptionsPageSize + 5 {
+			if name := fmt.Sprintf("waiting-%02d", i); strings.Contains(page, ">"+name+"<") {
+				seen[name] = true
+			}
+		}
+	}
+	if len(seen) != blockedExceptionsPageSize+5 {
+		t.Fatalf("every package should be reachable, got %d", len(seen))
+	}
+	_, page = w.page(admin, "/exceptions?q=waiting-07")
+	if !strings.Contains(page, ">waiting-07<") || strings.Contains(page, ">waiting-08<") {
+		t.Fatal("search should narrow the list")
+	}
+	if _, page := w.page(admin, "/exceptions?q=nothing-here"); !strings.Contains(page, "Nothing held matches") {
+		t.Fatal("an empty search should say so")
+	}
+}
+
+// Opening the list a second time mustn't look at every package again, and a change someone just made
+// must show straight away.
+func TestBlockedListIsReusedUntilSomethingChanges(t *testing.T) {
+	w := newWorld(t)
+	w.logBlocked("kept", "held", 2)
+	w.s.blockedMaxAge = time.Minute
+	admin := w.adminBrowser()
+	if _, page := w.page(admin, "/exceptions"); !strings.Contains(page, ">kept-00<") {
+		t.Fatal("first look")
+	}
+	first := w.s.blockedSnap.Load()
+	w.page(admin, "/exceptions?q=kept")
+	if w.s.blockedSnap.Load() != first {
+		t.Fatal("a second look should reuse the list")
+	}
+	w.form(admin, "/overrides", url.Values{"eco": {"npm"}, "name": {"kept-00"}, "version": {"1.0.1"}, "action": {"allow"}, "reason": {"fine"}, "expires_days": {"30"}})
+	if _, page := w.page(admin, "/exceptions"); strings.Contains(page, `<td class="cell-pkg"><a class="code" href="/packages/npm/kept-00">`) && strings.Contains(page, "Held now") && strings.Count(page, "kept-00") > 2 {
+		t.Fatal("an allow should take it off the held list straight away")
+	}
+	// Past its age, the old list is shown at once, and replaced behind the scenes.
+	before := w.s.blockedSnap.Load()
+	w.s.now = func() time.Time { return clock.Add(2 * time.Minute) }
+	admin = w.adminBrowser()
+	if code, _ := w.page(admin, "/exceptions"); code != 200 {
+		t.Fatal(code)
+	}
+	for range 200 {
+		if w.s.blockedSnap.Load() != before {
+			return
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
+	t.Fatal("an old list should be refreshed")
+}
+
+// A preview looks back, so it must not wait on upstream for what's cached.
+func TestPreviewDoesntWaitOnUpstream(t *testing.T) {
+	w := newWorld(t)
+	w.addNPMSpec("looked", []npmSpec{{Version: "1.0.0", Time: days(60), Publisher: "a"}})
+	w.get("/npm/looked/-/looked-1.0.0.tgz")
+	w.advance(metaTTL + 2*time.Hour)
+	before := w.upstream.Load()
+	if code, _ := w.page(w.adminBrowser(), "/simulate?code=dormant-release&param=12&mode=warn"); code != http.StatusOK {
+		t.Fatal(code)
+	}
+	if got := w.upstream.Load(); got != before {
+		t.Fatalf("%d upstream requests", got-before)
+	}
+}

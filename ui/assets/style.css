@@ -547,3 +547,4 @@ pre code { font-size: 0.8125rem; }
   .nav-label { display: none; }
   .report-controls { align-items: flex-start; }
 }
+.section-head .count { margin-left: 0.35rem; font-size: 0.8125rem; font-weight: 500; color: var(--muted); }

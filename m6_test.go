@@ -502,6 +502,8 @@ func TestBlockedPageNeverHidesRefusalsBehindHeldReleases(t *testing.T) {
 	w.addNPMSpec("oldmalware", []npmSpec{{Version: "0.1.0", Time: days(900), Publisher: "a"}, {Version: "1.0.0", Time: days(30), Publisher: "a"}})
 	w.osv["oldmalware"] = `{"vulns":[{"id":"MAL-44","affected":[{"package":{"name":"oldmalware","ecosystem":"npm"},"versions":["0.1.0"]}]}]}`
 	w.s.logEvent(t.Context(), event{Actor: "dev", Eco: "npm", Name: "oldmalware", Version: "0.1.0", Action: "refused", Rule: "malware", Detail: "1 of 2 versions withheld from metadata. Newest: x"})
+	defer func(n int) { maxBlockedPackages = n }(maxBlockedPackages)
+	maxBlockedPackages = 20
 	for i := range maxBlockedPackages + 5 { // logged later, so these are the most recent
 		name := fmt.Sprintf("busy%d", i)
 		w.addNPMSpec(name, []npmSpec{{Version: "1.0.0", Time: days(30), Publisher: "a"}, {Version: "1.0.1", Time: days(1), Publisher: "a"}})
@@ -511,7 +513,7 @@ func TestBlockedPageNeverHidesRefusalsBehindHeldReleases(t *testing.T) {
 	if code != 200 || !strings.Contains(page, "MAL-44") {
 		t.Fatalf("a refusal was hidden by newer held releases: %d", code)
 	}
-	if !strings.Contains(page, "more than fits here") {
+	if !strings.Contains(page, "This covers the 20 packages") {
 		t.Fatal("the page must say when it isn't showing everything")
 	}
 }

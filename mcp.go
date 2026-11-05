@@ -319,12 +319,14 @@ func (s *Server) triageQueue(ctx context.Context, actor string, includeAssessed 
 		return nil, err
 	}
 	since := s.now().Add(-7 * 24 * time.Hour).Unix()
-	logged, err := s.loggedBlocks(ctx, since)
+	snap, err := s.blockedList(ctx)
 	if err != nil {
 		return nil, err
 	}
-	current, _ := s.currentlyBlocked(ctx, logged)
-	for _, b := range current {
+	for _, b := range snap.rows {
+		if b.Last.Unix() <= since {
+			continue
+		}
 		private, err := s.isPrivate(ctx, b.Eco, b.Name)
 		if err != nil {
 			return nil, err

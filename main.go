@@ -19,6 +19,7 @@ import (
 	"path/filepath"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"syscall"
 	"time"
 
@@ -77,7 +78,10 @@ type Server struct {
 	http              *http.Client
 	plain             *http.Client // webhooks and the identity provider, which pick their own hosts
 	metaFlight        singleflight.Group
-	provenanceQueued  sync.Map // releases already asked about, to spare the database
+	blockedFlight     singleflight.Group
+	blockedSnap       atomic.Pointer[blockedSnapshot]
+	blockedMaxAge     time.Duration // how long the blocked list is reused; 0 always works it out
+	provenanceQueued  sync.Map      // releases already asked about, to spare the database
 	sigstore          sigstoreVerifier
 	verifyAttestation func(bundle []byte, algorithm string, digest []byte) (buildIdentity, error) // replaced in tests
 	npmDocs           npmDocCache
@@ -231,7 +235,7 @@ func newServer(cfg Config) (*Server, error) {
 	if err != nil {
 		return nil, err
 	}
-	s := &Server{cfg: cfg, db: db, store: store, scratch: scratch, holder: holder, now: time.Now, ui: ui, plain: &http.Client{Timeout: 15 * time.Second}}
+	s := &Server{blockedMaxAge: 30 * time.Second, cfg: cfg, db: db, store: store, scratch: scratch, holder: holder, now: time.Now, ui: ui, plain: &http.Client{Timeout: 15 * time.Second}}
 	s.http = &http.Client{
 		Timeout: 10 * time.Minute,
 		// Metadata must not be able to walk Pratique to arbitrary hosts through a redirect.
@@ -470,6 +474,7 @@ func run(configPath string) error {
 	go s.runJob(ctx, "feed", feedEvery, s.syncFeed)
 	go s.runJob(ctx, "custom-feeds", customFeedEvery, s.syncCustomFeeds)
 	go s.runJob(ctx, "recheck", recheckEvery, s.recheck)
+	s.refreshBlocked(ctx) // so the first person to open the list doesn't wait for it
 	go s.runJob(ctx, "exception-reminders", time.Hour, s.remindExpiringExceptions)
 	go s.runJob(ctx, "manifest-checks", manifestEvery, s.runManifestChecks)
 	go s.runJob(ctx, "provenance-checks", provenanceEvery, s.runProvenanceChecks)

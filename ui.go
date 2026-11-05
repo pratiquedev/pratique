@@ -366,9 +366,15 @@ type pager struct {
 // newPager reads ?page and keeps the rest of the search. A page past the end shows the last one, which
 // is where someone lands after settling the final item on it.
 func newPager(r *http.Request, total, size int) pager {
+	return namedPager(r, "page", "", total, size)
+}
+
+// namedPager is for a page with more than one list. Each keeps its own place, and its links return to
+// it with an anchor.
+func namedPager(r *http.Request, param, anchor string, total, size int) pager {
 	p := pager{Size: size, Total: total, Page: 1}
 	last := max((total+size-1)/size, 1)
-	if n, err := strconv.Atoi(r.URL.Query().Get("page")); err == nil && n > 1 {
+	if n, err := strconv.Atoi(r.URL.Query().Get(param)); err == nil && n > 1 {
 		p.Page = min(n, last)
 	}
 	if total > 0 {
@@ -378,11 +384,15 @@ func newPager(r *http.Request, total, size int) pager {
 	link := func(page int) string {
 		v := r.URL.Query()
 		v.Del("notice")
-		v.Del("page")
+		v.Del(param)
 		if page > 1 {
-			v.Set("page", strconv.Itoa(page))
+			v.Set(param, strconv.Itoa(page))
 		}
-		return activityLink(r.URL.Path, v)
+		href := activityLink(r.URL.Path, v)
+		if anchor != "" {
+			href += "#" + anchor
+		}
+		return href
 	}
 	if p.Page > 1 {
 		p.PrevHref = link(p.Page - 1)
@@ -391,6 +401,14 @@ func newPager(r *http.Request, total, size int) pager {
 		p.NextHref = link(p.Page + 1)
 	}
 	return p
+}
+
+// pageOf cuts a list down to one page.
+func pageOf[T any](list []T, p pager) []T {
+	if p.Offset() >= len(list) {
+		return nil
+	}
+	return list[p.Offset():min(p.Offset()+p.Size, len(list))]
 }
 
 func (p pager) Offset() int { return (p.Page - 1) * p.Size }
@@ -1113,6 +1131,7 @@ func (s *Server) managedException(eco, name, version string) bool {
 }
 
 func (s *Server) uiSetOverride(w http.ResponseWriter, r *http.Request) {
+	defer s.forgetBlocked()
 	eco, name := r.PostFormValue("eco"), normalizeForEco(r.PostFormValue("eco"), r.PostFormValue("name"))
 	version, action := r.PostFormValue("version"), r.PostFormValue("action")
 	reason := strings.TrimSpace(r.PostFormValue("reason"))
@@ -1157,6 +1176,7 @@ func (s *Server) uiSetOverride(w http.ResponseWriter, r *http.Request) {
 }
 
 func (s *Server) uiDeleteOverride(w http.ResponseWriter, r *http.Request) {
+	defer s.forgetBlocked()
 	eco, name, version := r.PostFormValue("eco"), normalizeForEco(r.PostFormValue("eco"), r.PostFormValue("name")), r.PostFormValue("version")
 	if !validName(eco, name) {
 		s.message(w, r, http.StatusBadRequest, "That exception wasn't removed", "The package name isn't valid.")
@@ -1298,6 +1318,7 @@ func (s *Server) uiCreateRequest(w http.ResponseWriter, r *http.Request) {
 }
 
 func (s *Server) uiApproveRequest(w http.ResponseWriter, r *http.Request) {
+	defer s.forgetBlocked()
 	id, err := strconv.ParseInt(r.PathValue("id"), 10, 64)
 	if err != nil {
 		http.NotFound(w, r)
@@ -1709,6 +1730,7 @@ func quarantineBack(r *http.Request, eco, name string) string {
 }
 
 func (s *Server) uiSetQuarantine(w http.ResponseWriter, r *http.Request) {
+	defer s.forgetBlocked()
 	eco := r.PostFormValue("eco")
 	name := normalizeForEco(eco, strings.TrimSpace(r.PostFormValue("name")))
 	if s.managedQuarantine(eco, name) {
@@ -1748,6 +1770,7 @@ func (s *Server) uiSetQuarantine(w http.ResponseWriter, r *http.Request) {
 }
 
 func (s *Server) uiDeleteQuarantine(w http.ResponseWriter, r *http.Request) {
+	defer s.forgetBlocked()
 	eco, name := r.PostFormValue("eco"), normalizeForEco(r.PostFormValue("eco"), r.PostFormValue("name"))
 	if ecoLabel(eco) == "" {
 		s.message(w, r, http.StatusBadRequest, "That rule wasn't removed", "The registry isn't valid.")

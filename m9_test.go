@@ -472,6 +472,8 @@ func TestIncidentsRequestsAndTokensArePaged(t *testing.T) {
 func TestBlockedListKeepsRefusalsPastTheCutOff(t *testing.T) {
 	w := newWorld(t)
 	w.s.logEvent(t.Context(), event{Actor: "dev", Eco: "npm", Name: "refused-old", Version: "1.0.0", Action: "refused", Rule: "malware", Detail: "x"})
+	defer func(n int) { maxBlockedRows = n }(maxBlockedRows)
+	maxBlockedRows = 50
 	for i := range maxBlockedRows + 5 {
 		w.s.logEvent(t.Context(), event{Actor: "dev", Eco: "npm", Name: fmt.Sprintf("held-%03d", i), Version: "1.0.0", Action: "held", Rule: "quarantine", Detail: "x"})
 	}

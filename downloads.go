@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/csv"
 	"fmt"
+	"golang.org/x/sync/singleflight"
 	"log/slog"
 	"net/http"
 	"net/url"
@@ -250,8 +251,9 @@ type blockedRow struct {
 }
 
 // maxBlockedPackages bounds this page's work, since each package's versions have to be evaluated.
-const maxBlockedPackages = 60
-const maxBlockedRows = 200 // refusals first, so that held releases can't push one off the page
+var maxBlockedPackages = 1000
+
+var maxBlockedRows = 5000 // refusals first, so that held releases can't push one off the page
 const maxActiveExceptions = 500
 
 type blockedLookup struct {
@@ -455,6 +457,7 @@ func (s *Server) remindExpiringExceptions(ctx context.Context) error {
 
 // uiRenewOverride extends an allow, and can hand it to a new owner. A block has no end date to extend.
 func (s *Server) uiRenewOverride(w http.ResponseWriter, r *http.Request) {
+	defer s.forgetBlocked()
 	eco, name, version := r.PostFormValue("eco"), normalizeForEco(r.PostFormValue("eco"), r.PostFormValue("name")), r.PostFormValue("version")
 	if !validName(eco, name) {
 		s.message(w, r, http.StatusBadRequest, "That exception wasn't renewed", "The package name isn't valid.")
@@ -489,19 +492,74 @@ func (s *Server) uiRenewOverride(w http.ResponseWriter, r *http.Request) {
 	noticeRedirect(w, r, "/exceptions", "exception-renewed")
 }
 
+// blockedSnapshot is what's blocked today, worked out for the whole list at once. Doing that takes a
+// look at every package, too much to repeat each time someone opens or pages through the list.
+type blockedSnapshot struct {
+	at        time.Time
+	rows      []blockedRow
+	truncated bool
+}
+
+const blockedExceptionsPageSize = 25
+
+// blockedList returns the snapshot. One that's a little old is shown straight away while a new one is
+// worked out in the background, and only with none at all does a request wait.
+func (s *Server) blockedList(ctx context.Context) (*blockedSnapshot, error) {
+	snap := s.blockedSnap.Load()
+	if snap != nil && s.blockedMaxAge > 0 {
+		if s.now().Sub(snap.at) >= s.blockedMaxAge {
+			s.refreshBlocked(context.WithoutCancel(ctx))
+		}
+		return snap, nil
+	}
+	select {
+	case <-ctx.Done():
+		return nil, ctx.Err()
+	case r := <-s.refreshBlocked(context.WithoutCancel(ctx)):
+		if r.Err != nil {
+			return nil, r.Err
+		}
+		return r.Val.(*blockedSnapshot), nil
+	}
+}
+
+func (s *Server) refreshBlocked(ctx context.Context) <-chan singleflight.Result {
+	return s.blockedFlight.DoChan("blocked", func() (any, error) {
+		ctx, cancel := context.WithTimeout(ctx, 5*time.Minute)
+		defer cancel()
+		logged, err := s.loggedBlocks(ctx, s.now().Add(-30*24*time.Hour).Unix())
+		if err != nil {
+			return nil, err
+		}
+		// Describing a package shouldn't mean waiting on upstream for it. The hourly recheck keeps threat
+		// data current, and the proxy's own decisions always use fresh data.
+		current, truncated := s.currentlyBlocked(preferCached(ctx), logged)
+		snap := &blockedSnapshot{at: s.now(), rows: current, truncated: truncated || len(logged) >= maxBlockedRows}
+		s.blockedSnap.Store(snap)
+		return snap, nil
+	})
+}
+
+// forgetBlocked makes the next look at the list work it out again, so a change someone just made shows.
+func (s *Server) forgetBlocked() { s.blockedSnap.Store(nil) }
+
+func matchesPackage(q, name string) bool {
+	return q == "" || strings.Contains(strings.ToLower(name), strings.ToLower(q))
+}
+
 func (s *Server) uiExceptions(w http.ResponseWriter, r *http.Request) {
 	ctx := r.Context()
-	logged, err := s.loggedBlocks(ctx, s.now().Add(-30*24*time.Hour).Unix())
+	snap, err := s.blockedList(ctx)
 	if err != nil {
 		s.serverError(w, r, err)
 		return
 	}
-	// Describing dozens of packages shouldn't mean waiting on upstream for each one in turn. The hourly
-	// recheck keeps threat data current, and the proxy's own decisions always use fresh data.
-	current, truncated := s.currentlyBlocked(preferCached(ctx), logged)
-	truncated = truncated || len(logged) >= maxBlockedRows
+	q := strings.TrimSpace(r.URL.Query().Get("q"))
 	var held, refused []blockedRow
-	for _, b := range current {
+	for _, b := range snap.rows {
+		if !matchesPackage(q, b.Name) {
+			continue
+		}
 		if b.Status == "held" {
 			held = append(held, b)
 		} else {
@@ -520,6 +578,9 @@ func (s *Server) uiExceptions(w http.ResponseWriter, r *http.Request) {
 	var allows, blocks, expiring []override
 	forever := 0
 	for _, o := range active {
+		if !matchesPackage(q, o.Name) {
+			continue
+		}
 		if o.Action == "allow" {
 			switch {
 			case o.Managed:
@@ -536,7 +597,17 @@ func (s *Server) uiExceptions(w http.ResponseWriter, r *http.Request) {
 			blocks = append(blocks, o)
 		}
 	}
+	refusedPage := namedPager(r, "refused", "refused", len(refused), blockedExceptionsPageSize)
+	heldPage := namedPager(r, "held", "held", len(held), blockedExceptionsPageSize)
+	allowPage := namedPager(r, "allowed", "allowed", len(allows), blockedExceptionsPageSize)
+	blockPage := namedPager(r, "blocked", "blocked", len(blocks), blockedExceptionsPageSize)
 	s.render(w, r, http.StatusOK, "exceptions", "Blocked and allowed", map[string]any{
-		"Held": held, "Refused": refused, "Allows": allows, "Blocks": blocks, "Expiring": expiring, "Forever": forever, "Expiries": expiryOptions[:len(expiryOptions)-1], "MoreExceptions": moreExceptions, "ExceptionLimit": maxActiveExceptions, "Truncated": truncated, "Limit": maxBlockedPackages,
+		"Q": q, "CheckedAt": snap.at,
+		"Refused": pageOf(refused, refusedPage), "RefusedPager": refusedPage, "RefusedTotal": len(refused),
+		"Held": pageOf(held, heldPage), "HeldPager": heldPage, "HeldTotal": len(held),
+		"Allows": pageOf(allows, allowPage), "AllowPager": allowPage, "AllowTotal": len(allows),
+		"Blocks": pageOf(blocks, blockPage), "BlockPager": blockPage, "BlockTotal": len(blocks),
+		"Expiring": expiring, "Forever": forever, "Expiries": expiryOptions[:len(expiryOptions)-1],
+		"MoreExceptions": moreExceptions, "ExceptionLimit": maxActiveExceptions, "Truncated": snap.truncated, "Limit": maxBlockedPackages,
 	})
 }

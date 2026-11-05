@@ -95,7 +95,12 @@ longer quarantine also tells you which pulled versions were later reported as ma
 ## Blocked and allowed
 
 **Blocked and allowed** is the one place to see what's being kept out and why, every exception in force,
-and the requests waiting for a decision.
+and the requests waiting for a decision. Each list has its own pages, and you can search them all by package.
+
+Working out what's still blocked means looking at every package, so the list is reused for 30 seconds and
+then refreshed in the background, and the page says when it was last checked. A change you make to a rule,
+quarantine or exception shows straight away on the instance you made it on. It uses cached metadata, and
+what clients are actually offered is always decided fresh.
 
 ## AI triage
 

@@ -260,7 +260,9 @@ func (s *Server) uiSimulate(w http.ResponseWriter, r *http.Request) {
 		page["Window"], page["RegistryLabel"] = window, ecoLabel(scopeEco)
 	}
 
-	result := s.runSimulation(ctx, pulls, code, proposed, window, scopeEco)
+	// A preview looks back at the last 30 days, so it can use what's cached rather than wait on upstream
+	// for each package in turn.
+	result := s.runSimulation(preferCached(ctx), pulls, code, proposed, window, scopeEco)
 	shown := result.Rows
 	if len(shown) > 200 {
 		shown = shown[:200]

@@ -644,6 +644,7 @@ func (s *Server) pypiLicense(ctx context.Context, name, denyList string) string 
 // --- Settings
 
 func (s *Server) uiSetRule(w http.ResponseWriter, r *http.Request) {
+	defer s.forgetBlocked()
 	code, mode := r.PostFormValue("code"), r.PostFormValue("mode")
 	param := strings.TrimSpace(r.PostFormValue("param"))
 	if s.cfg.Managed != nil {
