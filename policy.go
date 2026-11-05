@@ -33,6 +33,24 @@ type verdict struct {
 	Signals []riskSignal
 }
 
+// versionsInUse lists the versions clients have already pulled through Pratique.
+func (s *Server) versionsInUse(ctx context.Context, eco, name string) (map[string]bool, error) {
+	rows, err := s.db.QueryContext(ctx, `SELECT DISTINCT version FROM artifacts WHERE eco=? AND name=?`, eco, name)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	out := map[string]bool{}
+	for rows.Next() {
+		var v string
+		if err := rows.Scan(&v); err != nil {
+			return nil, err
+		}
+		out[v] = true
+	}
+	return out, rows.Err()
+}
+
 // Status is the word used across the log and UI: cleared, held or refused.
 func (v verdict) Status() string {
 	switch {
@@ -168,9 +186,52 @@ type pkgPolicy struct {
 	rules       map[string]rule
 	typosquatOf string
 	overrides   map[string]override
+	inUse       map[string]bool // versions already stored, which is what makes a fix urgent for you
 }
 
 // aiHold reports whether an override is a hold placed by an AI agent, and not a person's decision.
+// takeoverSignals look like someone else publishing, which is exactly when a release shouldn't jump
+// the queue, even if it's named as a fix.
+var takeoverSignals = map[string]bool{"new-publisher": true, "install-script-added": true, "provenance-dropped": true, "dormant-release": true, "remote-dependency": true}
+
+// securityFix returns the vulnerability that makes this held release urgent, if there is one: a report
+// at the rule's severity names it as the fix, and you already use a version that report affects.
+func (p *pkgPolicy) securityFix(version string, signals []riskSignal) string {
+	r := p.rules[fastTrackRule]
+	if r.Mode != modeFastTrack || version == "" {
+		return ""
+	}
+	for _, sig := range signals {
+		if takeoverSignals[sig.Code] {
+			return ""
+		}
+	}
+	min := severityRank[r.Param]
+	for _, v := range p.vulns {
+		if severityRank[strings.ToLower(v.Severity)] < min || v.matches(version) {
+			continue
+		}
+		named := false
+		for _, rng := range v.Ranges {
+			if rng.Fixed == "" {
+				continue
+			}
+			if c, ok := compareVersions(version, rng.Fixed); ok && c == 0 {
+				named = true
+			}
+		}
+		if !named {
+			continue
+		}
+		for used := range p.inUse {
+			if v.matches(used) {
+				return v.ID
+			}
+		}
+	}
+	return ""
+}
+
 func (o override) aiHold() bool {
 	return strings.HasPrefix(o.Actor, botPrefix) && strings.HasPrefix(o.Reason, aiHoldPrefix)
 }
@@ -224,6 +285,11 @@ func (s *Server) policyFor(ctx context.Context, eco, name string) (*pkgPolicy, e
 	if rules["typosquat"].Mode != modeOff {
 		p.typosquatOf = typosquatTarget(eco, name)
 	}
+	if rules[fastTrackRule].Mode == modeFastTrack && len(data.Vulns) > 0 {
+		if p.inUse, err = s.versionsInUse(ctx, eco, name); err != nil {
+			return nil, err
+		}
+	}
 	return p, nil
 }
 
@@ -269,6 +335,9 @@ func (p *pkgPolicy) check(version string, published time.Time, facts versionFact
 		}
 	}
 	if until := published.Add(p.quarantine); p.s.now().Before(until) {
+		if id := p.securityFix(version, signals); id != "" {
+			return verdict{OK: true, Rule: fastTrackRule, Reason: "fast-tracked out of quarantine as the fix for " + id, Signals: signals}
+		}
 		return verdict{Rule: "quarantine", Until: until, Reason: "in quarantine until " + until.UTC().Format("2006-01-02 15:04 UTC"), Signals: signals}
 	}
 	return verdict{OK: true, Rule: "age", Reason: "past the quarantine window with no malware reports", Signals: signals}

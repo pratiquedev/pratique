@@ -11,7 +11,9 @@ with a web UI, and needs no external services to get started.
 - **Malware blocking:** versions reported in OSV are refused. A change feed reaches cached packages
   within minutes, and an incident lists who pulled a package reported later.
 - **Risk rules:** warn on or block CVEs, install scripts, Composer plugins, licenses, typosquats, new
-  publishers and dropped provenance. Everything starts on warn.
+  publishers, dropped provenance, sudden releases after silence, and deprecated or unmaintained packages.
+- **Fast-track security fixes:** a release named as the fix for a vulnerability you're exposed to can skip
+  quarantine, unless it looks like an account takeover.
 - **Hard stop at download:** lockfiles and direct URLs are checked too, not just metadata.
 - **Release diff:** see exactly what changed between two versions before you allow one.
 - **Policy preview:** see what a rule would have done to your last 30 days of downloads before you

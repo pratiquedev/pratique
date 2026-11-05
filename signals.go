@@ -13,6 +13,7 @@ import (
 	"regexp"
 	"slices"
 	"sort"
+	"strconv"
 	"strings"
 	"sync"
 	"time"
@@ -34,6 +35,9 @@ type versionFacts struct {
 	// Established means a long release history. Typosquats are nearly always new, while an old,
 	// busy package that happens to be one edit from another isn't imitating it.
 	Established bool
+	ReleaseGap  time.Duration // since the version before it, for a recent release
+	Idle        time.Duration // since the package's newest release
+	Deprecated  string        // what the maintainer says, if they've deprecated it
 }
 
 // establishedAge and establishedReleases define a long history for typosquat checks.
@@ -57,6 +61,9 @@ const (
 	modeOff   = "off"
 	modeWarn  = "warn"
 	modeBlock = "block"
+	// modeFastTrack is only for the rule that shortens quarantine.
+	modeFastTrack = "fast-track"
+	fastTrackRule = "security-fast-track"
 )
 
 // signalWindow limits history-based signals to recent releases. A maintainer change from three
@@ -68,14 +75,59 @@ type ruleDef struct {
 	Applies           string
 	ParamLabel        string // empty when the rule takes no parameter
 	DefaultParam      string
-	DefaultMode       string // warn unless a rule says otherwise
+	DefaultMode       string   // warn unless a rule says otherwise
+	ParamKind         string   // severity, number or empty for free text
+	ParamUnit         string   // what a number counts
+	Modes             []string // what it can be set to, if not off, warn or block
+	Quarantine        bool     // it changes quarantine, so it's shown there and not among the risk rules
+}
+
+func (d ruleDef) ModeList() []string {
+	if d.Modes != nil {
+		return d.Modes
+	}
+	return []string{modeOff, modeWarn, modeBlock}
+}
+
+func (d ruleDef) validMode(mode string) bool { return slices.Contains(d.ModeList(), mode) }
+
+// validParam says what's wrong with a rule's parameter, or nothing.
+func (d ruleDef) validParam(param string) string {
+	switch d.ParamKind {
+	case "severity":
+		if _, ok := severityRank[param]; !ok || param == "medium" {
+			return "Choose a severity of low, moderate, high or critical."
+		}
+	case "number":
+		if n, err := strconv.Atoi(param); err != nil || n < 1 || n > 120 {
+			return "Enter a whole number from 1 to 120."
+		}
+	}
+	return ""
+}
+
+// paramNumber is a number rule's setting, falling back to its default if an old value is unusable.
+func (r rule) paramNumber() int {
+	if n, err := strconv.Atoi(r.Param); err == nil && n > 0 {
+		return n
+	}
+	n, _ := strconv.Atoi(r.DefaultParam)
+	return n
 }
 
 var ruleDefs = []ruleDef{
 	{Code: "remote-dependency", Label: "Remote dependencies", Help: "The package depends on a URL or Git repository. npm fetches those directly, skipping every check here, which is why this rule starts on block.",
 		Applies: "npm", DefaultMode: modeBlock},
 	{Code: "cve", Label: "Known vulnerabilities", Help: "The version is affected by a published vulnerability at or above this severity. Blocking steers installs to a patched version, but refuses lockfiles pinned to an affected one.",
-		Applies: "npm, Python, Composer", ParamLabel: "Minimum severity", DefaultParam: "high"},
+		Applies: "npm, Python, Composer", ParamLabel: "Minimum severity", DefaultParam: "high", ParamKind: "severity"},
+	{Code: "dormant-release", Label: "Sudden release after silence", Help: "A recent version arrived after a long gap since the one before it. Hijacked accounts often wake up old packages, though a maintainer returning looks the same.",
+		Applies: "npm, Python, Composer", ParamLabel: "Silent for at least", DefaultParam: "12", ParamKind: "number", ParamUnit: "months"},
+	{Code: "deprecated", Label: "Deprecated or abandoned", Help: "The maintainer has marked this version deprecated or yanked, or the whole package abandoned.",
+		Applies: "npm, Python, Composer"},
+	{Code: "unmaintained", Label: "Unmaintained", Help: "The package has had no release for a long time. Many finished libraries look like this, so this rule starts off.",
+		Applies: "npm, Python, Composer", ParamLabel: "No release for", DefaultParam: "2", ParamKind: "number", ParamUnit: "years", DefaultMode: modeOff},
+	{Code: fastTrackRule, Label: "Fast-track security fixes", Help: "A held release skips the rest of its quarantine if a vulnerability report names it as the fix, at or above this severity, and you already use an affected version. It doesn't skip anything else, and a release that looks like an account takeover still waits.",
+		Applies: "npm, Python, Composer", ParamLabel: "Minimum severity", DefaultParam: "high", ParamKind: "severity", DefaultMode: modeOff, Modes: []string{modeOff, modeFastTrack}, Quarantine: true},
 	{Code: "install-script", Label: "Install scripts", Help: "The package runs code during install. Many legitimate packages do this, and so does most npm malware.",
 		Applies: "npm"},
 	{Code: "install-script-added", Label: "Install script newly added", Help: "A recent version runs code during install, and the version before it didn't.",
@@ -150,6 +202,19 @@ var severityRank = map[string]int{"low": 1, "moderate": 2, "medium": 2, "high": 
 // signalsFor adds the signals that depend on policy, and drops those whose rule is off.
 func (p *pkgPolicy) signalsFor(version string, facts versionFacts) []riskSignal {
 	all := slices.Clone(facts.Signals)
+	if r := p.rules["dormant-release"]; r.Mode != modeOff {
+		if months := r.paramNumber(); facts.ReleaseGap >= time.Duration(months)*30*24*time.Hour {
+			all = append(all, riskSignal{Code: "dormant-release", Detail: fmt.Sprintf("released after %d months of silence", int(facts.ReleaseGap/(30*24*time.Hour)))})
+		}
+	}
+	if r := p.rules["unmaintained"]; r.Mode != modeOff {
+		if years := r.paramNumber(); facts.Idle >= time.Duration(years)*365*24*time.Hour {
+			all = append(all, riskSignal{Code: "unmaintained", Detail: fmt.Sprintf("no release for %d years", int(facts.Idle/(365*24*time.Hour)))})
+		}
+	}
+	if p.rules["deprecated"].Mode != modeOff && facts.Deprecated != "" {
+		all = append(all, riskSignal{Code: "deprecated", Detail: facts.Deprecated})
+	}
 	if r := p.rules["cve"]; r.Mode != modeOff {
 		min := severityRank[r.Param]
 		var hits []malEntry
@@ -293,6 +358,34 @@ func withinOneEdit(a, b string) bool {
 
 // --- What each registry's metadata reveals
 
+// recentGap is how long a recent release's package had been silent. An old gap isn't news.
+func recentGap(previous, at, now time.Time) time.Duration {
+	if previous.IsZero() || at.IsZero() || now.Sub(at) >= signalWindow {
+		return 0
+	}
+	return at.Sub(previous)
+}
+
+const maxDeprecationText = 200
+
+// npmDeprecated reads a version's deprecation message, which its author wrote. npm treats an empty
+// string as not deprecated.
+func npmDeprecated(raw json.RawMessage) string {
+	var msg string
+	if json.Unmarshal(raw, &msg) != nil || strings.TrimSpace(msg) == "" {
+		return ""
+	}
+	return clampText(msg)
+}
+
+func clampText(msg string) string {
+	msg = strings.ToValidUTF8(strings.TrimSpace(msg), "")
+	if len(msg) > maxDeprecationText {
+		msg = strings.ToValidUTF8(msg[:maxDeprecationText], "") + "..."
+	}
+	return msg
+}
+
 // npmFacts walks versions in publish order, because several signals compare a version with the one
 // before it. Prereleases count too: attackers use them, and they're what clients see.
 func npmFacts(doc *npmDoc, now time.Time) map[string]versionFacts {
@@ -316,6 +409,7 @@ func npmFacts(doc *npmDoc, now time.Time) map[string]versionFacts {
 	established := len(list) > 0 && isEstablished(list[0].at, len(list), now)
 	publishers := map[string]bool{}
 	prevScripts, prevProvenance, first := false, false, true
+	var previousAt time.Time
 	for _, e := range list {
 		// Field by field, with exact key names. One badly typed value mustn't lose every other fact about
 		// a version, and encoding/json's case-insensitive struct matching would let "SCRIPTS" hide "scripts".
@@ -331,7 +425,14 @@ func npmFacts(doc *npmDoc, now time.Time) map[string]versionFacts {
 		_ = json.Unmarshal(m["dist"], &dist)
 		var publisher string
 		_ = json.Unmarshal(user["name"], &publisher)
-		f := versionFacts{License: npmLicense(m["license"]), Established: established}
+		f := versionFacts{License: npmLicense(m["license"]), Established: established, Deprecated: npmDeprecated(m["deprecated"])}
+		if len(list) > 0 && !list[len(list)-1].at.IsZero() {
+			f.Idle = now.Sub(list[len(list)-1].at)
+		}
+		if !first {
+			f.ReleaseGap = recentGap(previousAt, e.at, now)
+		}
+		previousAt = e.at
 		for _, field := range []string{"dependencies", "optionalDependencies", "peerDependencies"} {
 			f.Signals = append(f.Signals, remoteDependencySignals(field, m[field])...)
 		}
@@ -436,6 +537,9 @@ func pypiFacts(doc *pypiDoc, license string, now time.Time) map[string]versionFa
 	type info struct {
 		at         time.Time
 		provenance bool
+		files      int
+		allYanked  bool
+		yankReason string
 	}
 	byVersion := map[string]*info{}
 	for _, f := range doc.Files {
@@ -445,8 +549,14 @@ func pypiFacts(doc *pypiDoc, license string, now time.Time) map[string]versionFa
 		v := pypiVersion(f.Filename)
 		e := byVersion[v]
 		if e == nil {
-			e = &info{}
+			e = &info{allYanked: true}
 			byVersion[v] = e
+		}
+		e.files++
+		if reason, yanked := yankedReason(f.Yanked); yanked {
+			e.yankReason = reason
+		} else {
+			e.allYanked = false
 		}
 		if t := f.uploaded(); t.After(e.at) {
 			e.at = t
@@ -463,9 +573,20 @@ func pypiFacts(doc *pypiDoc, license string, now time.Time) map[string]versionFa
 	out := make(map[string]versionFacts, len(versions))
 	established := len(versions) > 0 && isEstablished(byVersion[versions[0]].at, len(versions), now)
 	prev := false
-	for _, v := range versions {
+	var previousAt time.Time
+	for i, v := range versions {
 		e := byVersion[v]
-		f := versionFacts{License: license, Established: established}
+		f := versionFacts{License: license, Established: established, Idle: now.Sub(byVersion[versions[len(versions)-1]].at)}
+		if e.allYanked && e.files > 0 {
+			f.Deprecated = "yanked by its maintainer"
+			if e.yankReason != "" {
+				f.Deprecated = clampText("yanked by its maintainer: " + e.yankReason)
+			}
+		}
+		if i > 0 {
+			f.ReleaseGap = recentGap(previousAt, e.at, now)
+		}
+		previousAt = e.at
 		if now.Sub(e.at) < signalWindow && prev && !e.provenance {
 			f.Signals = append(f.Signals, riskSignal{Code: "provenance-dropped", Detail: "the previous version had build provenance, and this one doesn't"})
 		}
@@ -522,19 +643,19 @@ func (s *Server) uiSetRule(w http.ResponseWriter, r *http.Request) {
 			known, def = true, d
 		}
 	}
-	if !known || (mode != modeOff && mode != modeWarn && mode != modeBlock) || len(param) > 500 {
+	if !known || !def.validMode(mode) || len(param) > 500 {
 		s.message(w, r, http.StatusBadRequest, "That rule wasn't saved", "The rule or its setting isn't valid.")
 		return
 	}
 	if def.ParamLabel == "" {
 		param = ""
 	}
-	if code == "cve" {
+	if def.ParamKind == "severity" {
 		param = strings.ToLower(param)
-		if _, ok := severityRank[param]; !ok || param == "medium" {
-			s.message(w, r, http.StatusBadRequest, "That rule wasn't saved", "Choose a severity of low, moderate, high or critical.")
-			return
-		}
+	}
+	if problem := def.validParam(param); problem != "" {
+		s.message(w, r, http.StatusBadRequest, "That rule wasn't saved", problem)
+		return
 	}
 	ctx := r.Context()
 	_, err := s.db.ExecContext(ctx,

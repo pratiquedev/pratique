@@ -23,6 +23,7 @@
       <button type="submit" class="button">Save<span class="sr"> {{ecoLabel .Eco}} quarantine</span></button>{{end}}
     </form>
   {{end}}
+  {{range .QuarantineRules}}{{template "rule-row" (ruleRow . $admin)}}{{end}}
   </div>
 </section>
 
@@ -30,31 +31,7 @@
   <div class="panel-head"><h2>Risk rules</h2></div>
   <p class="muted panel-intro">Warn shows a flag on the package and logs each download, without stopping it. Block refuses the version. Most start on warn. Preview shows what a setting would have done to your last 30 days of downloads, before you save it.</p>
   <div class="setting-rows">
-  {{range .Rules}}
-    <form action="/settings/rules" method="post" class="setting-row">
-      <input type="hidden" name="code" value="{{.Code}}">
-      <div class="setting-name">
-        <strong>{{.Label}}</strong> <span class="muted small">{{.Applies}}</span>{{if .Managed}} <span class="tag">In code</span>{{end}}
-        <div class="muted small rule-help">{{.Help}}</div>
-      </div>
-      {{if .ParamLabel}}<div class="field"><label for="param-{{.Code}}">{{.ParamLabel}}</label>
-        {{if eq .Code "cve"}}<select id="param-{{.Code}}" name="param" {{if or (not $admin) .Managed}}disabled{{end}}>
-          <option value="low" {{if eq .Param "low"}}selected{{end}}>Low</option>
-          <option value="moderate" {{if eq .Param "moderate"}}selected{{end}}>Moderate</option>
-          <option value="high" {{if eq .Param "high"}}selected{{end}}>High</option>
-          <option value="critical" {{if eq .Param "critical"}}selected{{end}}>Critical</option>
-        </select>
-        {{else}}<input id="param-{{.Code}}" name="param" value="{{.Param}}" maxlength="500" spellcheck="false" {{if or (not $admin) .Managed}}disabled{{end}}>{{end}}</div>{{end}}
-      <div class="field"><label for="mode-{{.Code}}">Action</label>
-        <select id="mode-{{.Code}}" name="mode" {{if or (not $admin) .Managed}}disabled{{end}}>
-          <option value="off" {{if eq .Mode "off"}}selected{{end}}>Off</option>
-          <option value="warn" {{if eq .Mode "warn"}}selected{{end}}>Warn</option>
-          <option value="block" {{if eq .Mode "block"}}selected{{end}}>Block</option>
-        </select></div>
-      {{if and $admin (not .Managed)}}<button type="submit" formaction="/simulate" formmethod="get" class="button">Preview<span class="sr"> {{.Label}} rule</span></button>
-      <button type="submit" class="button">Save<span class="sr"> {{.Label}} rule</span></button>{{else}}<a class="button" href="/simulate?code={{.Code}}&amp;mode=block">Preview blocking<span class="sr"> with {{.Label}}</span></a>{{end}}
-    </form>
-  {{end}}
+  {{range .Rules}}{{template "rule-row" (ruleRow . $admin)}}{{end}}
   </div>
 </section>
 
@@ -95,4 +72,28 @@
     <div><dt>Prometheus metrics</dt><dd>{{if .Metrics}}On{{else}}Off{{end}}</dd></div>
   </dl>
 </section>
+{{end}}{{end}}
+
+{{define "rule-row"}}{{$admin := .Admin}}{{with .Rule}}
+    <form action="/settings/rules" method="post" class="setting-row">
+      <input type="hidden" name="code" value="{{.Code}}">
+      <div class="setting-name">
+        <strong>{{.Label}}</strong> <span class="muted small">{{.Applies}}</span>{{if .Managed}} <span class="tag">In code</span>{{end}}
+        <div class="muted small rule-help">{{.Help}}</div>
+      </div>
+      {{if .ParamLabel}}<div class="field"><label for="param-{{.Code}}">{{.ParamLabel}}</label>
+        {{if eq .ParamKind "severity"}}<select id="param-{{.Code}}" name="param" {{if or (not $admin) .Managed}}disabled{{end}}>
+          <option value="low" {{if eq .Param "low"}}selected{{end}}>Low</option>
+          <option value="moderate" {{if eq .Param "moderate"}}selected{{end}}>Moderate</option>
+          <option value="high" {{if eq .Param "high"}}selected{{end}}>High</option>
+          <option value="critical" {{if eq .Param "critical"}}selected{{end}}>Critical</option>
+        </select>
+        {{else}}{{if eq .ParamKind "number"}}<span class="input-unit"><input id="param-{{.Code}}" name="param" type="number" min="1" max="120" value="{{.Param}}" {{if or (not $admin) .Managed}}disabled{{end}}><span class="muted small">{{.ParamUnit}}</span></span>{{else}}<input id="param-{{.Code}}" name="param" value="{{.Param}}" maxlength="500" spellcheck="false" {{if or (not $admin) .Managed}}disabled{{end}}>{{end}}{{end}}</div>{{end}}
+      <div class="field"><label for="mode-{{.Code}}">Action</label>
+        <select id="mode-{{.Code}}" name="mode" {{if or (not $admin) .Managed}}disabled{{end}}>
+          {{$mode := .Mode}}{{range .ModeList}}<option value="{{.}}" {{if eq . $mode}}selected{{end}}>{{title .}}</option>{{end}}
+        </select></div>
+      {{if and $admin (not .Managed)}}{{if not .Quarantine}}<button type="submit" formaction="/simulate" formmethod="get" class="button">Preview<span class="sr"> {{.Label}} rule</span></button>{{end}}
+      <button type="submit" class="button">Save<span class="sr"> {{.Label}} rule</span></button>{{else if not .Quarantine}}<a class="button" href="/simulate?code={{.Code}}&amp;mode=block">Preview blocking<span class="sr"> with {{.Label}}</span></a>{{end}}
+    </form>
 {{end}}{{end}}

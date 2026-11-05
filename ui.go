@@ -37,6 +37,7 @@ func newUI() (*uiT, error) {
 		"absolute":   func(t time.Time) string { return t.UTC().Format("2006-01-02 15:04 UTC") },
 		"plural":     plural,
 		"pkgpath":    func(eco, name string) string { return "/packages/" + eco + "/" + name },
+		"ruleRow":    func(r rule, admin bool) map[string]any { return map[string]any{"Rule": r, "Admin": admin} },
 		"ecoLabel":   ecoLabel,
 		"join":       strings.Join,
 		"bytes":      humanBytes,
@@ -1476,8 +1477,13 @@ func (s *Server) uiSettings(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	ruleList := make([]rule, 0, len(ruleDefs))
+	var quarantineRules []rule
 	for _, d := range ruleDefs {
-		ruleList = append(ruleList, rules[d.Code])
+		if d.Quarantine {
+			quarantineRules = append(quarantineRules, rules[d.Code])
+		} else {
+			ruleList = append(ruleList, rules[d.Code])
+		}
 	}
 	var feedAt int64
 	if err := s.db.QueryRowContext(ctx, `SELECT coalesce(max(synced_at), 0) FROM feed_cursor`).Scan(&feedAt); err != nil {
@@ -1503,7 +1509,7 @@ func (s *Server) uiSettings(w http.ResponseWriter, r *http.Request) {
 	}
 	s.render(w, r, http.StatusOK, "settings", "Settings", map[string]any{
 		"CacheValue": cacheValue, "CacheUnit": cacheUnit, "CacheManaged": s.cfg.Managed != nil && s.cfg.Managed.MetadataCache > 0,
-		"Rules": ruleList, "FeedAt": feedTime, "ConfigFile": configFile,
+		"Rules": ruleList, "QuarantineRules": quarantineRules, "FeedAt": feedTime, "ConfigFile": configFile,
 		"Registries": regs, "Default": s.cfg.Quarantine,
 		"Reserved": s.cfg.Reserved, "SSO": s.cfg.OIDCIssuer != "", "Issuer": s.cfg.OIDCIssuer,
 		"AuditSigned": s.cfg.AuditKey != nil, "Database": databaseLabel(s.db), "Storage": storageLabel(s.store),

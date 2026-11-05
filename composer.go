@@ -144,6 +144,7 @@ func (s *Server) composerLoad(ctx context.Context, name string) ([]composerVersi
 		if t := rawString(e, "type"); t == "composer-plugin" || t == "composer-installer" {
 			v.Facts.Signals = append(v.Facts.Signals, riskSignal{Code: "composer-plugin", Detail: "Composer plugins run code during install"})
 		}
+		v.Facts.Deprecated = composerAbandoned(e["abandoned"])
 		out = append(out, v)
 	}
 	if err := s.composerSeen(ctx, name, out); err != nil {
@@ -156,10 +157,38 @@ func (s *Server) composerLoad(ctx context.Context, name string) ([]composerVersi
 		}
 	}
 	established := isEstablished(first, len(out), s.now())
+	order := make([]int, len(out))
 	for i := range out {
 		out[i].Facts.Established = established
+		order[i] = i
+	}
+	// composerSeen may have moved dates, so the order and the gaps come after it.
+	sort.SliceStable(order, func(a, b int) bool { return out[order[a]].Published.Before(out[order[b]].Published) })
+	if n := len(order); n > 0 && !out[order[n-1]].Published.IsZero() {
+		newest := out[order[n-1]].Published
+		for k, i := range order {
+			out[i].Facts.Idle = s.now().Sub(newest)
+			if k > 0 {
+				out[i].Facts.ReleaseGap = recentGap(out[order[k-1]].Published, out[i].Published, s.now())
+			}
+		}
 	}
 	return out, nil
+}
+
+// composerAbandoned reads a version's abandoned field: true, or the name of a replacement.
+func composerAbandoned(raw json.RawMessage) string {
+	switch t := strings.TrimSpace(string(raw)); t {
+	case "", "null", "false":
+		return ""
+	case "true":
+		return "abandoned by its maintainer"
+	}
+	var replacement string
+	if json.Unmarshal(raw, &replacement) != nil || replacement == "" {
+		return ""
+	}
+	return clampText("abandoned by its maintainer, who suggests " + replacement)
 }
 
 // composerSeen records when each release first appeared and which commit it pointed to. The first

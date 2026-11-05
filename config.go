@@ -96,6 +96,7 @@ type ruleEntry struct {
 	Action   string   `yaml:"action"`
 	Severity string   `yaml:"severity,omitempty"` // cve
 	Deny     []string `yaml:"deny,omitempty"`     // license
+	Value    int      `yaml:"value,omitempty"`    // rules that count months or years
 }
 
 type exceptionEntry struct {
@@ -234,21 +235,28 @@ func parseConfigFile(path string) (*fileConfig, *managedSettings, error) {
 			}
 			return nil, nil, fmt.Errorf("rules: unknown rule %q. Known rules: %s", code, strings.Join(ruleCodes(), ", "))
 		}
-		if r.Action != modeOff && r.Action != modeWarn && r.Action != modeBlock {
-			return nil, nil, fmt.Errorf("rules.%s: action must be off, warn or block", code)
+		if !def.validMode(r.Action) {
+			return nil, nil, fmt.Errorf("rules.%s: action must be one of %s", code, strings.Join(def.ModeList(), ", "))
 		}
 		param := def.DefaultParam
 		switch {
-		case code == "cve":
+		case def.ParamKind == "severity":
 			if r.Severity != "" {
 				param = strings.ToLower(r.Severity)
 			}
 			if _, ok := severityRank[param]; !ok || param == "medium" {
 				return nil, nil, fmt.Errorf("rules.%s: severity must be low, moderate, high or critical", code)
 			}
+		case def.ParamKind == "number":
+			if r.Value != 0 {
+				param = strconv.Itoa(r.Value)
+			}
+			if problem := def.validParam(param); problem != "" {
+				return nil, nil, fmt.Errorf("rules.%s: value must be a whole number from 1 to 120", code)
+			}
 		case code == "license":
 			param = strings.Join(r.Deny, ",")
-		case r.Severity != "" || len(r.Deny) > 0:
+		case r.Severity != "" || len(r.Deny) > 0 || r.Value != 0:
 			return nil, nil, fmt.Errorf("rules.%s: this rule only takes an action", code)
 		}
 		m.Rules[code] = rule{ruleDef: def, Mode: r.Action, Param: param, Actor: "config file", Managed: true}
@@ -546,6 +554,8 @@ func runConfigExport() error {
 		e := ruleEntry{Action: mode}
 		if code == "license" {
 			e.Deny = csvList(param)
+		} else if n, err := strconv.Atoi(param); err == nil {
+			e.Value = n
 		} else if param != "" {
 			e.Severity = param
 		}

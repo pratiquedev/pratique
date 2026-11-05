@@ -236,8 +236,9 @@ func (s *Server) uiSimulate(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		mode := q.Get("mode")
-		if mode != modeOff && mode != modeWarn && mode != modeBlock {
-			mode = modeBlock
+		if !proposed.validMode(mode) {
+			modes := proposed.ModeList()
+			mode = modes[len(modes)-1] // its strictest, or for fast-tracking, turned on
 		}
 		proposed.Mode = mode
 		if proposed.ParamLabel != "" && q.Has("param") {

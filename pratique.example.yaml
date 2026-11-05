@@ -73,6 +73,10 @@ quarantine:
     - { registry: python, name: some-risky-package, hold: 30d }
 
 rules:                                  # action is off, warn or block
+  security-fast-track: { action: fast-track, severity: high }   # off or fast-track: a named fix skips quarantine
+  dormant-release: { action: warn, value: 12 }                  # months of silence
+  deprecated: { action: warn }
+  unmaintained: { action: off, value: 2 }                       # years without a release
   remote-dependency: { action: block }
   cve: { action: warn, severity: critical }
   install-script: { action: warn }

@@ -221,6 +221,19 @@ Set the window under **Settings**, or on a package's page. The most specific rul
 
 A value of 0 turns quarantine off for that scope. Known malware is refused either way.
 
+**Fast-track security fixes** lets an urgent patch through without waiting. It's off by default. Turn it
+on under **Settings**, or with `security-fast-track: { action: fast-track, severity: high }`. A held
+release then skips the rest of its quarantine only if all of these are true:
+
+- A vulnerability report at or above that severity names this exact version as the fix.
+- You already use a version the report affects, meaning clients have pulled it through Pratique.
+- Nothing suggests an account takeover: no new publisher, newly added install script, dropped provenance,
+  sudden release after silence, or remote dependency.
+
+It only shortens quarantine. Malware reports, blocking rules and a person's decision still apply, and the
+package's page and **Activity** say why the release was let through. The risk that remains is a report
+naming a malicious version as the fix, so a report source you don't trust shouldn't feed this.
+
 ## Metadata cache
 
 Pratique reuses a package's list of releases for 5 minutes before asking the registry again. Change this
@@ -238,7 +251,7 @@ Under **Settings**, each rule can be off, warn or block. Warn shows a flag on th
 logs a `flagged` event for each download, without stopping anything. Watch what a rule catches under
 **Activity**, then decide whether to block with it.
 
-All rules start on warn except remote dependencies. npm fetches those straight from the URL, which
+Most rules start on warn. Unmaintained starts off, and remote dependencies start on block. npm fetches those straight from the URL, which
 skips every check here, so they start on block. In a sample of 291 popular packages, no latest version
 was affected, and 0.58% of all versions were, mostly old `pm2` releases.
 
@@ -246,6 +259,9 @@ was affected, and 0.58% of all versions were, mostly old `pm2` releases.
 |---|---|---|
 | Remote dependencies (starts on block) | npm | Dependencies on a URL or Git repository |
 | Known vulnerabilities | All | Versions affected by a CVE at or above your chosen severity |
+| Sudden release after silence | All | A recent version after a long gap, 12 months by default |
+| Deprecated or abandoned | All | Versions marked deprecated or yanked, or packages marked abandoned |
+| Unmaintained (starts off) | All | Packages with no release for a long time, 2 years by default |
 | Install scripts | npm | Versions that run code during install |
 | Install script newly added | npm | A recent version with a script when the one before had none |
 | Composer plugins | Composer | Plugins, which run code during install |

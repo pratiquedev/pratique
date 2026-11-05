@@ -497,3 +497,5 @@ pre code { font-size: 0.8125rem; }
 .actions { display: flex; flex-wrap: wrap; gap: 0.5rem; align-items: center; }
 .pager-numbered { display: flex; flex-wrap: wrap; justify-content: space-between; align-items: center; gap: 0.5rem; }
 .pager-links { display: flex; gap: 0.5rem; }
+.input-unit { display: inline-flex; align-items: center; gap: 0.5rem; }
+.input-unit input { width: 5rem; }
