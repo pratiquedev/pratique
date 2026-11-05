@@ -652,11 +652,34 @@ runs, but new malware reports take longer to arrive.
 
 ## Clean up storage
 
-The server removes unreferenced package files daily, and temp files left by interrupted requests.
-Those come from rejected uploads and interrupted requests. To run it by hand, use `pratique gc`.
+The server removes unreferenced package files daily, and temp files left by rejected uploads and interrupted
+requests. To run it by hand, use `pratique gc`.
 
-Cached packages are kept. The cache only grows for now, because a pinned file can't always be fetched
-again identically.
+**Storage** adds a policy for what's still referenced, which is off until you turn it on. Preview any settings
+first, run them once, or run them daily:
+
+```yaml
+storage_cleanup:
+  enabled: true
+  undelivered_days: 30  # files no client ever received, such as one only fetched to compare
+  unused_days: 90       # files nobody has downloaded for this long
+  keep_newest: 3        # the newest versions of each package stay anyway
+  max_gb: 500           # past this, the least recently used go first
+  build_days: 365       # forget older build records
+```
+
+Removing a file doesn't forget it. Its record stays with the hash first seen, so when someone asks for it again,
+the usual policy applies and then it's fetched and **has to come back identical**. If it doesn't, it's refused
+and an incident opens.
+
+Some files are never removed:
+
+- Private packages, because nothing else has a copy.
+- Composer archives with no published hash, because they can't always be fetched again identically.
+- Versions a project's lockfile lists or a build from the last 90 days used, because upstream could remove them.
+
+The risk that remains is a file removed upstream after you removed it here, which would then be gone. To avoid
+that for something you depend on, report it with `pratique inventory`, which protects it.
 
 ## Back up and restore
 

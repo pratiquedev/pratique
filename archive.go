@@ -222,8 +222,8 @@ func (s *Server) fetchForCompare(ctx context.Context, a artifactReq) (string, er
 		return "", errors.New("the metadata points at an unexpected host")
 	}
 	var sum, pinned string
-	var size int64
-	err := s.db.QueryRowContext(ctx, `SELECT sha256, declared, size FROM artifacts WHERE eco=? AND name=? AND file=?`, a.Eco, a.Name, a.File).Scan(&sum, &pinned, &size)
+	var size, evicted int64
+	err := s.db.QueryRowContext(ctx, `SELECT sha256, declared, size, evicted_at FROM artifacts WHERE eco=? AND name=? AND file=?`, a.Eco, a.Name, a.File).Scan(&sum, &pinned, &size, &evicted)
 	switch {
 	case errors.Is(err, sql.ErrNoRows):
 		// A registry only sometimes states a size, so the limit is enforced on the download itself.
@@ -240,6 +240,14 @@ func (s *Server) fetchForCompare(ctx context.Context, a artifactReq) (string, er
 		return "", errors.New("the registry changed the hash of a published file")
 	case size > maxArchiveBytes:
 		return "", errArchiveSkipped
+	case evicted > 0:
+		a.Repin = sum
+		a.MaxBytes = maxArchiveBytes
+		fresh, err := s.download(ctx, a)
+		if errors.Is(err, errFileChanged) {
+			s.openIncident(ctx, "hash-changed", a.Eco, a.Name, a.Version, a.File+": a removed file came back different")
+		}
+		return fresh, err
 	}
 	return sum, nil
 }

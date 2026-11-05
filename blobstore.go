@@ -163,12 +163,10 @@ func (s *s3Store) Ready(ctx context.Context) error {
 const orphanGrace = time.Hour
 
 // gc deletes stored files nothing refers to, and temp files left by interrupted requests. Cached
-// packages stay forever, because a pinned file can't always be fetched again identically.
-// ponytail: no eviction by age yet, so the cache only grows; add it when storage cost matters, and
-// let a Composer archive re-pin on re-download, since GitHub archives aren't byte-stable.
+// packages stay unless a cleanup policy marks them removed, in cleanup.go.
 func (s *Server) gc(ctx context.Context) (int, error) {
 	used := map[string]bool{}
-	for _, q := range []string{`SELECT sha256 FROM artifacts`, `SELECT sha256 FROM private_files`} {
+	for _, q := range []string{`SELECT sha256 FROM artifacts WHERE evicted_at=0`, `SELECT sha256 FROM private_files`} {
 		rows, err := s.db.QueryContext(ctx, q)
 		if err != nil {
 			return 0, err

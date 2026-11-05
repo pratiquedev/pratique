@@ -201,6 +201,11 @@ CREATE TABLE build_items (
   sha256 TEXT NOT NULL, PRIMARY KEY (build_id, role, eco, name, version, sha256));
 CREATE INDEX build_items_pkg ON build_items (eco, name, version);
 CREATE INDEX build_items_sha ON build_items (sha256);
+`, `
+ALTER TABLE artifacts ADD COLUMN evicted_at INTEGER NOT NULL DEFAULT 0;
+CREATE TABLE cleanup_policy (
+  id INTEGER PRIMARY KEY, enabled INTEGER NOT NULL, unused_days INTEGER NOT NULL, keep_newest INTEGER NOT NULL,
+  undelivered_days INTEGER NOT NULL, max_gb INTEGER NOT NULL, build_days INTEGER NOT NULL, actor TEXT NOT NULL, updated_at INTEGER NOT NULL);
 `}
 
 type event struct {
@@ -245,6 +250,8 @@ func (s *Server) openIncident(ctx context.Context, kind, eco, name, version, det
 }
 
 var errNotFound = errors.New("not found upstream")
+
+var errFileChanged = errors.New("a removed file came back different")
 
 // metaURL returns the upstream metadata URL and Accept header for a package.
 func (s *Server) metaURL(eco, name string) (string, string) {
@@ -538,8 +545,9 @@ type artifactReq struct {
 	Published                time.Time
 	Sidecar                  bool // a PEP 658 metadata file, audited with its parent file
 	Facts                    versionFacts
-	Size                     int64 // when the registry states it
-	MaxBytes                 int64 // a lower download limit, for comparing
+	Size                     int64  // when the registry states it
+	MaxBytes                 int64  // a lower download limit, for comparing
+	Repin                    string // the hash a removed file must come back with
 }
 
 // serveArtifact is the hard stop. Policy runs again here because lockfiles and direct URLs never
@@ -571,7 +579,8 @@ func (s *Server) serveArtifact(w http.ResponseWriter, r *http.Request, a artifac
 	}
 
 	var sum, pinned string
-	err = s.db.QueryRowContext(ctx, `SELECT sha256, declared FROM artifacts WHERE eco=? AND name=? AND file=?`, a.Eco, a.Name, a.File).Scan(&sum, &pinned)
+	var evicted int64
+	err = s.db.QueryRowContext(ctx, `SELECT sha256, declared, evicted_at FROM artifacts WHERE eco=? AND name=? AND file=?`, a.Eco, a.Name, a.File).Scan(&sum, &pinned, &evicted)
 	switch {
 	case errors.Is(err, sql.ErrNoRows):
 		sum, err = s.download(ctx, a)
@@ -592,6 +601,19 @@ func (s *Server) serveArtifact(w http.ResponseWriter, r *http.Request, a artifac
 		s.openIncident(ctx, "hash-changed", a.Eco, a.Name, a.Version, fmt.Sprintf("%s: pinned %s, registry now says %s", a.File, pinned, a.Declared))
 		s.refuse(w, r, base, "hash-changed", "the registry changed the hash of a published file")
 		return
+	case evicted > 0:
+		a.Repin = sum
+		sum, err = s.download(ctx, a)
+		if errors.Is(err, errHashMismatch) || errors.Is(err, errFileChanged) {
+			s.openIncident(ctx, "hash-changed", a.Eco, a.Name, a.Version, a.File+": a removed file came back different")
+			s.refuse(w, r, base, "hash-changed", "this file was removed from storage, and came back different from the one first seen")
+			return
+		}
+		if err != nil {
+			slog.Error("fetching a removed file again failed", "name", a.Name, "file", a.File, "err", err)
+			http.Error(w, "pratique: could not fetch the file from upstream, try again", http.StatusBadGateway)
+			return
+		}
 	}
 
 	// HEAD passes the same checks, but only a GET delivers the file, so only a GET counts as a download.
@@ -772,8 +794,16 @@ func (s *Server) download(ctx context.Context, a artifactReq) (string, error) {
 	if err := tmp.Close(); err != nil {
 		return "", err
 	}
+	if a.Repin != "" && sum != a.Repin {
+		return "", errFileChanged
+	}
 	if err := s.store.Put(ctx, sum, tmp.Name(), n); err != nil {
 		return "", err
+	}
+	if a.Repin != "" {
+		if _, err := s.db.ExecContext(ctx, `UPDATE artifacts SET evicted_at=0 WHERE eco=? AND name=? AND file=?`, a.Eco, a.Name, a.File); err != nil {
+			return "", err
+		}
 	}
 	if _, err = s.db.ExecContext(ctx,
 		`INSERT INTO artifacts (eco, name, version, file, sha256, declared, size, first_seen, sha1) VALUES (?,?,?,?,?,?,?,?,?) ON CONFLICT DO NOTHING`,

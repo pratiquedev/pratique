@@ -170,8 +170,8 @@ func (s *Server) handleMetrics(w http.ResponseWriter, r *http.Request) {
 	}
 	gauge("pratique_incidents_open", "Incidents waiting for review.", scalar(`SELECT count(*) FROM incidents WHERE resolved_at IS NULL`))
 	gauge("pratique_requests_pending", "Exception requests waiting for a decision.", scalar(`SELECT count(*) FROM requests WHERE status='pending'`))
-	gauge("pratique_artifacts", "Cached upstream files.", scalar(`SELECT count(*) FROM artifacts`))
-	gauge("pratique_artifact_bytes", "Size of cached upstream files.", scalar(`SELECT coalesce(sum(size),0) FROM artifacts`))
+	gauge("pratique_artifacts", "Cached upstream files.", scalar(`SELECT count(*) FROM artifacts WHERE evicted_at=0`))
+	gauge("pratique_artifact_bytes", "Size of cached upstream files.", scalar(`SELECT coalesce(sum(size),0) FROM artifacts WHERE evicted_at=0`))
 	gauge("pratique_private_files", "Published private files.", scalar(`SELECT count(*) FROM private_files`))
 	gauge("pratique_feed_last_sync_timestamp_seconds", "When the threat feed last synced.", scalar(`SELECT coalesce(max(synced_at),0) FROM feed_cursor`))
 	w.Header().Set("Content-Type", "text/plain; version=0.0.4; charset=utf-8")

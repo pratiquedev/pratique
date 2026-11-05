@@ -1,0 +1,78 @@
+{{define "content"}}{{with .Data}}{{$p := .Policy}}{{$plan := .Plan}}{{$admin := $.User.Admin}}{{$locked := or (not $admin) .Saved.Managed}}
+<header class="page-head">
+  <div><h1>Storage</h1><p class="page-sub">What Pratique keeps, and when it can let go of it. A removed file can be fetched again when someone asks for it, and has to match the hash it was first seen with.</p></div>
+</header>
+
+<dl class="metrics">
+  <div><dt>Stored</dt><dd>{{bytes $plan.StoredBytes}}</dd></div>
+  <div><dt>Files</dt><dd>{{$plan.StoredFiles}}</dd></div>
+  <div><dt>Used by projects and builds</dt><dd>{{$plan.ProtectedFiles}}</dd></div>
+  <div><dt>Private files</dt><dd>{{$plan.PrivateFiles}}</dd></div>
+</dl>
+
+{{if not .Saved.Enabled}}<p class="callout section-gap">Daily cleanup is off, so nothing is removed unless you run it yourself.</p>{{end}}
+
+<form action="/storage/policy" method="post">
+<section class="panel section">
+  <div class="panel-head"><h2>Cleanup policy</h2>{{if .Saved.Managed}}<span class="tag">In code</span>{{end}}</div>
+  <div class="setting-rows">
+    <div class="setting-row">
+      <div class="setting-name"><strong>Files no client ever received</strong><div class="muted small">Such as a release stored only to compare it, or fetched while it was held. They're the safest to remove.</div></div>
+      <div class="field"><label for="undelivered_days">Remove after</label><span class="input-unit"><input id="undelivered_days" name="undelivered_days" type="number" min="0" max="3650" value="{{$p.UndeliveredDays}}" {{if $locked}}disabled{{end}}><span class="muted small">days</span></span></div>
+    </div>
+    <div class="setting-row">
+      <div class="setting-name"><strong>Files nobody has downloaded lately</strong><div class="muted small">Counted from each file's last download. Use 0 to skip this.</div></div>
+      <div class="field"><label for="unused_days">Remove after</label><span class="input-unit"><input id="unused_days" name="unused_days" type="number" min="0" max="3650" value="{{$p.UnusedDays}}" {{if $locked}}disabled{{end}}><span class="muted small">days</span></span></div>
+    </div>
+    <div class="setting-row">
+      <div class="setting-name"><strong>Always keep</strong><div class="muted small">The newest versions of each package stay, however long since their last download.</div></div>
+      <div class="field"><label for="keep_newest">Newest versions</label><input id="keep_newest" name="keep_newest" type="number" min="0" max="1000" value="{{$p.KeepNewest}}" {{if $locked}}disabled{{end}}></div>
+    </div>
+    <div class="setting-row">
+      <div class="setting-name"><strong>Size limit</strong><div class="muted small">Past this, the least recently used go first, apart from what's kept above. Use 0 for no limit.</div></div>
+      <div class="field"><label for="max_gb">Keep under</label><span class="input-unit"><input id="max_gb" name="max_gb" type="number" min="0" value="{{$p.MaxGB}}" {{if $locked}}disabled{{end}}><span class="muted small">GB</span></span></div>
+    </div>
+    <div class="setting-row">
+      <div class="setting-name"><strong>Build records</strong><div class="muted small">Older records are forgotten. Use 0 to keep them all.</div></div>
+      <div class="field"><label for="build_days">Forget after</label><span class="input-unit"><input id="build_days" name="build_days" type="number" min="0" max="3650" value="{{$p.BuildDays}}" {{if $locked}}disabled{{end}}><span class="muted small">days</span></span></div>
+    </div>
+  </div>
+  <p class="muted small panel-note">Never removed: private packages ({{$plan.PrivateFiles}}), Composer archives that can't be fetched again identically ({{$plan.UnstableFiles}}), and versions a project's lockfile or a recent build uses ({{$plan.ProtectedFiles}}, {{bytes $plan.ProtectedBytes}}), because upstream could remove them.</p>
+  {{if not $locked}}
+  <label class="check"><input type="checkbox" name="enabled" {{if .Saved.Enabled}}checked{{end}}> Run this every day</label>
+  <div class="form-footer form-footer-row">
+    <button type="submit" formaction="/storage" formmethod="get" name="preview" value="1" class="button">Preview these settings</button>
+    <button type="submit" class="button button-primary">Save policy</button>
+  </div>
+  {{end}}
+</section>
+</form>
+
+<section class="section" id="preview">
+  <div class="section-head"><h2>{{if .Previewing}}What these settings would remove{{else}}What the saved policy would remove{{end}}{{if .RemoveCount}} <span class="count">{{.RemoveCount}} files, {{bytes $plan.RemoveBytes}}</span>{{end}}</h2></div>
+  {{if .Previewing}}<p class="callout">This is a preview, and nothing has been saved or removed.</p>{{end}}
+  {{if .Rows}}
+  <div class="table-wrap"><table>
+    <thead><tr><th scope="col">Package</th><th scope="col">File</th><th scope="col" class="num">Size</th><th scope="col">Why</th><th scope="col">Last downloaded</th></tr></thead>
+    <tbody>
+    {{range .Rows}}
+      <tr>
+        <td class="cell-pkg"><a class="code" href="{{pkgpath .Eco .Name}}">{{.Name}}</a> <span class="code muted">{{.Version}}</span><div class="muted small">{{ecoLabel .Eco}}</div></td>
+        <td class="cell-why code" data-label="File">{{.File}}</td>
+        <td class="num nowrap" data-label="Size">{{bytes .Size}}</td>
+        <td class="cell-why" data-label="Why">{{.Reason}}</td>
+        <td class="nowrap muted" data-label="Last downloaded">{{if .Delivered}}<span title="{{absolute .LastUsed}}">{{ago .LastUsed}}</span>{{else}}Never{{end}}</td>
+      </tr>
+    {{end}}
+    </tbody>
+  </table></div>
+  {{if gt .RemoveCount .RowLimit}}<p class="muted small table-note">Showing the {{.RowLimit}} largest.</p>{{end}}
+  {{else}}
+  <p class="empty panel">Nothing would be removed{{if $plan.Builds}}, apart from build records{{end}}.</p>
+  {{end}}
+  {{if $plan.Builds}}<p class="muted small table-note">{{plural $plan.Builds "build record"}} would also be forgotten.</p>{{end}}
+  {{if and $admin (not .Previewing) (or .RemoveCount $plan.Builds)}}
+  <form action="/storage/run" method="post" class="form-footer"><button type="submit" class="button">Remove these now</button></form>
+  {{end}}
+</section>
+{{end}}{{end}}

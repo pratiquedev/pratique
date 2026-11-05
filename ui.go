@@ -56,7 +56,7 @@ func newUI() (*uiT, error) {
 		return nil, err
 	}
 	u := &uiT{pages: map[string]*template.Template{}, bare: map[string]*template.Template{}}
-	for _, p := range []string{"overview", "packages", "package", "projects", "project", "teams", "team", "reports", "people", "builds", "build", "activity", "requests", "incidents", "tokens", "settings", "connect", "message", "diff", "simulate", "feeds", "exceptions"} {
+	for _, p := range []string{"overview", "packages", "package", "projects", "project", "teams", "team", "reports", "people", "builds", "build", "storage", "activity", "requests", "incidents", "tokens", "settings", "connect", "message", "diff", "simulate", "feeds", "exceptions"} {
 		t, err := base.Clone()
 		if err != nil {
 			return nil, err
@@ -234,6 +234,9 @@ func (s *Server) uiRoutes() http.Handler {
 	mux.HandleFunc("GET /reports", admin(s.uiReport))
 	mux.HandleFunc("GET /reports/compliance.json", admin(s.uiReportJSON))
 	mux.HandleFunc("GET /people", admin(s.uiPeople))
+	mux.HandleFunc("GET /storage", admin(s.uiStorage))
+	mux.HandleFunc("POST /storage/policy", admin(s.uiSaveCleanup))
+	mux.HandleFunc("POST /storage/run", admin(s.uiRunCleanup))
 	mux.HandleFunc("GET /builds", user(s.uiBuilds))
 	mux.HandleFunc("GET /builds/{id}", user(s.uiBuild))
 	mux.HandleFunc("GET /activity", user(s.uiActivity))
@@ -285,6 +288,8 @@ var notices = map[string]string{
 	"request-denied":     "Request denied.",
 	"quarantine-saved":   "Quarantine setting saved. It applies to the next request.",
 	"project-saved":      "Project saved.",
+	"cleanup-saved":      "Cleanup policy saved.",
+	"cleanup-ran":        "Cleanup finished.",
 	"repo-saved":         "Required repository saved. It applies to releases published from now on.",
 	"repo-removed":       "Required repository removed.",
 	"team-created":       "Team created. Change what it needs below, then give it some tokens.",
@@ -607,8 +612,8 @@ func (s *Server) uiOverview(w http.ResponseWriter, r *http.Request) {
 	var stored, intelAt int64
 	err = s.db.QueryRowContext(ctx, `SELECT
 		(SELECT count(*) FROM meta WHERE eco<>'pypi-json') + (SELECT count(DISTINCT eco||name) FROM private_files),
-		(SELECT count(*) FROM artifacts),
-		(SELECT CAST(coalesce(sum(size),0) AS BIGINT) FROM artifacts),
+		(SELECT count(*) FROM artifacts WHERE evicted_at=0),
+		(SELECT CAST(coalesce(sum(size),0) AS BIGINT) FROM artifacts WHERE evicted_at=0),
 		(SELECT coalesce(max(fetched_at),0) FROM intel)`).Scan(&pkgs, &files, &stored, &intelAt)
 	if err != nil {
 		s.serverError(w, r, err)

@@ -94,11 +94,12 @@ type fileConfig struct {
 		Go       string            `yaml:"go,omitempty"`
 		Packages []quarantineEntry `yaml:"packages,omitempty"`
 	} `yaml:"quarantine,omitempty"`
-	MetadataCache string               `yaml:"metadata_cache,omitempty"`
-	Rules         map[string]ruleEntry `yaml:"rules,omitempty"`
-	Exceptions    []exceptionEntry     `yaml:"exceptions,omitempty"`
-	Teams         []teamEntry          `yaml:"teams,omitempty"`
-	ThreatFeeds   struct {
+	MetadataCache  string               `yaml:"metadata_cache,omitempty"`
+	StorageCleanup *cleanupYAML         `yaml:"storage_cleanup,omitempty"`
+	Rules          map[string]ruleEntry `yaml:"rules,omitempty"`
+	Exceptions     []exceptionEntry     `yaml:"exceptions,omitempty"`
+	Teams          []teamEntry          `yaml:"teams,omitempty"`
+	ThreatFeeds    struct {
 		OSV struct {
 			Enabled *bool  `yaml:"enabled,omitempty"`
 			URL     string `yaml:"url,omitempty"`
@@ -155,6 +156,7 @@ type managedSettings struct {
 	OSVDisabled   bool
 	Teams         []team
 	TokenTeams    map[string]string // a client token from this file, to its team
+	Cleanup       *cleanupPolicy
 	MetadataCache time.Duration
 }
 
@@ -228,6 +230,13 @@ func parseConfigFile(path string) (*fileConfig, *managedSettings, error) {
 	sum := sha256.Sum256(raw)
 	m := &managedSettings{File: path, Hash: hex.EncodeToString(sum[:]), Quarantine: map[string]time.Duration{}, Rules: map[string]rule{}}
 
+	if c := f.StorageCleanup; c != nil {
+		p := cleanupPolicy{Enabled: c.Enabled, UnusedDays: c.UnusedDays, KeepNewest: c.KeepNewest, UndeliveredDays: c.UndeliveredDays, MaxGB: c.MaxGB, BuildDays: c.BuildDays}
+		if problem := p.validate(); problem != "" {
+			return nil, nil, fmt.Errorf("storage_cleanup: %s", problem)
+		}
+		m.Cleanup = &p
+	}
 	if f.MetadataCache != "" {
 		d, err := time.ParseDuration(f.MetadataCache)
 		if err != nil || d < minMetadataCache || d > maxMetadataCache {
@@ -646,6 +655,15 @@ func exportTeams(ctx context.Context, db *dbT, f *fileConfig) error {
 
 // runConfigExport prints what's been set in the UI as YAML, as a starting point for managing it in
 // a file. Secrets aren't included, and exceptions keep their expiry.
+type cleanupYAML struct {
+	Enabled         bool `yaml:"enabled"`
+	UnusedDays      int  `yaml:"unused_days"`
+	KeepNewest      int  `yaml:"keep_newest"`
+	UndeliveredDays int  `yaml:"undelivered_days"`
+	MaxGB           int  `yaml:"max_gb"`
+	BuildDays       int  `yaml:"build_days"`
+}
+
 func runConfigExport() error {
 	cfg, err := configFromEnv()
 	if err != nil {
@@ -694,6 +712,15 @@ func runConfigExport() error {
 	}
 	rows.Close()
 	if err := rows.Err(); err != nil {
+		return err
+	}
+
+	var c cleanupYAML
+	err = db.QueryRowContext(ctx, `SELECT enabled, unused_days, keep_newest, undelivered_days, max_gb, build_days FROM cleanup_policy WHERE id=1`).
+		Scan(&c.Enabled, &c.UnusedDays, &c.KeepNewest, &c.UndeliveredDays, &c.MaxGB, &c.BuildDays)
+	if err == nil {
+		f.StorageCleanup = &c
+	} else if !errors.Is(err, sql.ErrNoRows) {
 		return err
 	}
 

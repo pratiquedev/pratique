@@ -322,7 +322,7 @@ func (s *Server) compareReleases(ctx context.Context, eco, name, from, to string
 			return out, err
 		}
 		var sum string
-		err = s.db.QueryRowContext(ctx, `SELECT sha256 FROM artifacts WHERE eco=? AND name=? AND file=?`, eco, name, a.File).Scan(&sum)
+		err = s.db.QueryRowContext(ctx, `SELECT sha256 FROM artifacts WHERE eco=? AND name=? AND file=? AND evicted_at=0`, eco, name, a.File).Scan(&sum)
 		if errors.Is(err, sql.ErrNoRows) {
 			if id := reported(v); id != "" {
 				out.Blocked = v + " is reported as malware (" + id + "), so Pratique won't download it to compare."

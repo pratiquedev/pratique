@@ -101,7 +101,7 @@ func readTarballManifest(file, spool string) ([]byte, error) {
 func (s *Server) runManifestChecks(ctx context.Context) error {
 	rows, err := s.db.QueryContext(ctx, `SELECT a.name, a.version, min(a.file), min(a.sha256), max(a.size) FROM artifacts a
 		LEFT JOIN manifest_checks m ON m.eco=a.eco AND m.name=a.name AND m.version=a.version
-		WHERE a.eco='npm' AND m.version IS NULL GROUP BY a.name, a.version ORDER BY a.name, a.version LIMIT ?`, manifestBatch)
+		WHERE a.eco='npm' AND a.evicted_at=0 AND m.version IS NULL GROUP BY a.name, a.version ORDER BY a.name, a.version LIMIT ?`, manifestBatch)
 	if err != nil {
 		return err
 	}

@@ -71,6 +71,16 @@ access:
 # 24h. Longer is faster, but new releases and removals show up later. Policy applies immediately.
 metadata_cache: 30m
 
+# Frees storage by removing files that can be fetched again. Off unless enabled. Private packages,
+# Composer archives and what a project or recent build uses are never removed.
+storage_cleanup:
+  enabled: true
+  unused_days: 90
+  keep_newest: 3
+  undelivered_days: 30
+  max_gb: 500
+  build_days: 365
+
 quarantine:
   default: 7d
   npm: 7d

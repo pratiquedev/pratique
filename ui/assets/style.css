@@ -588,3 +588,7 @@ select { background-color: var(--surface); color: var(--text); }
   td[data-label]::before { display: inline; font-family: var(--sans); font-size: 0.875rem; }
 }
 .login-directory { margin-top: 0.85rem; }
+.section-gap { margin-top: 0.85rem; }
+.form-footer-row { gap: 0.5rem; }
+.panel-note { margin-top: 0.85rem; }
+.setting-row .field input[type="number"] { width: 6rem; }

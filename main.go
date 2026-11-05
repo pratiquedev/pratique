@@ -527,6 +527,7 @@ func run(configPath string) error {
 	go s.runJob(ctx, "recheck", recheckEvery, s.recheck)
 	s.refreshBlocked(ctx) // so the first person to open the list doesn't wait for it
 	go s.runJob(ctx, "exception-reminders", time.Hour, s.remindExpiringExceptions)
+	go s.runJob(ctx, "storage-cleanup", cleanupEvery, s.cleanupJob)
 	go s.runJob(ctx, "manifest-checks", manifestEvery, s.runManifestChecks)
 	go s.runJob(ctx, "provenance-checks", provenanceEvery, s.runProvenanceChecks)
 	go s.runJob(ctx, "daily", 24*time.Hour, func(ctx context.Context) error {
