@@ -1,0 +1,38 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>{{.Title}} | Pratique</title>
+<link rel="icon" href="/assets/icon.svg" type="image/svg+xml">
+<link rel="stylesheet" href="/assets/style.css">
+</head>
+<body class="login">
+<main class="login-panel">
+  <p class="brand brand-dark"><span class="mark" aria-hidden="true"></span>Pratique</p>
+  <h1>Sign in</h1>
+  {{with .Error}}<p class="form-error" role="alert">{{.}}</p>{{end}}
+  {{if .SSO}}
+    <a class="button button-primary button-block" href="/auth/sso?next={{.Next}}">Sign in with single sign-on</a>
+  {{end}}
+  {{if .Token}}
+    {{if .SSO}}
+    <details class="login-token">
+      <summary>Use the admin token</summary>
+    {{end}}
+    <form action="/login" method="post" class="stack">
+      <input type="hidden" name="next" value="{{.Next}}">
+      <div class="field">
+        <label for="token">Admin token</label>
+        <input id="token" name="token" type="password" autocomplete="current-password" required autofocus>
+      </div>
+      <button type="submit" class="button {{if not .SSO}}button-primary {{end}}button-block">Sign in</button>
+    </form>
+    {{if .SSO}}</details>{{end}}
+  {{end}}
+  {{if and (not .SSO) (not .Token)}}
+    <p>No sign-in method is configured. Set <code>PRATIQUE_OIDC_ISSUER</code> or <code>PRATIQUE_ADMIN_TOKEN</code> and restart.</p>
+  {{end}}
+</main>
+</body>
+</html>

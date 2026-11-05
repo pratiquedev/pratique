@@ -1,0 +1,488 @@
+package main
+
+import (
+	"context"
+	"crypto/rand"
+	"crypto/sha256"
+	"crypto/subtle"
+	"database/sql"
+	"encoding/hex"
+	"errors"
+	"fmt"
+	"log/slog"
+	"net/http"
+	"net/url"
+	"slices"
+	"strings"
+	"sync"
+	"time"
+
+	"github.com/coreos/go-oidc/v3/oidc"
+	"golang.org/x/oauth2"
+)
+
+const (
+	sessionCookie = "pratique_session"
+	oidcCookie    = "pratique_oidc"
+	sessionTTL    = 12 * time.Hour
+	adminActor    = "admin" // the admin token's identity; SSO emails always contain @
+)
+
+// principal is whoever is making a request: a signed-in person or a client token.
+type principal struct {
+	Actor   string // the name recorded in the audit log
+	Email   string
+	Admin   bool
+	Publish bool
+}
+
+func (p principal) Role() string {
+	if p.Admin {
+		return "Admin"
+	}
+	return "Viewer"
+}
+
+type principalKey struct{}
+
+func withPrincipal(r *http.Request, p principal) *http.Request {
+	return r.WithContext(context.WithValue(r.Context(), principalKey{}, p))
+}
+
+func principalOf(r *http.Request) principal {
+	p, _ := r.Context().Value(principalKey{}).(principal)
+	return p
+}
+
+func actorOf(r *http.Request) string { return principalOf(r).Actor }
+
+// requestToken reads a bearer token (npm) or a Basic password (pip, uv, automation).
+func requestToken(r *http.Request) string {
+	if _, pw, ok := r.BasicAuth(); ok {
+		return pw
+	}
+	if t, ok := strings.CutPrefix(r.Header.Get("Authorization"), "Bearer "); ok {
+		return t
+	}
+	return ""
+}
+
+func tokenEqual(got, want string) bool {
+	return want != "" && subtle.ConstantTimeCompare([]byte(got), []byte(want)) == 1
+}
+
+func randomHex(n int) (string, error) {
+	b := make([]byte, n)
+	if _, err := rand.Read(b); err != nil {
+		return "", err
+	}
+	return hex.EncodeToString(b), nil
+}
+
+func hashSecret(secret string) string {
+	h := sha256.Sum256([]byte(secret))
+	return hex.EncodeToString(h[:])
+}
+
+// --- Client tokens, for npm, pip, uv and CI
+
+// clientAuth identifies package clients. A bad token is always rejected, even where anonymous
+// access is allowed, so a typo doesn't silently lose the caller's identity in the audit log.
+func (s *Server) clientAuth(next http.Handler) http.Handler {
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		tok := requestToken(r)
+		if tok == "" && s.cfg.AllowAnonymous {
+			next.ServeHTTP(w, withPrincipal(r, principal{Actor: "anonymous"}))
+			return
+		}
+		p, ok, err := s.lookupClientToken(r.Context(), tok)
+		if err != nil {
+			s.unavailable(w, err)
+			return
+		}
+		if !ok {
+			w.Header().Set("WWW-Authenticate", `Basic realm="pratique"`)
+			http.Error(w, "pratique: a valid client token is required. Create one under Access tokens at "+s.cfg.PublicURL+"/tokens", http.StatusUnauthorized)
+			return
+		}
+		next.ServeHTTP(w, withPrincipal(r, p))
+	})
+}
+
+func (s *Server) lookupClientToken(ctx context.Context, tok string) (principal, bool, error) {
+	if tok == "" {
+		return principal{}, false, nil
+	}
+	for name, want := range s.cfg.ClientTokens {
+		if tokenEqual(tok, want) {
+			return principal{Actor: name}, true, nil
+		}
+	}
+	var id int64
+	var name, owner string
+	var publish bool
+	var lastUsed int64
+	// The lookup is by hash, so timing reveals nothing useful about the token.
+	err := s.db.QueryRowContext(ctx,
+		`SELECT id, name, owner, publish, coalesce(last_used, 0) FROM tokens
+		 WHERE hash=? AND (expires_at IS NULL OR expires_at>?)`, hashSecret(tok), s.now().Unix()).Scan(&id, &name, &owner, &publish, &lastUsed)
+	if errors.Is(err, sql.ErrNoRows) {
+		return principal{}, false, nil
+	}
+	if err != nil {
+		return principal{}, false, err
+	}
+	if s.now().Unix()-lastUsed > 60 {
+		if _, err := s.db.ExecContext(ctx, `UPDATE tokens SET last_used=? WHERE id=?`, s.now().Unix(), id); err != nil {
+			slog.Warn("could not update token last_used", "err", err)
+		}
+	}
+	return principal{Actor: owner + " (" + name + ")", Email: owner, Publish: publish}, true, nil
+}
+
+// createToken returns the plaintext once; only its hash is stored.
+func (s *Server) createToken(ctx context.Context, owner, name string, publish bool, ttl time.Duration) (string, error) {
+	secret, err := randomHex(24)
+	if err != nil {
+		return "", err
+	}
+	plain := "prq_" + secret
+	var expires any
+	if ttl > 0 {
+		expires = s.now().Add(ttl).Unix()
+	}
+	_, err = s.db.ExecContext(ctx,
+		`INSERT INTO tokens (hash, name, owner, publish, created_at, expires_at) VALUES (?,?,?,?,?,?)`,
+		hashSecret(plain), name, owner, publish, s.now().Unix(), expires)
+	return plain, err
+}
+
+// --- Web sessions
+
+func (s *Server) secureCookies() bool { return strings.HasPrefix(s.cfg.PublicURL, "https://") }
+
+func (s *Server) startSession(ctx context.Context, w http.ResponseWriter, email string) error {
+	secret, err := randomHex(32)
+	if err != nil {
+		return err
+	}
+	if _, err := s.db.ExecContext(ctx, `DELETE FROM sessions WHERE expires_at<?`, s.now().Unix()); err != nil {
+		return err
+	}
+	if _, err := s.db.ExecContext(ctx, `INSERT INTO sessions (hash, email, expires_at) VALUES (?,?,?)`,
+		hashSecret(secret), email, s.now().Add(sessionTTL).Unix()); err != nil {
+		return err
+	}
+	http.SetCookie(w, &http.Cookie{
+		Name: sessionCookie, Value: secret, Path: "/", HttpOnly: true, SameSite: http.SameSiteLaxMode,
+		Secure: s.secureCookies(), MaxAge: int(sessionTTL.Seconds()),
+	})
+	return nil
+}
+
+// userFor builds a principal from an email, re-evaluating access on every request so that removing
+// someone from the allow or admin list takes effect without waiting for the session to expire.
+func (s *Server) userFor(email string) (principal, bool) {
+	if email == adminActor {
+		return principal{Actor: adminActor, Admin: true, Publish: true}, s.cfg.AdminToken != ""
+	}
+	if !s.emailAllowed(email) {
+		return principal{}, false
+	}
+	admin := slices.Contains(s.cfg.Admins, email)
+	return principal{Actor: email, Email: email, Admin: admin, Publish: admin}, true
+}
+
+func (s *Server) emailAllowed(email string) bool {
+	_, domain, ok := strings.Cut(email, "@")
+	if !ok || domain == "" {
+		return false
+	}
+	return slices.Contains(s.cfg.Allowed, email) || slices.Contains(s.cfg.Allowed, "@"+domain)
+}
+
+func (s *Server) currentUser(r *http.Request) (principal, bool) {
+	if tok := requestToken(r); tok != "" {
+		// Scripts authenticate on each request. A wrong token never falls through to the cookie.
+		if tokenEqual(tok, s.cfg.AdminToken) {
+			return s.userFor(adminActor)
+		}
+		return principal{}, false
+	}
+	c, err := r.Cookie(sessionCookie)
+	if err != nil {
+		return principal{}, false
+	}
+	var email string
+	err = s.db.QueryRowContext(r.Context(), `SELECT email FROM sessions WHERE hash=? AND expires_at>?`,
+		hashSecret(c.Value), s.now().Unix()).Scan(&email)
+	if err != nil {
+		if !errors.Is(err, sql.ErrNoRows) {
+			slog.Error("session lookup failed", "err", err)
+		}
+		return principal{}, false
+	}
+	return s.userFor(email)
+}
+
+// requireUser sends browsers to the login page and scripts a plain 401.
+func (s *Server) requireUser(next http.HandlerFunc) http.HandlerFunc {
+	return func(w http.ResponseWriter, r *http.Request) {
+		p, ok := s.currentUser(r)
+		if !ok {
+			if r.Method == http.MethodGet && r.Header.Get("Authorization") == "" {
+				http.Redirect(w, r, "/login?next="+url.QueryEscape(r.URL.RequestURI()), http.StatusSeeOther)
+				return
+			}
+			http.Error(w, "Sign in to continue.", http.StatusUnauthorized)
+			return
+		}
+		next(w, withPrincipal(r, p))
+	}
+}
+
+func (s *Server) requireAdmin(next http.HandlerFunc) http.HandlerFunc {
+	return s.requireUser(func(w http.ResponseWriter, r *http.Request) {
+		if !principalOf(r).Admin {
+			s.message(w, r, http.StatusForbidden, "Admin access required", "Ask an admin to make this change. You can request an exception from the package's page.")
+			return
+		}
+		next(w, r)
+	})
+}
+
+// safeNext keeps post-login redirects on this site.
+func safeNext(next string) string {
+	if !strings.HasPrefix(next, "/") || strings.HasPrefix(next, "//") || strings.Contains(next, "\\") {
+		return "/"
+	}
+	return next
+}
+
+// loginLimiter slows token guessing per address.
+// ponytail: in-memory and per-process, which is enough for one instance; share it when scaling out.
+type loginLimiter struct {
+	mu    sync.Mutex
+	fails map[string][]time.Time
+}
+
+const (
+	maxLoginFails   = 10
+	loginFailWindow = time.Minute
+)
+
+func (l *loginLimiter) blocked(ip string, now time.Time) bool {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	recent := slices.DeleteFunc(l.fails[ip], func(t time.Time) bool { return now.Sub(t) > loginFailWindow })
+	if len(recent) == 0 {
+		delete(l.fails, ip)
+		return false
+	}
+	l.fails[ip] = recent
+	return len(recent) >= maxLoginFails
+}
+
+func (l *loginLimiter) fail(ip string, now time.Time) {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	if l.fails == nil {
+		l.fails = map[string][]time.Time{}
+	}
+	l.fails[ip] = append(l.fails[ip], now)
+}
+
+func (s *Server) uiLogin(w http.ResponseWriter, r *http.Request) {
+	if _, ok := s.currentUser(r); ok && requestToken(r) == "" {
+		http.Redirect(w, r, safeNext(r.URL.Query().Get("next")), http.StatusSeeOther)
+		return
+	}
+	s.renderLogin(w, r, http.StatusOK, safeNext(r.URL.Query().Get("next")), r.URL.Query().Get("error"))
+}
+
+func (s *Server) renderLogin(w http.ResponseWriter, r *http.Request, code int, next, errCode string) {
+	msg := map[string]string{
+		"denied": "This account isn't allowed to use Pratique. Ask an admin to add you.",
+		"sso":    "Single sign-on didn't complete. Try again, or contact your admin if it keeps failing.",
+		"email":  "Your identity provider didn't confirm your email address, so you can't sign in.",
+	}[errCode]
+	if errCode == "token" {
+		msg = "That admin token isn't valid."
+	}
+	if errCode == "limit" {
+		msg = "Too many failed attempts. Wait a minute and try again."
+	}
+	s.renderBare(w, code, "login", "Sign in", map[string]any{
+		"Next": next, "Error": msg, "SSO": s.cfg.OIDCIssuer != "", "Token": s.cfg.AdminToken != "",
+	})
+}
+
+func (s *Server) uiLoginPost(w http.ResponseWriter, r *http.Request) {
+	ip := s.clientIP(r)
+	next := safeNext(r.PostFormValue("next"))
+	if s.limiter.blocked(ip, s.now()) {
+		s.renderLogin(w, r, http.StatusTooManyRequests, next, "limit")
+		return
+	}
+	if !tokenEqual(r.PostFormValue("token"), s.cfg.AdminToken) {
+		s.limiter.fail(ip, s.now())
+		s.logEvent(r.Context(), event{Actor: "unknown", IP: ip, Action: "login", Rule: "failed", Detail: "wrong admin token"})
+		s.renderLogin(w, r, http.StatusUnauthorized, next, "token")
+		return
+	}
+	if err := s.startSession(r.Context(), w, adminActor); err != nil {
+		s.serverError(w, r, err)
+		return
+	}
+	s.logEvent(r.Context(), event{Actor: adminActor, IP: ip, Action: "login", Rule: "token", Detail: "signed in with the admin token"})
+	http.Redirect(w, r, next, http.StatusSeeOther)
+}
+
+func (s *Server) uiLogout(w http.ResponseWriter, r *http.Request) {
+	if c, err := r.Cookie(sessionCookie); err == nil {
+		if _, err := s.db.ExecContext(r.Context(), `DELETE FROM sessions WHERE hash=?`, hashSecret(c.Value)); err != nil {
+			slog.Error("session delete failed", "err", err)
+		}
+	}
+	http.SetCookie(w, &http.Cookie{Name: sessionCookie, Path: "/", HttpOnly: true, SameSite: http.SameSiteLaxMode, Secure: s.secureCookies(), MaxAge: -1})
+	http.Redirect(w, r, "/login", http.StatusSeeOther)
+}
+
+// --- OIDC
+
+func (s *Server) oidcContext(ctx context.Context) context.Context {
+	return oidc.ClientContext(ctx, s.plain)
+}
+
+// provider discovers the issuer once. It isn't done at startup, so an identity provider outage
+// can't stop package traffic. The background context matters: go-oidc keeps it for key refresh.
+func (s *Server) provider() (*oidc.Provider, error) {
+	s.oidcMu.Lock()
+	defer s.oidcMu.Unlock()
+	if s.oidcProvider != nil {
+		return s.oidcProvider, nil
+	}
+	p, err := oidc.NewProvider(s.oidcContext(context.Background()), s.cfg.OIDCIssuer)
+	if err != nil {
+		return nil, err
+	}
+	s.oidcProvider = p
+	return p, nil
+}
+
+func (s *Server) oauthConfig(p *oidc.Provider) *oauth2.Config {
+	return &oauth2.Config{
+		ClientID: s.cfg.OIDCClientID, ClientSecret: s.cfg.OIDCClientSecret,
+		Endpoint: p.Endpoint(), RedirectURL: s.cfg.PublicURL + "/auth/callback",
+		Scopes: []string{oidc.ScopeOpenID, "email", "profile"},
+	}
+}
+
+func (s *Server) ssoFailed(w http.ResponseWriter, r *http.Request, code string, err error) {
+	if err != nil {
+		slog.Warn("single sign-on failed", "reason", code, "err", err)
+	}
+	http.Redirect(w, r, "/login?error="+code, http.StatusSeeOther)
+}
+
+func (s *Server) uiSSOStart(w http.ResponseWriter, r *http.Request) {
+	if s.cfg.OIDCIssuer == "" {
+		http.NotFound(w, r)
+		return
+	}
+	p, err := s.provider()
+	if err != nil {
+		s.ssoFailed(w, r, "sso", err)
+		return
+	}
+	state, err1 := randomHex(24)
+	nonce, err2 := randomHex(24)
+	if err := errors.Join(err1, err2); err != nil {
+		s.serverError(w, r, err)
+		return
+	}
+	verifier := oauth2.GenerateVerifier()
+	next := safeNext(r.URL.Query().Get("next"))
+	http.SetCookie(w, &http.Cookie{
+		Name: oidcCookie, Value: url.Values{"s": {state}, "n": {nonce}, "v": {verifier}, "r": {next}}.Encode(),
+		Path: "/auth", HttpOnly: true, SameSite: http.SameSiteLaxMode, Secure: s.secureCookies(), MaxAge: 600,
+	})
+	http.Redirect(w, r, s.oauthConfig(p).AuthCodeURL(state, oidc.Nonce(nonce), oauth2.S256ChallengeOption(verifier)), http.StatusSeeOther)
+}
+
+func (s *Server) uiSSOCallback(w http.ResponseWriter, r *http.Request) {
+	if s.cfg.OIDCIssuer == "" {
+		http.NotFound(w, r)
+		return
+	}
+	c, err := r.Cookie(oidcCookie)
+	if err != nil {
+		s.ssoFailed(w, r, "sso", errors.New("the sign-in cookie is missing or expired"))
+		return
+	}
+	http.SetCookie(w, &http.Cookie{Name: oidcCookie, Path: "/auth", HttpOnly: true, SameSite: http.SameSiteLaxMode, Secure: s.secureCookies(), MaxAge: -1})
+	saved, err := url.ParseQuery(c.Value)
+	if err != nil || !tokenEqual(r.URL.Query().Get("state"), saved.Get("s")) {
+		s.ssoFailed(w, r, "sso", errors.New("state mismatch"))
+		return
+	}
+	email, err := s.exchangeCode(r.Context(), r.URL.Query().Get("code"), saved)
+	if errors.Is(err, errEmailUnverified) {
+		s.ssoFailed(w, r, "email", err)
+		return
+	}
+	if err != nil {
+		s.ssoFailed(w, r, "sso", err)
+		return
+	}
+	ip := s.clientIP(r)
+	if !s.emailAllowed(email) {
+		s.logEvent(r.Context(), event{Actor: email, IP: ip, Action: "login", Rule: "failed", Detail: "account not on the allow list"})
+		s.ssoFailed(w, r, "denied", nil)
+		return
+	}
+	if err := s.startSession(r.Context(), w, email); err != nil {
+		s.serverError(w, r, err)
+		return
+	}
+	s.logEvent(r.Context(), event{Actor: email, IP: ip, Action: "login", Rule: "sso", Detail: "signed in with single sign-on"})
+	http.Redirect(w, r, safeNext(saved.Get("r")), http.StatusSeeOther)
+}
+
+var errEmailUnverified = errors.New("email not verified by the identity provider")
+
+// exchangeCode redeems the code and verifies the ID token's signature, issuer, audience, expiry
+// and nonce. It returns the lowercased, verified email.
+func (s *Server) exchangeCode(ctx context.Context, code string, saved url.Values) (string, error) {
+	p, err := s.provider()
+	if err != nil {
+		return "", err
+	}
+	octx := s.oidcContext(ctx)
+	tok, err := s.oauthConfig(p).Exchange(octx, code, oauth2.VerifierOption(saved.Get("v")))
+	if err != nil {
+		return "", fmt.Errorf("exchanging code: %w", err)
+	}
+	raw, ok := tok.Extra("id_token").(string)
+	if !ok {
+		return "", errors.New("the token response has no id_token")
+	}
+	idt, err := p.Verifier(&oidc.Config{ClientID: s.cfg.OIDCClientID, Now: s.now}).Verify(octx, raw)
+	if err != nil {
+		return "", fmt.Errorf("verifying id_token: %w", err)
+	}
+	if !tokenEqual(idt.Nonce, saved.Get("n")) {
+		return "", errors.New("nonce mismatch")
+	}
+	var claims struct {
+		Email    string `json:"email"`
+		Verified *bool  `json:"email_verified"`
+	}
+	if err := idt.Claims(&claims); err != nil {
+		return "", fmt.Errorf("reading claims: %w", err)
+	}
+	if claims.Email == "" || (!s.cfg.OIDCTrustEmail && (claims.Verified == nil || !*claims.Verified)) {
+		return "", errEmailUnverified
+	}
+	return strings.ToLower(claims.Email), nil
+}

@@ -79,11 +79,15 @@ func pypiVersion(file string) string {
 }
 
 func (s *Server) handlePyPI(w http.ResponseWriter, r *http.Request) {
-	if r.Method != http.MethodGet && r.Method != http.MethodHead {
-		http.Error(w, "pratique: publishing is not supported yet", http.StatusMethodNotAllowed)
+	rest := strings.TrimPrefix(r.URL.Path, "/pypi/")
+	if r.Method == http.MethodPost && strings.TrimSuffix(rest, "/") == "legacy" {
+		s.pypiUpload(w, r)
 		return
 	}
-	rest := strings.TrimPrefix(r.URL.Path, "/pypi/")
+	if r.Method != http.MethodGet && r.Method != http.MethodHead {
+		http.Error(w, "pratique: this method is not supported here", http.StatusMethodNotAllowed)
+		return
+	}
 	if sub, ok := strings.CutPrefix(rest, "simple/"); ok {
 		s.pypiProject(w, r, strings.TrimSuffix(sub, "/"))
 		return
@@ -95,6 +99,23 @@ func (s *Server) handlePyPI(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 	http.NotFound(w, r)
+}
+
+// pypiPrivate reports whether a request was answered from private packages.
+func (s *Server) pypiPrivate(w http.ResponseWriter, r *http.Request, rawName string, serve func(name string)) bool {
+	if !pypiNameRe.MatchString(rawName) {
+		return false // pypiLoad reports the invalid name
+	}
+	name := normalizePyPI(rawName)
+	private, err := s.isPrivate(r.Context(), "pypi", name)
+	if err != nil {
+		s.unavailable(w, err)
+		return true
+	}
+	if private {
+		serve(name)
+	}
+	return private
 }
 
 func (s *Server) pypiLoad(w http.ResponseWriter, r *http.Request, rawName string) (string, *pypiDoc, bool) {
@@ -122,6 +143,9 @@ func (s *Server) pypiLoad(w http.ResponseWriter, r *http.Request, rawName string
 
 func (s *Server) pypiProject(w http.ResponseWriter, r *http.Request, rawName string) {
 	ctx := r.Context()
+	if s.pypiPrivate(w, r, rawName, func(name string) { s.pypiPrivateProject(w, r, name) }) {
+		return
+	}
 	name, doc, ok := s.pypiLoad(w, r, rawName)
 	if !ok {
 		return
@@ -159,32 +183,35 @@ func (s *Server) pypiProject(w http.ResponseWriter, r *http.Request, rawName str
 
 	if withheld > 0 {
 		s.logEventOnce(ctx, event{
-			Actor: actorOf(r), IP: r.RemoteAddr, Eco: "pypi", Name: name, Version: newest,
+			Actor: actorOf(r), IP: s.clientIP(r), Eco: "pypi", Name: name, Version: newest,
 			Action: newestVerdict.Status(), Rule: newestVerdict.Rule,
 			Detail: fmt.Sprintf("%d of %s withheld from metadata. Newest: %s", withheld, plural(len(doc.Files), "file"), newestVerdict.Reason),
 		})
 	}
 	if len(kept) == 0 && withheld > 0 {
-		http.Error(w, fmt.Sprintf("pratique: no file of %s is cleared. %s", name, newestVerdict.Reason), http.StatusForbidden)
+		http.Error(w, fmt.Sprintf("pratique: no file of %s is cleared. %s. %s", name, newestVerdict.Reason, s.exceptionHint("pypi", name)), http.StatusForbidden)
 		return
 	}
 
-	if strings.Contains(r.Header.Get("Accept"), pypiJSON) {
-		vers := []string{}
-		for _, v := range doc.Versions {
-			if versions[strings.ToLower(v)] {
-				vers = append(vers, v)
-			}
+	vers := []string{}
+	for _, v := range doc.Versions {
+		if versions[strings.ToLower(v)] {
+			vers = append(vers, v)
 		}
+	}
+	s.pypiRespond(w, r, name, kept, vers)
+}
+
+func (s *Server) pypiRespond(w http.ResponseWriter, r *http.Request, name string, files []pypiFile, versions []string) {
+	if strings.Contains(r.Header.Get("Accept"), pypiJSON) {
 		serveBytes(w, r, map[string]any{
 			"meta": map[string]string{"api-version": "1.1"},
-			"name": name, "files": kept, "versions": vers,
+			"name": name, "files": files, "versions": versions,
 		}, pypiJSON)
 		return
 	}
-
 	var buf bytes.Buffer
-	if err := pypiHTML.Execute(&buf, map[string]any{"Name": name, "Files": kept}); err != nil {
+	if err := pypiHTML.Execute(&buf, map[string]any{"Name": name, "Files": files}); err != nil {
 		s.unavailable(w, err)
 		return
 	}
@@ -228,6 +255,9 @@ var pypiHTML = template.Must(template.New("simple").Funcs(template.FuncMap{
 // pypiFileGet serves a distribution, or its PEP 658 metadata when the path ends in ".metadata".
 // Both use the parent file's policy result, so metadata can't reveal a withheld release.
 func (s *Server) pypiFileGet(w http.ResponseWriter, r *http.Request, rawName, file string) {
+	if s.pypiPrivate(w, r, rawName, func(name string) { s.privateFile(w, r, "pypi", name, file) }) {
+		return
+	}
 	name, doc, ok := s.pypiLoad(w, r, rawName)
 	if !ok {
 		return

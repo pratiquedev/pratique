@@ -1,0 +1,17 @@
+# Put a TLS proxy in front of this. PRATIQUE_PUBLIC_URL must be the address clients use.
+services:
+  pratique:
+    build: .
+    restart: unless-stopped
+    ports:
+      - "127.0.0.1:8484:8484"
+    environment:
+      PRATIQUE_PUBLIC_URL: https://pratique.example.com
+      PRATIQUE_TRUST_PROXY: "true"
+      PRATIQUE_ADMIN_TOKEN: ${PRATIQUE_ADMIN_TOKEN:?set a token of at least 16 characters}
+      PRATIQUE_RESERVED: "@acme/*,acme-*"
+    volumes:
+      - pratique-data:/data
+
+volumes:
+  pratique-data:

@@ -1,81 +1,136 @@
 {{define "content"}}{{with .Data}}
-{{$eco := .Eco}}{{$name := .Name}}
-<h1 class="pkg-title">{{.Name}}</h1>
-<p class="lede">{{ecoLabel .Eco}} package with {{plural .Total "version"}}: {{.Cleared}} cleared, {{.Held}} held, {{.Refused}} refused.</p>
+{{$eco := .Eco}}{{$name := .Name}}{{$admin := $.User.Admin}}{{$expiries := .Expiries}}{{$private := .Private}}
+<nav class="crumbs" aria-label="Breadcrumb"><a href="/packages">Packages</a><span aria-hidden="true">/</span><span>{{ecoLabel .Eco}}</span></nav>
+<header class="page-head">
+  <div>
+    <h1 class="code-title">{{.Name}}{{if .Private}} <span class="tag">Private</span>{{end}}</h1>
+    <p class="page-sub">{{plural .Total "version"}}{{if not .Private}}: {{.Cleared}} cleared, {{.Held}} held, {{.Refused}} refused{{end}}</p>
+  </div>
+</header>
 
-{{if .Overrides}}
-<section>
-  <h2>Exceptions</h2>
-  <ul class="exceptions">
-  {{range .Overrides}}
-    <li>
-      <div><strong>{{if eq .Action "allow"}}Allow{{else}}Block{{end}} {{if eq .Version "*"}}all versions{{else}}<span class="ver">{{.Version}}</span>{{end}}</strong>
-      <div class="sub">{{.Reason}} (set by {{.Actor}}, {{ago .CreatedAt}})</div></div>
-      <form action="/overrides/delete" method="post">
-        <input type="hidden" name="eco" value="{{$eco}}"><input type="hidden" name="name" value="{{$name}}"><input type="hidden" name="version" value="{{.Version}}">
-        <button type="submit" class="quiet">Remove exception</button>
+{{if not .Private}}
+<div class="columns columns-even">
+  <section class="panel">
+    <div class="panel-head"><h2>Quarantine</h2></div>
+    <p class="big-fact">{{window .Quarantine}}</p>
+    <p class="muted small">{{if eq .QuarantineSource "package"}}Set for this package.{{else if eq .QuarantineSource "registry"}}Inherited from the {{ecoLabel .Eco}} setting.{{else}}Inherited from the server default.{{end}}</p>
+    {{if $admin}}
+    <details class="disclosure">
+      <summary>Change for this package</summary>
+      <form action="/settings/quarantine" method="post" class="inline-form">
+        <input type="hidden" name="eco" value="{{.Eco}}"><input type="hidden" name="name" value="{{.Name}}"><input type="hidden" name="back" value="package">
+        <div class="field"><label for="q-value">Hold new releases for</label><input id="q-value" name="value" type="number" min="0" max="8760" required class="input-short"></div>
+        <div class="field"><label for="q-unit">Unit</label><select id="q-unit" name="unit"><option value="days">Days</option><option value="hours">Hours</option></select></div>
+        <button type="submit" class="button">Save</button>
       </form>
-    </li>
-  {{end}}
-  </ul>
-</section>
+      {{if eq .QuarantineSource "package"}}
+      <form action="/settings/quarantine/delete" method="post" class="after-form">
+        <input type="hidden" name="eco" value="{{.Eco}}"><input type="hidden" name="name" value="{{.Name}}"><input type="hidden" name="back" value="package">
+        <button type="submit" class="link-button">Use the {{ecoLabel .Eco}} setting instead</button>
+      </form>
+      {{end}}
+    </details>
+    {{end}}
+  </section>
+
+  <section class="panel">
+    <div class="panel-head"><h2>Exceptions</h2></div>
+    {{if .Overrides}}
+    <ul class="rows">
+    {{range .Overrides}}
+      <li>
+        <div>
+          <strong>{{if eq .Action "allow"}}Allow{{else}}Block{{end}} {{if eq .Version "*"}}all versions{{else}}<span class="code">{{.Version}}</span>{{end}}</strong>
+          <div class="muted small">{{.Reason}}</div>
+          <div class="muted small">Set by {{.Actor}} {{ago .CreatedAt}}. {{if .ExpiresAt.IsZero}}No expiry.{{else}}Expires <span title="{{absolute .ExpiresAt}}">{{ago .ExpiresAt}}</span>.{{end}}</div>
+        </div>
+        {{if $admin}}
+        <form action="/overrides/delete" method="post">
+          <input type="hidden" name="eco" value="{{$eco}}"><input type="hidden" name="name" value="{{$name}}"><input type="hidden" name="version" value="{{.Version}}">
+          <button type="submit" class="button button-small">Remove</button>
+        </form>
+        {{end}}
+      </li>
+    {{end}}
+    </ul>
+    {{else}}
+    <p class="muted">No exceptions. Every version follows the standard rules.</p>
+    {{end}}
+    {{if $admin}}
+    <details class="disclosure">
+      <summary>Add an exception for all versions</summary>
+      <form action="/overrides" method="post" class="stack">
+        <input type="hidden" name="eco" value="{{.Eco}}"><input type="hidden" name="name" value="{{.Name}}"><input type="hidden" name="version" value="*">
+        <div class="field"><label for="reason-all">Reason</label><input id="reason-all" name="reason" required maxlength="500"></div>
+        <div class="field"><label for="exp-all">Allow expires</label><select id="exp-all" name="expires_days">{{range $expiries}}<option value="{{.Days}}">{{.Label}}</option>{{end}}</select></div>
+        <p class="muted small">Allowing skips quarantine for future releases too, but known malware stays refused. Blocking refuses every version until you remove it.</p>
+        <div class="button-row">
+          <button type="submit" name="action" value="allow" class="button">Allow all versions</button>
+          <button type="submit" name="action" value="block" class="button button-danger">Block all versions</button>
+        </div>
+      </form>
+    </details>
+    {{end}}
+  </section>
+</div>
 {{end}}
 
-<section>
-  <h2>Versions</h2>
+<section class="section">
+  <div class="section-head"><h2>Versions</h2></div>
   {{if .Releases}}
   <div class="table-wrap"><table>
-    <thead><tr><th scope="col">Decision</th><th scope="col">Version</th><th scope="col">Why</th><th scope="col">Published</th><th scope="col">Pulled</th><th scope="col">Exception</th></tr></thead>
+    <thead><tr><th scope="col">Decision</th><th scope="col">Version</th><th scope="col">Reason</th><th scope="col">Published</th><th scope="col">Pulled</th>{{if not .Private}}<th scope="col"><span class="sr">Actions</span></th>{{end}}</tr></thead>
     <tbody>
     {{range .Releases}}
       <tr>
-        <td>{{template "status" .Status}}</td>
-        <td class="pkg"><span class="ver">{{.Version}}</span></td>
-        <td class="why">{{.Verdict.Reason}}</td>
-        <td class="when">{{if .Published.IsZero}}Unknown{{else}}<span title="{{absolute .Published}}">{{ago .Published}}</span>{{end}}</td>
-        <td>{{if .PulledBy}}By {{join .PulledBy ", "}}{{else}}<span class="sub">Not pulled</span>{{end}}</td>
-        <td>
-          <details class="exception">
+        <td class="nowrap">{{template "status" .Status}}</td>
+        <td class="code nowrap">{{.Version}}</td>
+        <td class="cell-why">{{title .Verdict.Reason}}</td>
+        <td class="nowrap muted">{{if .Published.IsZero}}Unknown{{else}}<span title="{{absolute .Published}}">{{ago .Published}}</span>{{end}}</td>
+        <td class="cell-who">{{if .PulledBy}}{{join .PulledBy ", "}}{{else}}<span class="muted">Not pulled</span>{{end}}</td>
+        {{if not $private}}
+        <td class="cell-actions">
+          {{if $admin}}
+          <details class="disclosure disclosure-row">
             <summary>Set exception<span class="sr"> for {{.Version}}</span></summary>
-            <form action="/overrides" method="post">
+            <form action="/overrides" method="post" class="stack">
               <input type="hidden" name="eco" value="{{$eco}}"><input type="hidden" name="name" value="{{$name}}"><input type="hidden" name="version" value="{{.Version}}">
-              {{if eq .Verdict.Rule "malware"}}<p class="warn">This version is reported as malware. Allow it only if you have confirmed the report is wrong.</p>{{end}}
-              <label for="reason-{{.Version}}">Reason</label>
-              <input id="reason-{{.Version}}" name="reason" required maxlength="500">
-              <div class="row">
-                {{if ne .Status "cleared"}}<button type="submit" name="action" value="allow">Allow this version</button>{{end}}
-                <button type="submit" name="action" value="block" class="danger">Block this version</button>
+              {{if eq .Verdict.Rule "malware"}}<p class="form-error">This version is reported as malware. Allow it only if you've confirmed the report is wrong.</p>{{end}}
+              <div class="field"><label for="reason-{{.Version}}">Reason</label><input id="reason-{{.Version}}" name="reason" required maxlength="500"></div>
+              <div class="field"><label for="exp-{{.Version}}">Allow expires</label><select id="exp-{{.Version}}" name="expires_days">{{range $expiries}}<option value="{{.Days}}">{{.Label}}</option>{{end}}</select></div>
+              <div class="button-row">
+                {{if ne .Status "cleared"}}<button type="submit" name="action" value="allow" class="button">Allow</button>{{end}}
+                <button type="submit" name="action" value="block" class="button button-danger">Block</button>
               </div>
             </form>
           </details>
+          {{else if .Pending}}
+          <span class="muted small">Request pending</span>
+          {{else if ne .Status "cleared"}}
+          <details class="disclosure disclosure-row">
+            <summary>Request exception<span class="sr"> for {{.Version}}</span></summary>
+            <form action="/requests" method="post" class="stack">
+              <input type="hidden" name="eco" value="{{$eco}}"><input type="hidden" name="name" value="{{$name}}"><input type="hidden" name="version" value="{{.Version}}">
+              <div class="field"><label for="why-{{.Version}}">Why do you need this version?</label><input id="why-{{.Version}}" name="reason" required maxlength="500"></div>
+              <button type="submit" class="button">Send request</button>
+            </form>
+          </details>
+          {{end}}
         </td>
+        {{end}}
       </tr>
     {{end}}
     </tbody>
   </table></div>
-  {{if lt .Shown .Total}}<p class="sub">Showing the newest {{.Shown}} of {{.Total}} versions.</p>{{end}}
+  {{if lt .Shown .Total}}<p class="muted small table-note">Showing the newest {{.Shown}} of {{.Total}} versions.</p>{{end}}
   {{else}}
-  <p class="empty">The registry lists no versions for this package.</p>
+  <p class="empty panel">The registry lists no versions for this package.</p>
   {{end}}
 </section>
 
-<section>
-  <h2>Exception for every version</h2>
-  <form class="whole" action="/overrides" method="post">
-    <input type="hidden" name="eco" value="{{.Eco}}"><input type="hidden" name="name" value="{{.Name}}"><input type="hidden" name="version" value="*">
-    <label for="reason-all">Reason</label>
-    <input id="reason-all" name="reason" required maxlength="500">
-    <p class="sub">Allowing skips quarantine for future releases too, but known malware stays refused. Blocking refuses every version.</p>
-    <div class="row">
-      <button type="submit" name="action" value="allow">Allow all versions</button>
-      <button type="submit" name="action" value="block" class="danger">Block all versions</button>
-    </div>
-  </form>
-</section>
-
 {{if .Events}}
-<section>
-  <h2>Recent activity</h2>
+<section class="section">
+  <div class="section-head"><h2>Recent activity</h2></div>
   {{template "eventrows" .Events}}
 </section>
 {{end}}

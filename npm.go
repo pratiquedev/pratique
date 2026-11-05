@@ -2,6 +2,7 @@ package main
 
 import (
 	"bytes"
+	"compress/gzip"
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
@@ -13,6 +14,7 @@ import (
 	"path"
 	"regexp"
 	"sort"
+	"strconv"
 	"strings"
 	"time"
 
@@ -33,13 +35,11 @@ func (s *Server) handleNPM(w http.ResponseWriter, r *http.Request) {
 	// Scoped names arrive as @scope%2Fname, so routing must use the escaped path.
 	rest := strings.TrimPrefix(r.URL.EscapedPath(), "/npm/")
 	if strings.HasPrefix(rest, "-/") {
-		// Audit and search aren't offered in M1. This runs before the method check because a
-		// default npm install POSTs to the audit endpoint.
-		http.NotFound(w, r)
-		return
-	}
-	if r.Method != http.MethodGet && r.Method != http.MethodHead {
-		http.Error(w, "pratique: publishing is not supported yet", http.StatusMethodNotAllowed)
+		if r.Method == http.MethodPost && rest == "-/npm/v1/security/advisories/bulk" {
+			s.npmAudit(w, r)
+			return
+		}
+		http.NotFound(w, r) // search and the other npm service endpoints aren't offered
 		return
 	}
 	escName, file, isTarball := strings.Cut(rest, "/-/")
@@ -48,15 +48,29 @@ func (s *Server) handleNPM(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "pratique: invalid package name", http.StatusBadRequest)
 		return
 	}
-	if s.reserved(name) {
-		http.Error(w, "pratique: "+name+" is a reserved internal name and is never fetched upstream", http.StatusNotFound)
+	if r.Method == http.MethodPut && !isTarball {
+		s.npmPublish(w, r, name)
 		return
 	}
-	if isTarball {
+	if r.Method != http.MethodGet && r.Method != http.MethodHead {
+		http.Error(w, "pratique: this method is not supported here", http.StatusMethodNotAllowed)
+		return
+	}
+	private, err := s.isPrivate(r.Context(), "npm", name)
+	if err != nil {
+		s.unavailable(w, err)
+		return
+	}
+	switch {
+	case private && isTarball:
+		s.privateFile(w, r, "npm", name, file)
+	case private:
+		s.npmPrivateMetadata(w, r, name)
+	case isTarball:
 		s.npmTarball(w, r, name, file)
-		return
+	default:
+		s.npmMetadata(w, r, name)
 	}
-	s.npmMetadata(w, r, name)
 }
 
 type npmDoc struct {
@@ -145,14 +159,14 @@ func (s *Server) npmMetadata(w http.ResponseWriter, r *http.Request, name string
 
 	if len(withheld) > 0 {
 		s.logEventOnce(ctx, event{
-			Actor: actorOf(r), IP: r.RemoteAddr, Eco: "npm", Name: name, Version: newestBlocked,
+			Actor: actorOf(r), IP: s.clientIP(r), Eco: "npm", Name: name, Version: newestBlocked,
 			Action: newestVerdict.Status(), Rule: newestVerdict.Rule,
 			Detail: fmt.Sprintf("%d of %s withheld from metadata. Newest: %s", len(withheld), plural(len(doc.versions), "version"), newestVerdict.Reason),
 		})
 	}
 	if len(kept) == 0 && len(withheld) > 0 {
 		// The JSON "error" field is what npm prints to the developer.
-		writeJSON(w, http.StatusForbidden, map[string]string{"error": fmt.Sprintf("pratique: no version of %s is cleared. %s", name, newestVerdict.Reason)})
+		writeJSON(w, http.StatusForbidden, map[string]string{"error": fmt.Sprintf("pratique: no version of %s is cleared. %s. %s", name, newestVerdict.Reason, s.exceptionHint("npm", name))})
 		return
 	}
 
@@ -192,10 +206,33 @@ func serveBytes(w http.ResponseWriter, r *http.Request, v any, contentType strin
 
 func serveRaw(w http.ResponseWriter, r *http.Request, b []byte, contentType string) {
 	sum := sha256.Sum256(b)
-	w.Header().Set("ETag", `"`+hex.EncodeToString(sum[:16])+`"`)
+	etag := `"` + hex.EncodeToString(sum[:16]) + `"`
+	w.Header().Set("ETag", etag)
 	w.Header().Set("Content-Type", contentType)
 	w.Header().Set("Cache-Control", "no-cache")
-	// ponytail: no gzip on metadata; large documents are slow over real networks. Planned in M2.
+	w.Header().Set("Vary", "Accept, Accept-Encoding")
+	// Checked before compressing so revalidation costs no CPU.
+	if r.Header.Get("If-None-Match") == etag {
+		w.WriteHeader(http.StatusNotModified)
+		return
+	}
+	if len(b) > 1024 && strings.Contains(r.Header.Get("Accept-Encoding"), "gzip") {
+		var buf bytes.Buffer
+		zw, err := gzip.NewWriterLevel(&buf, gzip.BestSpeed)
+		if err == nil {
+			if _, err = zw.Write(b); err == nil {
+				err = zw.Close()
+			}
+		}
+		if err == nil {
+			w.Header().Set("Content-Encoding", "gzip")
+			w.Header().Set("Content-Length", strconv.Itoa(buf.Len()))
+			if r.Method != http.MethodHead {
+				w.Write(buf.Bytes())
+			}
+			return
+		}
+	}
 	http.ServeContent(w, r, "", time.Time{}, bytes.NewReader(b))
 }
 

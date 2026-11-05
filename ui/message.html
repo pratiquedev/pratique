@@ -1,5 +1,4 @@
 {{define "content"}}{{with .Data}}
-<h1>{{.Title}}</h1>
-<p class="lede">{{.Body}}</p>
-<p><a href="/packages">Go to packages</a></p>
+<header class="page-head"><div><h1>{{.Title}}</h1><p class="page-sub">{{.Body}}</p></div></header>
+<p><a class="button" href="/packages">Go to packages</a></p>
 {{end}}{{end}}

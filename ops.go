@@ -1,0 +1,279 @@
+package main
+
+import (
+	"bytes"
+	"compress/gzip"
+	"context"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"io"
+	"io/fs"
+	"log/slog"
+	"net"
+	"net/http"
+	"net/url"
+	"os"
+	"path/filepath"
+	"strings"
+	"time"
+)
+
+const maxAuditBytes = 64 << 20
+
+// npmAudit forwards npm's bulk advisory request upstream. Private names are removed first, so the
+// names of internal packages never leave the building.
+func (s *Server) npmAudit(w http.ResponseWriter, r *http.Request) {
+	ctx := r.Context()
+	var src io.Reader = http.MaxBytesReader(w, r.Body, maxAuditBytes)
+	if r.Header.Get("Content-Encoding") == "gzip" {
+		zr, err := gzip.NewReader(src)
+		if err != nil {
+			http.Error(w, "pratique: invalid gzip body", http.StatusBadRequest)
+			return
+		}
+		defer zr.Close()
+		src = io.LimitReader(zr, maxAuditBytes)
+	}
+	var pkgs map[string]json.RawMessage
+	if err := json.NewDecoder(src).Decode(&pkgs); err != nil {
+		http.Error(w, "pratique: invalid audit request", http.StatusBadRequest)
+		return
+	}
+	for name := range pkgs {
+		private, err := s.isPrivate(ctx, "npm", name)
+		if err != nil {
+			s.unavailable(w, err)
+			return
+		}
+		if private {
+			delete(pkgs, name)
+		}
+	}
+	body, err := json.Marshal(pkgs)
+	if err != nil {
+		s.unavailable(w, err)
+		return
+	}
+	req, err := http.NewRequestWithContext(ctx, http.MethodPost, s.cfg.NPMUpstream+"/-/npm/v1/security/advisories/bulk", bytes.NewReader(body))
+	if err != nil {
+		s.unavailable(w, err)
+		return
+	}
+	req.Header.Set("Content-Type", "application/json")
+	req.Header.Set("User-Agent", "pratique/0.2")
+	resp, err := s.http.Do(req)
+	if err != nil {
+		slog.Warn("npm audit upstream failed", "err", err)
+		http.Error(w, "pratique: the upstream audit service is unavailable", http.StatusBadGateway)
+		return
+	}
+	defer resp.Body.Close()
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(resp.StatusCode)
+	if _, err := io.Copy(w, io.LimitReader(resp.Body, maxAuditBytes)); err != nil {
+		slog.Warn("npm audit response interrupted", "err", err)
+	}
+}
+
+// notify sends an alert without blocking the request that raised it.
+// ponytail: retries live in memory, so an alert can be lost on restart. The incident itself is
+// stored, so nothing is lost from the UI. Add an outbox table if missed alerts become a problem.
+func (s *Server) notify(title, body string) {
+	if s.cfg.WebhookURL == "" {
+		return
+	}
+	go func() {
+		payload := map[string]string{"text": title + "\n" + body}
+		if u, err := url.Parse(s.cfg.WebhookURL); err == nil && u.Host != "hooks.slack.com" {
+			payload["title"], payload["body"] = title, body
+		}
+		b, err := json.Marshal(payload)
+		if err != nil {
+			slog.Error("webhook encoding failed", "err", err)
+			return
+		}
+		for attempt := range 3 {
+			if attempt > 0 {
+				time.Sleep(time.Duration(attempt) * 5 * time.Second)
+			}
+			resp, err := s.plain.Post(s.cfg.WebhookURL, "application/json", bytes.NewReader(b))
+			if err == nil {
+				resp.Body.Close()
+				if resp.StatusCode < 300 {
+					return
+				}
+				err = fmt.Errorf("webhook returned %d", resp.StatusCode)
+			}
+			// The URL often contains a secret, so only the error's kind is logged.
+			var uerr *url.Error
+			if errors.As(err, &uerr) {
+				err = uerr.Err
+			}
+			slog.Warn("webhook delivery failed", "attempt", attempt+1, "err", err)
+		}
+	}()
+}
+
+// handleReady checks what package traffic depends on. Upstreams are excluded on purpose: a
+// registry outage shouldn't restart this server, which can still serve its cached files.
+func (s *Server) handleReady(w http.ResponseWriter, r *http.Request) {
+	if err := s.db.PingContext(r.Context()); err != nil {
+		slog.Error("readiness: database", "err", err)
+		http.Error(w, "database unavailable", http.StatusServiceUnavailable)
+		return
+	}
+	f, err := os.CreateTemp(s.blobs, "ready-*")
+	if err != nil {
+		slog.Error("readiness: storage", "err", err)
+		http.Error(w, "storage unavailable", http.StatusServiceUnavailable)
+		return
+	}
+	f.Close()
+	os.Remove(f.Name())
+	fmt.Fprintln(w, "ready")
+}
+
+// handleMetrics writes Prometheus text format. It stays off until a token is configured.
+func (s *Server) handleMetrics(w http.ResponseWriter, r *http.Request) {
+	if !tokenEqual(requestToken(r), s.cfg.MetricsToken) {
+		http.NotFound(w, r)
+		return
+	}
+	ctx := r.Context()
+	var b strings.Builder
+	gauge := func(name, help string, value float64) {
+		fmt.Fprintf(&b, "# HELP %s %s\n# TYPE %s gauge\n%s %g\n", name, help, name, name, value)
+	}
+	scalar := func(q string) float64 {
+		var v float64
+		if err := s.db.QueryRowContext(ctx, q).Scan(&v); err != nil {
+			slog.Error("metrics query failed", "err", err)
+		}
+		return v
+	}
+	b.WriteString("# HELP pratique_events_total Audit events by action.\n# TYPE pratique_events_total counter\n")
+	rows, err := s.db.QueryContext(ctx, `SELECT action, count(*) FROM events GROUP BY action ORDER BY action`)
+	if err != nil {
+		s.unavailable(w, err)
+		return
+	}
+	defer rows.Close()
+	for rows.Next() {
+		var action string
+		var n int64
+		if err := rows.Scan(&action, &n); err != nil {
+			s.unavailable(w, err)
+			return
+		}
+		fmt.Fprintf(&b, "pratique_events_total{action=%q} %d\n", action, n)
+	}
+	gauge("pratique_incidents_open", "Incidents waiting for review.", scalar(`SELECT count(*) FROM incidents WHERE resolved_at IS NULL`))
+	gauge("pratique_requests_pending", "Exception requests waiting for a decision.", scalar(`SELECT count(*) FROM requests WHERE status='pending'`))
+	gauge("pratique_artifacts", "Cached upstream files.", scalar(`SELECT count(*) FROM artifacts`))
+	gauge("pratique_artifact_bytes", "Size of cached upstream files.", scalar(`SELECT coalesce(sum(size),0) FROM artifacts`))
+	gauge("pratique_private_files", "Published private files.", scalar(`SELECT count(*) FROM private_files`))
+	w.Header().Set("Content-Type", "text/plain; version=0.0.4; charset=utf-8")
+	io.WriteString(w, b.String())
+}
+
+// runBackup makes a consistent copy while the server runs: VACUUM INTO for the database, then any
+// blobs not already in the destination. Blobs are immutable, so repeat runs copy only what's new.
+func runBackup(args []string) error {
+	if len(args) != 1 {
+		return errors.New("usage: pratique backup DIR")
+	}
+	src := env("PRATIQUE_DATA", "./data")
+	dst := args[0]
+	if err := os.MkdirAll(filepath.Join(dst, "blobs"), 0o700); err != nil {
+		return err
+	}
+	dbPath := filepath.Join(dst, "pratique.db")
+	tmp := dbPath + ".new"
+	os.Remove(tmp)
+	db, err := openDB(filepath.Join(src, "pratique.db"))
+	if err != nil {
+		return err
+	}
+	defer db.Close()
+	if _, err := db.Exec(`VACUUM INTO ?`, tmp); err != nil {
+		return fmt.Errorf("copying database: %w", err)
+	}
+	if err := os.Rename(tmp, dbPath); err != nil {
+		return err
+	}
+	copied := 0
+	err = filepath.WalkDir(filepath.Join(src, "blobs"), func(p string, d fs.DirEntry, err error) error {
+		if err != nil || d.IsDir() || strings.HasPrefix(d.Name(), "incoming-") || strings.HasPrefix(d.Name(), "ready-") {
+			return err
+		}
+		rel, err := filepath.Rel(filepath.Join(src, "blobs"), p)
+		if err != nil {
+			return err
+		}
+		target := filepath.Join(dst, "blobs", rel)
+		if _, err := os.Stat(target); err == nil {
+			return nil
+		}
+		if err := copyFile(p, target); err != nil {
+			return err
+		}
+		copied++
+		return nil
+	})
+	if err != nil {
+		return fmt.Errorf("copying blobs: %w", err)
+	}
+	fmt.Printf("Backed up the database and %d new files to %s\n", copied, dst)
+	return nil
+}
+
+func copyFile(from, to string) error {
+	in, err := os.Open(from)
+	if err != nil {
+		return err
+	}
+	defer in.Close()
+	if err := os.MkdirAll(filepath.Dir(to), 0o700); err != nil {
+		return err
+	}
+	out, err := os.CreateTemp(filepath.Dir(to), "incoming-*")
+	if err != nil {
+		return err
+	}
+	defer os.Remove(out.Name())
+	defer out.Close()
+	if _, err := io.Copy(out, in); err != nil {
+		return err
+	}
+	if err := out.Close(); err != nil {
+		return err
+	}
+	return os.Rename(out.Name(), to)
+}
+
+// runHealthcheck is for container images with no shell or curl.
+func runHealthcheck() error {
+	host, port, err := net.SplitHostPort(env("PRATIQUE_LISTEN", "127.0.0.1:8484"))
+	if err != nil {
+		return err
+	}
+	if host == "" || host == "0.0.0.0" || host == "::" {
+		host = "127.0.0.1"
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, "http://"+net.JoinHostPort(host, port)+"/readyz", nil)
+	if err != nil {
+		return err
+	}
+	resp, err := http.DefaultClient.Do(req)
+	if err != nil {
+		return err
+	}
+	defer resp.Body.Close()
+	if resp.StatusCode != http.StatusOK {
+		return fmt.Errorf("readiness returned %d", resp.StatusCode)
+	}
+	return nil
+}

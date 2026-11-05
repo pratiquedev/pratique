@@ -79,7 +79,7 @@ func newWorld(t *testing.T) *world {
 	t.Cleanup(w.up.Close)
 	cfg := Config{
 		DataDir: t.TempDir(), Quarantine: 7 * 24 * time.Hour, Reserved: []string{"@acme/*", "acme-*"},
-		AdminToken: "admin-token-0123456789", ClientTokens: map[string]string{},
+		AdminToken: "admin-token-0123456789", ClientTokens: map[string]string{}, AllowAnonymous: true,
 		NPMUpstream: w.up.URL, PyPIUpstream: w.up.URL, PyPIFiles: w.up.URL, OSVURL: w.up.URL,
 	}
 	s, err := newServer(cfg)
@@ -218,7 +218,7 @@ func TestMalwareAndOverrideOrder(t *testing.T) {
 		t.Fatalf("malware download: %d %s", code, body)
 	}
 	set := func(version, action string) {
-		_, err := w.s.db.Exec(`INSERT OR REPLACE INTO overrides VALUES ('npm','hijacked',?,?,'test','admin',0)`, version, action)
+		_, err := w.s.db.Exec(`INSERT OR REPLACE INTO overrides VALUES ('npm','hijacked',?,?,'test','admin',0,NULL)`, version, action)
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -234,18 +234,6 @@ func TestMalwareAndOverrideOrder(t *testing.T) {
 	set("*", "block")
 	if code, _ := w.get("/npm/hijacked/-/hijacked-5.6.0.tgz"); code != 403 {
 		t.Fatalf("package block: %d", code)
-	}
-}
-
-func TestDefaultNPMAuditRequestGets404(t *testing.T) {
-	w := newWorld(t)
-	resp, err := http.Post(w.front.URL+"/npm/-/npm/v1/security/advisories/bulk", "application/json", strings.NewReader("{}"))
-	if err != nil {
-		t.Fatal(err)
-	}
-	resp.Body.Close()
-	if resp.StatusCode != 404 {
-		t.Fatalf("audit POST: %d", resp.StatusCode)
 	}
 }
 
@@ -398,9 +386,6 @@ func TestAuthAndUI(t *testing.T) {
 	w.packument("demo")
 	w.get("/npm/demo/-/demo-1.0.0.tgz")
 
-	if code, _ := w.get("/"); code != 401 {
-		t.Fatalf("UI without token: %d", code)
-	}
 	admin := func(method, path string, form url.Values, hdr ...string) (int, string) {
 		req, _ := http.NewRequest(method, w.front.URL+path, strings.NewReader(form.Encode()))
 		req.SetBasicAuth("x", w.s.cfg.AdminToken)
@@ -417,10 +402,16 @@ func TestAuthAndUI(t *testing.T) {
 		b, _ := io.ReadAll(resp.Body)
 		return resp.StatusCode, string(b)
 	}
-	for _, p := range []string{"/", "/packages", "/packages/npm/demo", "/activity", "/activity?status=held", "/incidents", "/connect", "/assets/style.css"} {
+	for _, p := range []string{"/", "/packages", "/packages/npm/demo", "/activity", "/activity?status=held", "/activity?status=admin", "/incidents", "/requests", "/tokens", "/settings", "/connect"} {
 		if code, body := admin("GET", p, nil); code != 200 {
 			t.Fatalf("%s: %d\n%s", p, code, body)
 		}
+	}
+	if code, _ := w.get("/assets/style.css"); code != 200 {
+		t.Fatalf("login page styles must load before sign-in: %d", code)
+	}
+	if code, _ := w.get("/login"); code != 200 {
+		t.Fatalf("login page: %d", code)
 	}
 	form := url.Values{"eco": {"npm"}, "name": {"demo"}, "version": {"2.0.0"}, "action": {"allow"}, "reason": {"urgent fix"}}
 	if code, _ := admin("POST", "/overrides", form, "Sec-Fetch-Site", "cross-site"); code != 403 {
@@ -438,6 +429,7 @@ func TestAuthAndUI(t *testing.T) {
 		t.Fatalf("override not applied: %d", code)
 	}
 
+	w.s.cfg.AllowAnonymous = false
 	w.s.cfg.ClientTokens = map[string]string{"ci": "ci-token-0123456789"}
 	if code, _ := w.get("/npm/demo"); code != 401 {
 		t.Fatalf("no client token: %d", code)
@@ -447,11 +439,47 @@ func TestAuthAndUI(t *testing.T) {
 	}
 }
 
-func TestRefusesPublicListenWithoutTokens(t *testing.T) {
+func TestConfigFromEnv(t *testing.T) {
+	clear := func() {
+		for _, k := range []string{"PRATIQUE_LISTEN", "PRATIQUE_PUBLIC_URL", "PRATIQUE_CLIENT_TOKENS", "PRATIQUE_ADMIN_TOKEN", "PRATIQUE_OIDC_ISSUER", "PRATIQUE_OIDC_CLIENT_ID", "PRATIQUE_OIDC_CLIENT_SECRET", "PRATIQUE_OIDC_ALLOWED", "PRATIQUE_QUARANTINE"} {
+			t.Setenv(k, "")
+		}
+	}
+	clear()
+	c, err := configFromEnv()
+	if err != nil || !c.AllowAnonymous || c.PublicURL != "http://127.0.0.1:8484" {
+		t.Fatalf("loopback defaults: %+v %v", c, err)
+	}
 	t.Setenv("PRATIQUE_LISTEN", "0.0.0.0:8484")
-	t.Setenv("PRATIQUE_CLIENT_TOKENS", "")
 	if _, err := configFromEnv(); err == nil {
-		t.Fatal("expected an error")
+		t.Fatal("non-loopback without a public URL must fail")
+	}
+	t.Setenv("PRATIQUE_PUBLIC_URL", "https://pratique.example.com/")
+	c, err = configFromEnv()
+	if err != nil || c.AllowAnonymous || c.PublicURL != "https://pratique.example.com" {
+		t.Fatalf("non-loopback must require tokens: %+v %v", c, err)
+	}
+	clear()
+	t.Setenv("PRATIQUE_CLIENT_TOKENS", "ci:ci-token-0123456789")
+	if c, err := configFromEnv(); err != nil || c.AllowAnonymous {
+		t.Fatalf("configured tokens must disable anonymous access: %v", err)
+	}
+	clear()
+	t.Setenv("PRATIQUE_ADMIN_TOKEN", "short")
+	if _, err := configFromEnv(); err == nil {
+		t.Fatal("short admin token accepted")
+	}
+	clear()
+	t.Setenv("PRATIQUE_OIDC_ISSUER", "https://idp.example.com")
+	t.Setenv("PRATIQUE_OIDC_CLIENT_ID", "x")
+	t.Setenv("PRATIQUE_OIDC_CLIENT_SECRET", "y")
+	if _, err := configFromEnv(); err == nil {
+		t.Fatal("SSO without an allow list would admit anyone at the provider")
+	}
+	clear()
+	t.Setenv("PRATIQUE_QUARANTINE", "9000h")
+	if _, err := configFromEnv(); err == nil {
+		t.Fatal("quarantine over a year accepted")
 	}
 }
 

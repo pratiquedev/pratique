@@ -3,6 +3,7 @@ package main
 import (
 	"bytes"
 	"context"
+	"database/sql"
 	"embed"
 	"errors"
 	"fmt"
@@ -23,6 +24,7 @@ var uiFS embed.FS
 
 type uiT struct {
 	pages  map[string]*template.Template
+	bare   map[string]*template.Template
 	assets fs.FS
 }
 
@@ -30,21 +32,24 @@ const maxVersionsShown = 100
 
 func newUI() (*uiT, error) {
 	funcs := template.FuncMap{
-		"ago":      ago,
-		"absolute": func(t time.Time) string { return t.UTC().Format("2006-01-02 15:04 UTC") },
-		"plural":   plural,
-		"pkgpath":  func(eco, name string) string { return "/packages/" + eco + "/" + name },
-		"ecoLabel": ecoLabel,
-		"join":     strings.Join,
-		"bytes":    humanBytes,
-		"flagFor":  flagFor,
+		"ago":        ago,
+		"absolute":   func(t time.Time) string { return t.UTC().Format("2006-01-02 15:04 UTC") },
+		"plural":     plural,
+		"pkgpath":    func(eco, name string) string { return "/packages/" + eco + "/" + name },
+		"ecoLabel":   ecoLabel,
+		"join":       strings.Join,
+		"bytes":      humanBytes,
+		"title":      titleCase,
+		"eventLabel": eventLabel,
+		"eventClass": eventClass,
+		"window":     quarantineLabel,
 	}
 	base, err := template.New("layout.html").Funcs(funcs).ParseFS(uiFS, "ui/layout.html")
 	if err != nil {
 		return nil, err
 	}
-	u := &uiT{pages: map[string]*template.Template{}}
-	for _, p := range []string{"overview", "packages", "package", "activity", "incidents", "connect", "message"} {
+	u := &uiT{pages: map[string]*template.Template{}, bare: map[string]*template.Template{}}
+	for _, p := range []string{"overview", "packages", "package", "activity", "requests", "incidents", "tokens", "settings", "connect", "message"} {
 		t, err := base.Clone()
 		if err != nil {
 			return nil, err
@@ -54,6 +59,11 @@ func newUI() (*uiT, error) {
 		}
 		u.pages[p] = t
 	}
+	login, err := template.New("login.html").Funcs(funcs).ParseFS(uiFS, "ui/login.html")
+	if err != nil {
+		return nil, err
+	}
+	u.bare["login"] = login
 	if u.assets, err = fs.Sub(uiFS, "ui/assets"); err != nil {
 		return nil, err
 	}
@@ -61,19 +71,72 @@ func newUI() (*uiT, error) {
 }
 
 func ecoLabel(eco string) string {
-	if eco == "pypi" {
+	switch eco {
+	case "pypi":
 		return "Python"
-	}
-	return "npm"
-}
-
-// flagFor maps an event action to its signal flag class. Unknown actions get no flag.
-func flagFor(action string) string {
-	switch action {
-	case "cleared", "held", "refused", "incident":
-		return action
+	case "npm":
+		return "npm"
 	}
 	return ""
+}
+
+func titleCase(s string) string {
+	if s == "" {
+		return s
+	}
+	return strings.ToUpper(s[:1]) + s[1:]
+}
+
+func eventLabel(e event) string {
+	switch e.Action {
+	case "cleared", "held", "refused", "incident", "published":
+		return titleCase(e.Action)
+	case "override":
+		switch e.Rule {
+		case "allow":
+			return "Exception: allow"
+		case "block":
+			return "Exception: block"
+		case "removed":
+			return "Exception removed"
+		case "resolved":
+			return "Incident resolved"
+		}
+	case "request":
+		return "Request " + e.Rule
+	case "setting":
+		return "Setting changed"
+	case "token":
+		return "Token " + e.Rule
+	case "login":
+		if e.Rule == "failed" {
+			return "Sign-in failed"
+		}
+		return "Signed in"
+	}
+	return titleCase(e.Action)
+}
+
+func eventClass(action string) string {
+	switch action {
+	case "cleared", "held", "refused":
+		return action
+	case "incident":
+		return "refused"
+	}
+	return "neutral"
+}
+
+func quarantineLabel(d time.Duration) string {
+	switch {
+	case d <= 0:
+		return "No quarantine"
+	case d%(24*time.Hour) == 0:
+		return plural(int(d/(24*time.Hour)), "day")
+	case d%time.Hour == 0:
+		return plural(int(d/time.Hour), "hour")
+	}
+	return d.String()
 }
 
 func ago(t time.Time) string {
@@ -90,7 +153,7 @@ func ago(t time.Time) string {
 func span(d time.Duration) string {
 	switch {
 	case d < time.Hour:
-		return plural(int(d.Minutes()), "minute")
+		return plural(max(int(d.Minutes()), 1), "minute")
 	case d < 48*time.Hour:
 		return plural(int(d.Hours()), "hour")
 	}
@@ -118,16 +181,36 @@ func humanBytes(n int64) string {
 
 func (s *Server) uiRoutes() http.Handler {
 	mux := http.NewServeMux()
-	mux.HandleFunc("GET /{$}", s.uiOverview)
-	mux.HandleFunc("GET /packages", s.uiPackages)
-	mux.HandleFunc("GET /packages/{eco}/{name...}", s.uiPackage)
-	mux.HandleFunc("GET /activity", s.uiActivity)
-	mux.HandleFunc("GET /incidents", s.uiIncidents)
-	mux.HandleFunc("GET /connect", s.uiConnect)
-	mux.HandleFunc("POST /overrides", s.uiSetOverride)
-	mux.HandleFunc("POST /overrides/delete", s.uiDeleteOverride)
-	mux.HandleFunc("POST /incidents/{id}/resolve", s.uiResolveIncident)
+	user, admin := s.requireUser, s.requireAdmin
+
 	mux.Handle("GET /assets/", http.StripPrefix("/assets/", http.FileServerFS(s.ui.assets)))
+	mux.HandleFunc("GET /login", s.uiLogin)
+	mux.HandleFunc("POST /login", s.uiLoginPost)
+	mux.HandleFunc("POST /logout", s.uiLogout)
+	mux.HandleFunc("GET /auth/sso", s.uiSSOStart)
+	mux.HandleFunc("GET /auth/callback", s.uiSSOCallback)
+
+	mux.HandleFunc("GET /{$}", user(s.uiOverview))
+	mux.HandleFunc("GET /packages", user(s.uiPackages))
+	mux.HandleFunc("GET /packages/{eco}/{name...}", user(s.uiPackage))
+	mux.HandleFunc("GET /activity", user(s.uiActivity))
+	mux.HandleFunc("GET /incidents", user(s.uiIncidents))
+	mux.HandleFunc("GET /requests", user(s.uiRequests))
+	mux.HandleFunc("POST /requests", user(s.uiCreateRequest))
+	mux.HandleFunc("GET /tokens", user(s.uiTokens))
+	mux.HandleFunc("POST /tokens", user(s.uiCreateToken))
+	mux.HandleFunc("POST /tokens/{id}/revoke", user(s.uiRevokeToken))
+	mux.HandleFunc("GET /connect", user(s.uiConnect))
+	mux.HandleFunc("GET /settings", user(s.uiSettings))
+
+	mux.HandleFunc("POST /overrides", admin(s.uiSetOverride))
+	mux.HandleFunc("POST /overrides/delete", admin(s.uiDeleteOverride))
+	mux.HandleFunc("POST /incidents/{id}/resolve", admin(s.uiResolveIncident))
+	mux.HandleFunc("POST /requests/{id}/approve", admin(s.uiApproveRequest))
+	mux.HandleFunc("POST /requests/{id}/deny", admin(s.uiDenyRequest))
+	mux.HandleFunc("POST /settings/quarantine", admin(s.uiSetQuarantine))
+	mux.HandleFunc("POST /settings/quarantine/delete", admin(s.uiDeleteQuarantine))
+
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Content-Security-Policy", "default-src 'none'; style-src 'self'; img-src 'self'; form-action 'self'; base-uri 'none'; frame-ancestors 'none'")
 		w.Header().Set("X-Content-Type-Options", "nosniff")
@@ -136,21 +219,53 @@ func (s *Server) uiRoutes() http.Handler {
 	})
 }
 
+// notices are fixed strings chosen by code, so a crafted link can't put words in the UI.
+var notices = map[string]string{
+	"exception-saved":    "Exception saved. It applies to the next request.",
+	"exception-removed":  "Exception removed.",
+	"request-sent":       "Exception request sent. An admin will review it.",
+	"request-exists":     "A request for this version is already waiting for review.",
+	"request-approved":   "Request approved, and the exception is now active.",
+	"request-denied":     "Request denied.",
+	"quarantine-saved":   "Quarantine setting saved. It applies to the next request.",
+	"quarantine-removed": "Quarantine rule removed.",
+	"token-revoked":      "Token revoked. It stops working immediately.",
+	"incident-resolved":  "Incident marked as resolved.",
+}
+
 type pageData struct {
-	Title         string
-	Nav           string
-	OpenIncidents int
-	Data          any
+	Title           string
+	Nav             string
+	User            principal
+	OpenIncidents   int
+	PendingRequests int
+	Notice          string
+	Data            any
 }
 
 func (s *Server) render(w http.ResponseWriter, r *http.Request, code int, page, title string, data any) {
-	pd := pageData{Title: title, Nav: page, Data: data}
-	if err := s.db.QueryRowContext(r.Context(), `SELECT count(*) FROM incidents WHERE resolved_at IS NULL`).Scan(&pd.OpenIncidents); err != nil {
-		slog.Error("counting incidents", "err", err)
+	pd := pageData{Title: title, Nav: page, User: principalOf(r), Data: data, Notice: notices[r.URL.Query().Get("notice")]}
+	if pd.Nav == "package" {
+		pd.Nav = "packages"
 	}
+	err := s.db.QueryRowContext(r.Context(), `SELECT
+		(SELECT count(*) FROM incidents WHERE resolved_at IS NULL),
+		(SELECT count(*) FROM requests WHERE status='pending')`).Scan(&pd.OpenIncidents, &pd.PendingRequests)
+	if err != nil {
+		slog.Error("counting sidebar badges", "err", err)
+	}
+	s.writePage(w, code, s.ui.pages[page], "layout.html", pd)
+}
+
+func (s *Server) renderBare(w http.ResponseWriter, code int, page, title string, data map[string]any) {
+	data["Title"] = title
+	s.writePage(w, code, s.ui.bare[page], page+".html", data)
+}
+
+func (s *Server) writePage(w http.ResponseWriter, code int, t *template.Template, name string, data any) {
 	var buf bytes.Buffer
-	if err := s.ui.pages[page].ExecuteTemplate(&buf, "layout.html", pd); err != nil {
-		slog.Error("rendering page", "page", page, "err", err)
+	if err := t.ExecuteTemplate(&buf, name, data); err != nil {
+		slog.Error("rendering page", "template", name, "err", err)
 		http.Error(w, "Could not render this page.", http.StatusInternalServerError)
 		return
 	}
@@ -167,6 +282,10 @@ func (s *Server) message(w http.ResponseWriter, r *http.Request, code int, title
 func (s *Server) serverError(w http.ResponseWriter, r *http.Request, err error) {
 	slog.Error("ui request failed", "path", r.URL.Path, "err", err)
 	s.message(w, r, http.StatusInternalServerError, "Something went wrong", "The server logs have the details. Try the page again.")
+}
+
+func noticeRedirect(w http.ResponseWriter, r *http.Request, path, notice string) {
+	http.Redirect(w, r, path+"?notice="+notice, http.StatusSeeOther)
 }
 
 func (s *Server) recentEvents(ctx context.Context, where string, limit int, args ...any) ([]event, error) {
@@ -193,11 +312,125 @@ func (s *Server) recentEvents(ctx context.Context, where string, limit int, args
 	return out, rows.Err()
 }
 
+// --- Overview and its chart
+
+type chartSegment struct {
+	Y, H  int
+	Class string
+}
+
+type chartDay struct {
+	X, W                   int
+	Label                  string
+	ShowLabel              bool
+	Cleared, Held, Refused int
+	Segments               []chartSegment
+	HitY, HitH             int
+	Tip                    string
+}
+
+type chart struct {
+	Days        []chartDay
+	Max         int
+	HasData     bool
+	Width       int
+	BaseY, TopY int
+	MidY        int
+	Mid         int
+}
+
+const (
+	chartDays   = 14
+	chartWidth  = 840
+	chartTop    = 12
+	chartBottom = 172
+)
+
+func niceMax(n int) int {
+	if n <= 4 {
+		return 4
+	}
+	for mag := 1; ; mag *= 10 {
+		for _, m := range []int{1, 2, 5} {
+			if v := m * mag; v >= n && v%2 == 0 {
+				return v
+			}
+		}
+	}
+}
+
+func (s *Server) activityChart(ctx context.Context) (chart, error) {
+	today := s.now().UTC().Truncate(24 * time.Hour)
+	start := today.AddDate(0, 0, -(chartDays - 1))
+	rows, err := s.db.QueryContext(ctx,
+		`SELECT ts/86400, action, count(*) FROM events WHERE ts>=? AND action IN ('cleared','held','refused') GROUP BY 1, 2`, start.Unix())
+	if err != nil {
+		return chart{}, err
+	}
+	defer rows.Close()
+	type day struct{ cleared, held, refused int }
+	byDay := map[int64]*day{}
+	for rows.Next() {
+		var d int64
+		var action string
+		var n int
+		if err := rows.Scan(&d, &action, &n); err != nil {
+			return chart{}, err
+		}
+		if byDay[d] == nil {
+			byDay[d] = &day{}
+		}
+		switch action {
+		case "cleared":
+			byDay[d].cleared = n
+		case "held":
+			byDay[d].held = n
+		case "refused":
+			byDay[d].refused = n
+		}
+	}
+	if err := rows.Err(); err != nil {
+		return chart{}, err
+	}
+	peak := 0
+	for _, d := range byDay {
+		peak = max(peak, d.cleared+d.held+d.refused)
+	}
+	c := chart{Max: niceMax(peak), HasData: peak > 0, Width: chartWidth, BaseY: chartBottom, TopY: chartTop}
+	c.Mid = c.Max / 2
+	c.MidY = (chartTop + chartBottom) / 2
+	slot := (chartWidth - 40) / chartDays
+	for i := range chartDays {
+		date := start.AddDate(0, 0, i)
+		cd := chartDay{X: 40 + i*slot + 6, W: slot - 12, Label: date.Format("Jan 2"), ShowLabel: i%2 == 1}
+		d := byDay[date.Unix()/86400]
+		if d == nil {
+			d = &day{}
+		}
+		cd.Cleared, cd.Held, cd.Refused = d.cleared, d.held, d.refused
+		cd.Tip = fmt.Sprintf("%s: %d cleared, %d held, %d refused", cd.Label, d.cleared, d.held, d.refused)
+		y := chartBottom
+		for _, part := range []struct {
+			n     int
+			class string
+		}{{d.cleared, "cleared"}, {d.held, "held"}, {d.refused, "refused"}} {
+			if part.n == 0 {
+				continue
+			}
+			h := max(part.n*(chartBottom-chartTop)/c.Max, 3)
+			y -= h
+			cd.Segments = append(cd.Segments, chartSegment{Y: y, H: h - 2, Class: part.class})
+		}
+		cd.HitY, cd.HitH = chartTop, chartBottom-chartTop
+		c.Days = append(c.Days, cd)
+	}
+	return c, nil
+}
+
 func (s *Server) uiOverview(w http.ResponseWriter, r *http.Request) {
 	ctx := r.Context()
-	since := s.now().Add(-24 * time.Hour).Unix()
 	counts := map[string]int{}
-	rows, err := s.db.QueryContext(ctx, `SELECT action, count(*) FROM events WHERE ts>? GROUP BY action`, since)
+	rows, err := s.db.QueryContext(ctx, `SELECT action, count(*) FROM events WHERE ts>? GROUP BY action`, s.now().Add(-24*time.Hour).Unix())
 	if err != nil {
 		s.serverError(w, r, err)
 		return
@@ -212,39 +445,50 @@ func (s *Server) uiOverview(w http.ResponseWriter, r *http.Request) {
 		}
 		counts[a] = n
 	}
-
-	held, err := s.recentEvents(ctx,
-		`id IN (SELECT max(id) FROM events WHERE action='held' AND ts>? GROUP BY eco, name, version)`, 8,
-		s.now().Add(-s.cfg.Quarantine).Unix())
+	c, err := s.activityChart(ctx)
 	if err != nil {
 		s.serverError(w, r, err)
 		return
 	}
-	recent, err := s.recentEvents(ctx, `action IN ('cleared','held','refused','incident')`, 12)
+	recent, err := s.recentEvents(ctx, `action IN ('cleared','held','refused','incident','published')`, 10)
 	if err != nil {
 		s.serverError(w, r, err)
 		return
 	}
 	var pkgs, files int
-	var stored int64
-	var intelAt int64
-	s.db.QueryRowContext(ctx, `SELECT count(*) FROM meta`).Scan(&pkgs)
-	s.db.QueryRowContext(ctx, `SELECT count(*), coalesce(sum(size),0) FROM artifacts`).Scan(&files, &stored)
-	s.db.QueryRowContext(ctx, `SELECT coalesce(max(fetched_at),0) FROM intel`).Scan(&intelAt)
+	var stored, intelAt int64
+	err = s.db.QueryRowContext(ctx, `SELECT
+		(SELECT count(*) FROM meta) + (SELECT count(DISTINCT eco||name) FROM private_files),
+		(SELECT count(*) FROM artifacts),
+		(SELECT coalesce(sum(size),0) FROM artifacts),
+		(SELECT coalesce(max(fetched_at),0) FROM intel)`).Scan(&pkgs, &files, &stored, &intelAt)
+	if err != nil {
+		s.serverError(w, r, err)
+		return
+	}
 	var intelTime time.Time
 	if intelAt > 0 {
 		intelTime = time.Unix(intelAt, 0)
 	}
+	npmQ, _, err1 := s.quarantineFor(ctx, "npm", "")
+	pyQ, _, err2 := s.quarantineFor(ctx, "pypi", "")
+	if err := errors.Join(err1, err2); err != nil {
+		s.serverError(w, r, err)
+		return
+	}
 	s.render(w, r, http.StatusOK, "overview", "Overview", map[string]any{
 		"Cleared": counts["cleared"], "Held": counts["held"], "Refused": counts["refused"],
-		"HeldEvents": held, "Recent": recent, "Packages": pkgs, "Files": files, "Stored": stored,
-		"Quarantine": span(s.cfg.Quarantine), "IntelAt": intelTime,
+		"Chart": c, "Recent": recent, "Packages": pkgs, "Files": files, "Stored": stored,
+		"NPMQuarantine": npmQ, "PyPIQuarantine": pyQ, "IntelAt": intelTime,
 	})
 }
 
+// --- Packages
+
 type seenPackage struct {
 	Eco, Name string
-	FetchedAt time.Time
+	Private   bool
+	SeenAt    time.Time
 	Cleared   int
 	Blocked   int
 }
@@ -256,11 +500,15 @@ func (s *Server) uiPackages(w http.ResponseWriter, r *http.Request) {
 		eco = "npm"
 	}
 	rows, err := s.db.QueryContext(r.Context(), `
-		SELECT m.eco, m.name, m.fetched_at,
-		  (SELECT count(*) FROM events e WHERE e.eco=m.eco AND e.name=m.name AND e.action='cleared'),
-		  (SELECT count(*) FROM events e WHERE e.eco=m.eco AND e.name=m.name AND e.action IN ('held','refused'))
-		FROM meta m WHERE ?='' OR instr(lower(m.name), lower(?))>0
-		ORDER BY m.fetched_at DESC LIMIT 200`, q, q)
+		WITH seen AS (
+		  SELECT eco, name, 0 AS private, fetched_at AS seen_at FROM meta
+		  UNION ALL
+		  SELECT eco, name, 1, max(published_at) FROM private_files GROUP BY eco, name)
+		SELECT eco, name, private, seen_at,
+		  (SELECT count(*) FROM events e WHERE e.eco=seen.eco AND e.name=seen.name AND e.action='cleared'),
+		  (SELECT count(*) FROM events e WHERE e.eco=seen.eco AND e.name=seen.name AND e.action IN ('held','refused'))
+		FROM seen WHERE ?='' OR instr(lower(name), lower(?))>0
+		ORDER BY seen_at DESC LIMIT 200`, q, q)
 	if err != nil {
 		s.serverError(w, r, err)
 		return
@@ -275,11 +523,11 @@ func (s *Server) uiPackages(w http.ResponseWriter, r *http.Request) {
 	for rows.Next() {
 		var p seenPackage
 		var ts int64
-		if err := rows.Scan(&p.Eco, &p.Name, &ts, &p.Cleared, &p.Blocked); err != nil {
+		if err := rows.Scan(&p.Eco, &p.Name, &p.Private, &ts, &p.Cleared, &p.Blocked); err != nil {
 			s.serverError(w, r, err)
 			return
 		}
-		p.FetchedAt = time.Unix(ts, 0)
+		p.SeenAt = time.Unix(ts, 0)
 		exact = exact || (p.Eco == eco && p.Name == lookupName)
 		list = append(list, p)
 	}
@@ -302,7 +550,7 @@ type release struct {
 	Verdict   verdict
 	Status    string
 	PulledBy  []string
-	Override  string
+	Pending   bool
 }
 
 // releases evaluates every version of a package using the same check as the proxy paths. A
@@ -342,11 +590,7 @@ func (s *Server) releases(ctx context.Context, eco, name string) ([]release, err
 	out := make([]release, 0, len(published))
 	for v, t := range published {
 		vd := pol.check(v, t)
-		rel := release{Version: v, Published: t, Verdict: vd, Status: vd.Status()}
-		if o, ok := pol.overrides[v]; ok {
-			rel.Override = o.Action
-		}
-		out = append(out, rel)
+		out = append(out, release{Version: v, Published: t, Verdict: vd, Status: vd.Status()})
 	}
 	sort.Slice(out, func(i, j int) bool {
 		if !out[i].Published.Equal(out[j].Published) {
@@ -354,6 +598,24 @@ func (s *Server) releases(ctx context.Context, eco, name string) ([]release, err
 		}
 		return out[i].Version > out[j].Version
 	})
+	return out, nil
+}
+
+func (s *Server) privateReleases(ctx context.Context, eco, name string) ([]release, error) {
+	files, err := s.privateFiles(ctx, eco, name)
+	if err != nil {
+		return nil, err
+	}
+	seen := map[string]bool{}
+	var out []release
+	for _, f := range files {
+		if seen[f.Version] {
+			continue
+		}
+		seen[f.Version] = true
+		out = append(out, release{Version: f.Version, Published: f.PublishedAt, Status: "cleared",
+			Verdict: verdict{OK: true, Rule: "private", Reason: "Private package published by " + f.Publisher}})
+	}
 	return out, nil
 }
 
@@ -367,11 +629,21 @@ func (s *Server) uiPackage(w http.ResponseWriter, r *http.Request) {
 		s.message(w, r, http.StatusNotFound, "No such package", "Package names may use letters, numbers, dots, dashes and underscores. npm scopes are also allowed.")
 		return
 	}
-	if s.reserved(name) {
-		s.message(w, r, http.StatusOK, name+" is reserved", "This name matches PRATIQUE_RESERVED, so Pratique never looks it up upstream. That is what stops dependency confusion.")
+	private, err := s.isPrivate(ctx, eco, name)
+	if err != nil {
+		s.serverError(w, r, err)
 		return
 	}
-	rels, err := s.releases(ctx, eco, name)
+	var rels []release
+	if private {
+		rels, err = s.privateReleases(ctx, eco, name)
+		if err == nil && len(rels) == 0 {
+			s.message(w, r, http.StatusOK, name+" is reserved", "This name matches PRATIQUE_RESERVED, so it's never looked up upstream, and nothing has been published under it yet. Keeping it local is what stops dependency confusion.")
+			return
+		}
+	} else {
+		rels, err = s.releases(ctx, eco, name)
+	}
 	switch {
 	case errors.Is(err, errNotFound):
 		s.message(w, r, http.StatusNotFound, name+" not found", "The upstream "+ecoLabel(eco)+" registry has no package with this name.")
@@ -399,10 +671,26 @@ func (s *Server) uiPackage(w http.ResponseWriter, r *http.Request) {
 		}
 		pullers[v] = append(pullers[v], a)
 	}
+	pending := map[string]bool{}
+	pr, err := s.db.QueryContext(ctx, `SELECT version FROM requests WHERE eco=? AND name=? AND status='pending'`, eco, name)
+	if err != nil {
+		s.serverError(w, r, err)
+		return
+	}
+	defer pr.Close()
+	for pr.Next() {
+		var v string
+		if err := pr.Scan(&v); err != nil {
+			s.serverError(w, r, err)
+			return
+		}
+		pending[v] = true
+	}
 	counts := map[string]int{}
 	total := len(rels)
 	for i := range rels {
 		rels[i].PulledBy = pullers[rels[i].Version]
+		rels[i].Pending = pending[rels[i].Version]
 		counts[rels[i].Status]++
 	}
 	if len(rels) > maxVersionsShown {
@@ -413,27 +701,54 @@ func (s *Server) uiPackage(w http.ResponseWriter, r *http.Request) {
 		s.serverError(w, r, err)
 		return
 	}
-	events, err := s.recentEvents(ctx, `eco=? AND name=?`, 15, eco, name)
+	events, err := s.recentEvents(ctx, `eco=? AND name=?`, 10, eco, name)
+	if err != nil {
+		s.serverError(w, r, err)
+		return
+	}
+	q, source, err := s.quarantineFor(ctx, eco, name)
 	if err != nil {
 		s.serverError(w, r, err)
 		return
 	}
 	s.render(w, r, http.StatusOK, "package", name, map[string]any{
-		"Eco": eco, "Name": name, "Releases": rels, "Total": total, "Shown": len(rels),
+		"Eco": eco, "Name": name, "Private": private, "Releases": rels, "Total": total, "Shown": len(rels),
 		"Cleared": counts["cleared"], "Held": counts["held"], "Refused": counts["refused"],
-		"Overrides": ovs, "Events": events,
+		"Overrides": ovs, "Events": events, "Quarantine": q, "QuarantineSource": source,
+		"Expiries": expiryOptions,
 	})
+}
+
+// --- Activity
+
+// activityFilters map a filter to event actions. The list is fixed, so it's safe to build SQL from.
+var activityFilters = []struct {
+	Value, Label string
+	Actions      string
+}{
+	{"", "All", ""},
+	{"cleared", "Cleared", "'cleared'"},
+	{"held", "Held", "'held'"},
+	{"refused", "Refused", "'refused'"},
+	{"incident", "Incidents", "'incident'"},
+	{"exceptions", "Exceptions", "'override','request'"},
+	{"admin", "Admin", "'setting','token','login','published'"},
 }
 
 func (s *Server) uiActivity(w http.ResponseWriter, r *http.Request) {
 	const pageSize = 50
 	filter := r.URL.Query().Get("status")
 	where, args := []string{}, []any{}
-	switch filter {
-	case "cleared", "held", "refused", "incident", "override":
-		where = append(where, "action=?")
-		args = append(args, filter)
-	default:
+	known := false
+	for _, f := range activityFilters {
+		if f.Value == filter {
+			known = true
+			if f.Actions != "" {
+				where = append(where, "action IN ("+f.Actions+")")
+			}
+		}
+	}
+	if !known {
 		filter = ""
 	}
 	if b, err := strconv.ParseInt(r.URL.Query().Get("before"), 10, 64); err == nil && b > 0 {
@@ -451,12 +766,11 @@ func (s *Server) uiActivity(w http.ResponseWriter, r *http.Request) {
 		next = events[pageSize-1].ID
 	}
 	s.render(w, r, http.StatusOK, "activity", "Activity", map[string]any{
-		"Filter": filter, "Events": events, "Next": next,
-		"Filters": []struct{ Value, Label string }{
-			{"", "All"}, {"cleared", "Cleared"}, {"held", "Held"}, {"refused", "Refused"}, {"incident", "Incidents"}, {"override", "Exceptions"},
-		},
+		"Filter": filter, "Events": events, "Next": next, "Filters": activityFilters,
 	})
 }
+
+// --- Incidents
 
 type incident struct {
 	ID                               int64
@@ -465,6 +779,7 @@ type incident struct {
 	Resolved                         bool
 	ResolvedAt                       time.Time
 	Pulled                           []puller
+	Title                            string
 }
 
 type puller struct {
@@ -480,7 +795,7 @@ func incidentTitle(kind string) string {
 	case "hash-changed":
 		return "A published file changed upstream"
 	case "hash-mismatch":
-		return "A download did not match its declared hash"
+		return "A download didn't match its declared hash"
 	}
 	return kind
 }
@@ -504,15 +819,16 @@ func (s *Server) uiIncidents(w http.ResponseWriter, r *http.Request) {
 		in.TS = time.Unix(ts, 0)
 		in.Resolved = res > 0
 		in.ResolvedAt = time.Unix(res, 0)
+		in.Title = incidentTitle(in.Kind)
 		list = append(list, in)
 	}
 	rows.Close()
-	type view struct {
-		incident
-		Title string
+	if err := rows.Err(); err != nil {
+		s.serverError(w, r, err)
+		return
 	}
-	out := make([]view, 0, len(list))
-	for _, in := range list {
+	for i := range list {
+		in := &list[i]
 		pr, err := s.db.QueryContext(ctx, `SELECT actor, count(*), max(ts) FROM events WHERE eco=? AND name=? AND version=? AND action='cleared' GROUP BY actor ORDER BY 3 DESC`, in.Eco, in.Name, in.Version)
 		if err != nil {
 			s.serverError(w, r, err)
@@ -530,62 +846,8 @@ func (s *Server) uiIncidents(w http.ResponseWriter, r *http.Request) {
 			in.Pulled = append(in.Pulled, p)
 		}
 		pr.Close()
-		out = append(out, view{in, incidentTitle(in.Kind)})
 	}
-	s.render(w, r, http.StatusOK, "incidents", "Incidents", map[string]any{"List": out})
-}
-
-func (s *Server) uiConnect(w http.ResponseWriter, r *http.Request) {
-	u, err := url.Parse(s.cfg.PublicURL)
-	if err != nil {
-		s.serverError(w, r, err)
-		return
-	}
-	s.render(w, r, http.StatusOK, "connect", "Connect", map[string]any{
-		"URL": s.cfg.PublicURL, "Host": u.Host, "TokensRequired": len(s.cfg.ClientTokens) > 0,
-		"Insecure": u.Scheme == "http", "HostName": u.Hostname(),
-	})
-}
-
-var versionRe = regexp.MustCompile(`^[A-Za-z0-9*][A-Za-z0-9.+!_~-]*$`)
-
-func (s *Server) uiSetOverride(w http.ResponseWriter, r *http.Request) {
-	eco, name := r.PostFormValue("eco"), r.PostFormValue("name")
-	version, action := r.PostFormValue("version"), r.PostFormValue("action")
-	reason := strings.TrimSpace(r.PostFormValue("reason"))
-	back := "/packages/" + eco + "/" + name
-	if !validName(eco, name) || !versionRe.MatchString(version) || (action != "allow" && action != "block") {
-		s.message(w, r, http.StatusBadRequest, "That exception wasn't saved", "The package, version or action isn't valid. Go back to the package and try again.")
-		return
-	}
-	if reason == "" || len(reason) > 500 {
-		s.message(w, r, http.StatusBadRequest, "Add a reason", "Exceptions need a reason of up to 500 characters, so the audit log explains them.")
-		return
-	}
-	_, err := s.db.ExecContext(r.Context(),
-		`INSERT INTO overrides (eco, name, version, action, reason, actor, created_at) VALUES (?,?,?,?,?,?,?)
-		 ON CONFLICT (eco, name, version) DO UPDATE SET action=excluded.action, reason=excluded.reason, actor=excluded.actor, created_at=excluded.created_at`,
-		eco, name, version, action, reason, actorOf(r), s.now().Unix())
-	if err != nil {
-		s.serverError(w, r, err)
-		return
-	}
-	s.logEvent(r.Context(), event{Actor: actorOf(r), IP: r.RemoteAddr, Eco: eco, Name: name, Version: version, Action: "override", Rule: action, Detail: reason})
-	http.Redirect(w, r, back, http.StatusSeeOther)
-}
-
-func (s *Server) uiDeleteOverride(w http.ResponseWriter, r *http.Request) {
-	eco, name, version := r.PostFormValue("eco"), r.PostFormValue("name"), r.PostFormValue("version")
-	if !validName(eco, name) {
-		s.message(w, r, http.StatusBadRequest, "That exception wasn't removed", "The package name isn't valid.")
-		return
-	}
-	if _, err := s.db.ExecContext(r.Context(), `DELETE FROM overrides WHERE eco=? AND name=? AND version=?`, eco, name, version); err != nil {
-		s.serverError(w, r, err)
-		return
-	}
-	s.logEvent(r.Context(), event{Actor: actorOf(r), IP: r.RemoteAddr, Eco: eco, Name: name, Version: version, Action: "override", Rule: "removed", Detail: "exception removed"})
-	http.Redirect(w, r, "/packages/"+eco+"/"+name, http.StatusSeeOther)
+	s.render(w, r, http.StatusOK, "incidents", "Incidents", map[string]any{"List": list})
 }
 
 func (s *Server) uiResolveIncident(w http.ResponseWriter, r *http.Request) {
@@ -598,6 +860,494 @@ func (s *Server) uiResolveIncident(w http.ResponseWriter, r *http.Request) {
 		s.serverError(w, r, err)
 		return
 	}
-	s.logEvent(r.Context(), event{Actor: actorOf(r), IP: r.RemoteAddr, Action: "override", Rule: "resolved", Detail: fmt.Sprintf("incident %d resolved", id)})
-	http.Redirect(w, r, "/incidents", http.StatusSeeOther)
+	s.logEvent(r.Context(), event{Actor: actorOf(r), IP: s.clientIP(r), Action: "override", Rule: "resolved", Detail: fmt.Sprintf("incident %d resolved", id)})
+	noticeRedirect(w, r, "/incidents", "incident-resolved")
+}
+
+// --- Exceptions
+
+var expiryOptions = []struct {
+	Days  int
+	Label string
+}{{1, "1 day"}, {7, "7 days"}, {30, "30 days"}, {90, "90 days"}, {0, "No expiry"}}
+
+// parseExpiry accepts only the offered choices and returns nil for "no expiry".
+func (s *Server) parseExpiry(v string) (any, bool) {
+	days, err := strconv.Atoi(v)
+	if err != nil {
+		return nil, false
+	}
+	for _, o := range expiryOptions {
+		if o.Days == days {
+			if days == 0 {
+				return nil, true
+			}
+			return s.now().AddDate(0, 0, days).Unix(), true
+		}
+	}
+	return nil, false
+}
+
+var versionRe = regexp.MustCompile(`^[A-Za-z0-9*][A-Za-z0-9.+!_~-]*$`)
+
+func normalizeForEco(eco, name string) string {
+	if eco == "pypi" {
+		return normalizePyPI(name)
+	}
+	return name
+}
+
+func (s *Server) saveOverride(ctx context.Context, tx interface {
+	ExecContext(context.Context, string, ...any) (sql.Result, error)
+}, eco, name, version, action, reason, actor string, expires any) error {
+	_, err := tx.ExecContext(ctx,
+		`INSERT INTO overrides (eco, name, version, action, reason, actor, created_at, expires_at) VALUES (?,?,?,?,?,?,?,?)
+		 ON CONFLICT (eco, name, version) DO UPDATE SET action=excluded.action, reason=excluded.reason, actor=excluded.actor, created_at=excluded.created_at, expires_at=excluded.expires_at`,
+		eco, name, version, action, reason, actor, s.now().Unix(), expires)
+	return err
+}
+
+func (s *Server) uiSetOverride(w http.ResponseWriter, r *http.Request) {
+	eco, name := r.PostFormValue("eco"), normalizeForEco(r.PostFormValue("eco"), r.PostFormValue("name"))
+	version, action := r.PostFormValue("version"), r.PostFormValue("action")
+	reason := strings.TrimSpace(r.PostFormValue("reason"))
+	if !validName(eco, name) || !versionRe.MatchString(version) || (action != "allow" && action != "block") {
+		s.message(w, r, http.StatusBadRequest, "That exception wasn't saved", "The package, version or action isn't valid. Go back to the package and try again.")
+		return
+	}
+	if reason == "" || len(reason) > 500 {
+		s.message(w, r, http.StatusBadRequest, "Add a reason", "Exceptions need a reason of up to 500 characters, so the audit log explains them.")
+		return
+	}
+	expires, ok := s.parseExpiry(r.PostFormValue("expires_days"))
+	if !ok {
+		expires = nil // the block form and scripts may omit it
+		if r.PostFormValue("expires_days") != "" {
+			s.message(w, r, http.StatusBadRequest, "That exception wasn't saved", "Choose one of the offered expiry options.")
+			return
+		}
+	}
+	if action == "block" {
+		expires = nil // a block lasts until someone removes it; only allows can lapse
+	}
+	ctx := r.Context()
+	if err := s.saveOverride(ctx, s.db, eco, name, version, action, reason, actorOf(r), expires); err != nil {
+		s.serverError(w, r, err)
+		return
+	}
+	s.logEvent(ctx, event{Actor: actorOf(r), IP: s.clientIP(r), Eco: eco, Name: name, Version: version, Action: "override", Rule: action, Detail: reason})
+	noticeRedirect(w, r, "/packages/"+eco+"/"+name, "exception-saved")
+}
+
+func (s *Server) uiDeleteOverride(w http.ResponseWriter, r *http.Request) {
+	eco, name, version := r.PostFormValue("eco"), normalizeForEco(r.PostFormValue("eco"), r.PostFormValue("name")), r.PostFormValue("version")
+	if !validName(eco, name) {
+		s.message(w, r, http.StatusBadRequest, "That exception wasn't removed", "The package name isn't valid.")
+		return
+	}
+	if _, err := s.db.ExecContext(r.Context(), `DELETE FROM overrides WHERE eco=? AND name=? AND version=?`, eco, name, version); err != nil {
+		s.serverError(w, r, err)
+		return
+	}
+	s.logEvent(r.Context(), event{Actor: actorOf(r), IP: s.clientIP(r), Eco: eco, Name: name, Version: version, Action: "override", Rule: "removed", Detail: "exception removed"})
+	noticeRedirect(w, r, "/packages/"+eco+"/"+name, "exception-removed")
+}
+
+type exceptionRequest struct {
+	ID                                      int64
+	Eco, Name, Version, Reason, Requester   string
+	Status, DecidedBy, Note, MalwareWarning string
+	CreatedAt, DecidedAt, ExpiresAt         time.Time
+}
+
+func (s *Server) uiRequests(w http.ResponseWriter, r *http.Request) {
+	ctx := r.Context()
+	rows, err := s.db.QueryContext(ctx, `SELECT id, eco, name, version, reason, requester, status, decided_by, note, created_at, coalesce(decided_at,0), coalesce(expires_at,0)
+		FROM requests ORDER BY status<>'pending', id DESC LIMIT 100`)
+	if err != nil {
+		s.serverError(w, r, err)
+		return
+	}
+	var list []exceptionRequest
+	for rows.Next() {
+		var e exceptionRequest
+		var created, decided, expires int64
+		if err := rows.Scan(&e.ID, &e.Eco, &e.Name, &e.Version, &e.Reason, &e.Requester, &e.Status, &e.DecidedBy, &e.Note, &created, &decided, &expires); err != nil {
+			rows.Close()
+			s.serverError(w, r, err)
+			return
+		}
+		e.CreatedAt = time.Unix(created, 0)
+		if decided > 0 {
+			e.DecidedAt = time.Unix(decided, 0)
+		}
+		if expires > 0 {
+			e.ExpiresAt = time.Unix(expires, 0)
+		}
+		list = append(list, e)
+	}
+	rows.Close()
+	if err := rows.Err(); err != nil {
+		s.serverError(w, r, err)
+		return
+	}
+	// An exact allow overrides the malware rule, so the approver must see that before deciding.
+	var pending, decided []exceptionRequest
+	for _, e := range list {
+		if e.Status != "pending" {
+			decided = append(decided, e)
+			continue
+		}
+		mal, err := s.malware(ctx, e.Eco, e.Name, false)
+		if err != nil {
+			e.MalwareWarning = "Threat data is unavailable, so this version couldn't be checked for malware reports."
+		}
+		for _, m := range mal {
+			if m.matches(e.Version) {
+				e.MalwareWarning = "This version is reported as malware (" + m.ID + "). Approve only if you've confirmed the report is wrong."
+				break
+			}
+		}
+		pending = append(pending, e)
+	}
+	s.render(w, r, http.StatusOK, "requests", "Exception requests", map[string]any{"Pending": pending, "Decided": decided, "Expiries": expiryOptions})
+}
+
+func (s *Server) uiCreateRequest(w http.ResponseWriter, r *http.Request) {
+	eco, name := r.PostFormValue("eco"), normalizeForEco(r.PostFormValue("eco"), r.PostFormValue("name"))
+	version := r.PostFormValue("version")
+	reason := strings.TrimSpace(r.PostFormValue("reason"))
+	if !validName(eco, name) || !versionRe.MatchString(version) || version == "*" {
+		s.message(w, r, http.StatusBadRequest, "That request wasn't sent", "The package or version isn't valid. Go back to the package and try again.")
+		return
+	}
+	if reason == "" || len(reason) > 500 {
+		s.message(w, r, http.StatusBadRequest, "Add a reason", "Tell the reviewer why you need this version, in up to 500 characters.")
+		return
+	}
+	ctx := r.Context()
+	res, err := s.db.ExecContext(ctx,
+		`INSERT OR IGNORE INTO requests (eco, name, version, reason, requester, created_at, status) VALUES (?,?,?,?,?,?,'pending')`,
+		eco, name, version, reason, actorOf(r), s.now().Unix())
+	if err != nil {
+		s.serverError(w, r, err)
+		return
+	}
+	back := "/packages/" + eco + "/" + name
+	if n, _ := res.RowsAffected(); n == 0 {
+		noticeRedirect(w, r, back, "request-exists")
+		return
+	}
+	s.logEvent(ctx, event{Actor: actorOf(r), IP: s.clientIP(r), Eco: eco, Name: name, Version: version, Action: "request", Rule: "created", Detail: reason})
+	s.notify(fmt.Sprintf("Pratique: %s requests an exception for %s@%s", actorOf(r), name, version), reason+"\n"+s.cfg.PublicURL+"/requests")
+	noticeRedirect(w, r, back, "request-sent")
+}
+
+func (s *Server) uiApproveRequest(w http.ResponseWriter, r *http.Request) {
+	id, err := strconv.ParseInt(r.PathValue("id"), 10, 64)
+	if err != nil {
+		http.NotFound(w, r)
+		return
+	}
+	expires, ok := s.parseExpiry(r.PostFormValue("expires_days"))
+	if !ok {
+		s.message(w, r, http.StatusBadRequest, "That request wasn't approved", "Choose one of the offered expiry options.")
+		return
+	}
+	ctx := r.Context()
+	tx, err := s.db.BeginTx(ctx, nil)
+	if err != nil {
+		s.serverError(w, r, err)
+		return
+	}
+	defer tx.Rollback()
+	var eco, name, version, reason, requester string
+	err = tx.QueryRowContext(ctx, `UPDATE requests SET status='approved', decided_by=?, decided_at=?, expires_at=? WHERE id=? AND status='pending'
+		RETURNING eco, name, version, reason, requester`, actorOf(r), s.now().Unix(), expires, id).Scan(&eco, &name, &version, &reason, &requester)
+	if errors.Is(err, sql.ErrNoRows) {
+		s.message(w, r, http.StatusConflict, "This request was already decided", "Another admin may have just reviewed it. Check the list of requests.")
+		return
+	}
+	if err != nil {
+		s.serverError(w, r, err)
+		return
+	}
+	if err := s.saveOverride(ctx, tx, eco, name, version, "allow", "requested by "+requester+": "+reason, actorOf(r), expires); err != nil {
+		s.serverError(w, r, err)
+		return
+	}
+	if err := tx.Commit(); err != nil {
+		s.serverError(w, r, err)
+		return
+	}
+	s.logEvent(ctx, event{Actor: actorOf(r), IP: s.clientIP(r), Eco: eco, Name: name, Version: version, Action: "request", Rule: "approved", Detail: "requested by " + requester + ": " + reason})
+	noticeRedirect(w, r, "/requests", "request-approved")
+}
+
+func (s *Server) uiDenyRequest(w http.ResponseWriter, r *http.Request) {
+	id, err := strconv.ParseInt(r.PathValue("id"), 10, 64)
+	if err != nil {
+		http.NotFound(w, r)
+		return
+	}
+	note := strings.TrimSpace(r.PostFormValue("note"))
+	if len(note) > 500 {
+		s.message(w, r, http.StatusBadRequest, "That note is too long", "Keep the note to 500 characters or fewer.")
+		return
+	}
+	ctx := r.Context()
+	var eco, name, version, requester string
+	err = s.db.QueryRowContext(ctx, `UPDATE requests SET status='denied', decided_by=?, decided_at=?, note=? WHERE id=? AND status='pending'
+		RETURNING eco, name, version, requester`, actorOf(r), s.now().Unix(), note, id).Scan(&eco, &name, &version, &requester)
+	if errors.Is(err, sql.ErrNoRows) {
+		s.message(w, r, http.StatusConflict, "This request was already decided", "Another admin may have just reviewed it. Check the list of requests.")
+		return
+	}
+	if err != nil {
+		s.serverError(w, r, err)
+		return
+	}
+	s.logEvent(ctx, event{Actor: actorOf(r), IP: s.clientIP(r), Eco: eco, Name: name, Version: version, Action: "request", Rule: "denied", Detail: "requested by " + requester + ". " + note})
+	noticeRedirect(w, r, "/requests", "request-denied")
+}
+
+// --- Access tokens
+
+type tokenRow struct {
+	ID                             int64
+	Name, Owner                    string
+	Publish                        bool
+	CreatedAt, LastUsed, ExpiresAt time.Time
+}
+
+func (s *Server) tokenList(ctx context.Context, p principal) ([]tokenRow, error) {
+	q := `SELECT id, name, owner, publish, created_at, coalesce(last_used,0), coalesce(expires_at,0) FROM tokens`
+	args := []any{}
+	if !p.Admin {
+		q += ` WHERE owner=?`
+		args = append(args, p.Actor)
+	}
+	rows, err := s.db.QueryContext(ctx, q+` ORDER BY id DESC LIMIT 200`, args...)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var out []tokenRow
+	for rows.Next() {
+		var t tokenRow
+		var created, used, exp int64
+		if err := rows.Scan(&t.ID, &t.Name, &t.Owner, &t.Publish, &created, &used, &exp); err != nil {
+			return nil, err
+		}
+		t.CreatedAt = time.Unix(created, 0)
+		if used > 0 {
+			t.LastUsed = time.Unix(used, 0)
+		}
+		if exp > 0 {
+			t.ExpiresAt = time.Unix(exp, 0)
+		}
+		out = append(out, t)
+	}
+	return out, rows.Err()
+}
+
+func (s *Server) renderTokens(w http.ResponseWriter, r *http.Request, created string) {
+	list, err := s.tokenList(r.Context(), principalOf(r))
+	if err != nil {
+		s.serverError(w, r, err)
+		return
+	}
+	s.render(w, r, http.StatusOK, "tokens", "Access tokens", map[string]any{
+		"List": list, "Created": created, "Expiries": []struct {
+			Days  int
+			Label string
+		}{{90, "90 days"}, {30, "30 days"}, {365, "1 year"}, {0, "No expiry"}},
+	})
+}
+
+func (s *Server) uiTokens(w http.ResponseWriter, r *http.Request) { s.renderTokens(w, r, "") }
+
+func (s *Server) uiCreateToken(w http.ResponseWriter, r *http.Request) {
+	p := principalOf(r)
+	name := strings.TrimSpace(r.PostFormValue("name"))
+	if name == "" || len(name) > 60 {
+		s.message(w, r, http.StatusBadRequest, "Name your token", "Use up to 60 characters, such as “laptop” or “ci”, so the audit log shows where a download came from.")
+		return
+	}
+	publish := r.PostFormValue("publish") == "on"
+	if publish && !p.Admin {
+		s.message(w, r, http.StatusForbidden, "Admin access required", "Only admins can create tokens with publish access. Ask an admin to create one.")
+		return
+	}
+	days, err := strconv.Atoi(r.PostFormValue("expires_days"))
+	if err != nil || days < 0 || days > 365 {
+		s.message(w, r, http.StatusBadRequest, "That token wasn't created", "Choose one of the offered expiry options.")
+		return
+	}
+	plain, err := s.createToken(r.Context(), p.Actor, name, publish, time.Duration(days)*24*time.Hour)
+	if err != nil {
+		s.serverError(w, r, err)
+		return
+	}
+	s.logEvent(r.Context(), event{Actor: p.Actor, IP: s.clientIP(r), Action: "token", Rule: "created", Detail: fmt.Sprintf("created token %q (publish access: %t)", name, publish)})
+	// Rendered directly, not redirected, so the secret never appears in a URL. It's shown once.
+	s.renderTokens(w, r, plain)
+}
+
+func (s *Server) uiRevokeToken(w http.ResponseWriter, r *http.Request) {
+	id, err := strconv.ParseInt(r.PathValue("id"), 10, 64)
+	if err != nil {
+		http.NotFound(w, r)
+		return
+	}
+	p := principalOf(r)
+	q, args := `DELETE FROM tokens WHERE id=? RETURNING name`, []any{id}
+	if !p.Admin {
+		q, args = `DELETE FROM tokens WHERE id=? AND owner=? RETURNING name`, []any{id, p.Actor}
+	}
+	var name string
+	err = s.db.QueryRowContext(r.Context(), q, args...).Scan(&name)
+	if errors.Is(err, sql.ErrNoRows) {
+		http.NotFound(w, r)
+		return
+	}
+	if err != nil {
+		s.serverError(w, r, err)
+		return
+	}
+	s.logEvent(r.Context(), event{Actor: p.Actor, IP: s.clientIP(r), Action: "token", Rule: "revoked", Detail: fmt.Sprintf("revoked token %q", name)})
+	noticeRedirect(w, r, "/tokens", "token-revoked")
+}
+
+// --- Settings
+
+type quarantineRule struct {
+	Eco, Name, Actor string
+	Window           time.Duration
+	UpdatedAt        time.Time
+}
+
+func (s *Server) uiSettings(w http.ResponseWriter, r *http.Request) {
+	ctx := r.Context()
+	rows, err := s.db.QueryContext(ctx, `SELECT eco, name, seconds, actor, updated_at FROM quarantine ORDER BY eco, name`)
+	if err != nil {
+		s.serverError(w, r, err)
+		return
+	}
+	defer rows.Close()
+	registry := map[string]*quarantineRule{}
+	var packages []quarantineRule
+	for rows.Next() {
+		var q quarantineRule
+		var secs, ts int64
+		if err := rows.Scan(&q.Eco, &q.Name, &secs, &q.Actor, &ts); err != nil {
+			s.serverError(w, r, err)
+			return
+		}
+		q.Window = time.Duration(secs) * time.Second
+		q.UpdatedAt = time.Unix(ts, 0)
+		if q.Name == "" {
+			c := q
+			registry[q.Eco] = &c
+		} else {
+			packages = append(packages, q)
+		}
+	}
+	type regView struct {
+		Eco    string
+		Window time.Duration
+		Rule   *quarantineRule
+		Value  int
+		Hours  bool
+	}
+	var regs []regView
+	for _, eco := range []string{"npm", "pypi"} {
+		v := regView{Eco: eco, Window: s.cfg.Quarantine, Rule: registry[eco]}
+		if v.Rule != nil {
+			v.Window = v.Rule.Window
+		}
+		if v.Window%(24*time.Hour) == 0 {
+			v.Value = int(v.Window / (24 * time.Hour))
+		} else {
+			v.Value, v.Hours = int(v.Window/time.Hour), true
+		}
+		regs = append(regs, v)
+	}
+	s.render(w, r, http.StatusOK, "settings", "Settings", map[string]any{
+		"Registries": regs, "Packages": packages, "Default": s.cfg.Quarantine,
+		"Reserved": s.cfg.Reserved, "SSO": s.cfg.OIDCIssuer != "", "Issuer": s.cfg.OIDCIssuer,
+		"Webhook": s.cfg.WebhookURL != "", "Metrics": s.cfg.MetricsToken != "", "Anonymous": s.cfg.AllowAnonymous,
+		"AdminToken": s.cfg.AdminToken != "", "PublicURL": s.cfg.PublicURL,
+	})
+}
+
+func (s *Server) uiSetQuarantine(w http.ResponseWriter, r *http.Request) {
+	eco := r.PostFormValue("eco")
+	name := normalizeForEco(eco, strings.TrimSpace(r.PostFormValue("name")))
+	if ecoLabel(eco) == "" || (name != "" && !validName(eco, name)) {
+		s.message(w, r, http.StatusBadRequest, "That setting wasn't saved", "The registry or package name isn't valid.")
+		return
+	}
+	value, err := strconv.Atoi(r.PostFormValue("value"))
+	unit := time.Hour
+	if r.PostFormValue("unit") == "days" {
+		unit = 24 * time.Hour
+	}
+	window := time.Duration(value) * unit
+	if err != nil || value < 0 || window > maxQuarantine {
+		s.message(w, r, http.StatusBadRequest, "That setting wasn't saved", "Enter a whole number from 0 up to 365 days. Use 0 for no quarantine.")
+		return
+	}
+	ctx := r.Context()
+	_, err = s.db.ExecContext(ctx,
+		`INSERT INTO quarantine (eco, name, seconds, actor, updated_at) VALUES (?,?,?,?,?)
+		 ON CONFLICT (eco, name) DO UPDATE SET seconds=excluded.seconds, actor=excluded.actor, updated_at=excluded.updated_at`,
+		eco, name, int64(window/time.Second), actorOf(r), s.now().Unix())
+	if err != nil {
+		s.serverError(w, r, err)
+		return
+	}
+	scope := "all " + ecoLabel(eco) + " packages"
+	if name != "" {
+		scope = name
+	}
+	s.logEvent(ctx, event{Actor: actorOf(r), IP: s.clientIP(r), Eco: eco, Name: name, Action: "setting", Rule: "quarantine",
+		Detail: "quarantine for " + scope + " set to " + quarantineLabel(window)})
+	back := "/settings"
+	if r.PostFormValue("back") == "package" && name != "" {
+		back = "/packages/" + eco + "/" + name
+	}
+	noticeRedirect(w, r, back, "quarantine-saved")
+}
+
+func (s *Server) uiDeleteQuarantine(w http.ResponseWriter, r *http.Request) {
+	eco, name := r.PostFormValue("eco"), normalizeForEco(r.PostFormValue("eco"), r.PostFormValue("name"))
+	if ecoLabel(eco) == "" {
+		s.message(w, r, http.StatusBadRequest, "That rule wasn't removed", "The registry isn't valid.")
+		return
+	}
+	if _, err := s.db.ExecContext(r.Context(), `DELETE FROM quarantine WHERE eco=? AND name=?`, eco, name); err != nil {
+		s.serverError(w, r, err)
+		return
+	}
+	s.logEvent(r.Context(), event{Actor: actorOf(r), IP: s.clientIP(r), Eco: eco, Name: name, Action: "setting", Rule: "quarantine", Detail: "quarantine rule removed"})
+	back := "/settings"
+	if r.PostFormValue("back") == "package" && name != "" {
+		back = "/packages/" + eco + "/" + name
+	}
+	noticeRedirect(w, r, back, "quarantine-removed")
+}
+
+// --- Connect
+
+func (s *Server) uiConnect(w http.ResponseWriter, r *http.Request) {
+	u, err := url.Parse(s.cfg.PublicURL)
+	if err != nil {
+		s.serverError(w, r, err)
+		return
+	}
+	s.render(w, r, http.StatusOK, "connect", "Connect", map[string]any{
+		"URL": s.cfg.PublicURL, "Host": u.Host, "TokensRequired": !s.cfg.AllowAnonymous,
+		"Insecure": u.Scheme == "http", "HostName": u.Hostname(), "Reserved": s.cfg.Reserved,
+	})
 }

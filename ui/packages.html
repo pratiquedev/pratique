@@ -1,20 +1,25 @@
 {{define "content"}}{{with .Data}}
-<h1>Packages</h1>
-<form class="search" action="/packages" method="get" role="search">
-  <label for="q">Package name</label>
-  <div class="row">
-    <input id="q" name="q" value="{{.Q}}" autocomplete="off" spellcheck="false">
-    <label class="sr" for="eco">Registry</label>
+<header class="page-head">
+  <div><h1>Packages</h1><p class="page-sub">Everything requested through Pratique, plus your private packages.</p></div>
+</header>
+
+<form class="toolbar" action="/packages" method="get" role="search">
+  <div class="field field-grow">
+    <label for="q">Package name</label>
+    <input id="q" name="q" value="{{.Q}}" autocomplete="off" spellcheck="false" placeholder="lodash">
+  </div>
+  <div class="field">
+    <label for="eco">Registry</label>
     <select id="eco" name="eco">
       <option value="npm" {{if eq .Eco "npm"}}selected{{end}}>npm</option>
       <option value="pypi" {{if eq .Eco "pypi"}}selected{{end}}>Python</option>
     </select>
-    <button type="submit">Search</button>
   </div>
+  <button type="submit" class="button">Search</button>
 </form>
 
 {{if .CanLookup}}
-<p><a href="{{pkgpath .Eco .LookupName}}">Check {{.LookupName}} on {{ecoLabel .Eco}}</a> to see which versions Pratique would clear.</p>
+<p class="callout">Nobody has requested this yet. <a href="{{pkgpath .Eco .LookupName}}">Check {{.LookupName}} on {{ecoLabel .Eco}}</a> to see which versions would be cleared.</p>
 {{end}}
 
 {{if .List}}
@@ -23,18 +28,18 @@
   <tbody>
   {{range .List}}
     <tr>
-      <td class="pkg"><a href="{{pkgpath .Eco .Name}}">{{.Name}}</a></td>
+      <td class="cell-pkg"><a class="code" href="{{pkgpath .Eco .Name}}">{{.Name}}</a>{{if .Private}} <span class="tag">Private</span>{{end}}</td>
       <td>{{ecoLabel .Eco}}</td>
       <td class="num">{{.Cleared}}</td>
       <td class="num">{{.Blocked}}</td>
-      <td class="when" title="{{absolute .FetchedAt}}">{{ago .FetchedAt}}</td>
+      <td class="nowrap muted" title="{{absolute .SeenAt}}">{{ago .SeenAt}}</td>
     </tr>
   {{end}}
   </tbody>
 </table></div>
 {{else if .Q}}
-<p class="empty">No client has requested a package matching “{{.Q}}”.</p>
+<p class="empty panel">No client has requested a package matching “{{.Q}}”.</p>
 {{else}}
-<p class="empty">Packages appear here after a client requests them. <a href="/connect">Connect npm, pip or uv</a> to start.</p>
+<p class="empty panel">Packages appear here after a client requests them. <a href="/connect">Connect npm, pip or uv</a> to start.</p>
 {{end}}
 {{end}}{{end}}

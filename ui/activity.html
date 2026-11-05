@@ -1,13 +1,15 @@
 {{define "content"}}{{with .Data}}
 {{$cur := .Filter}}
-<h1>Activity</h1>
-<nav class="filters" aria-label="Filter activity">
+<header class="page-head">
+  <div><h1>Activity</h1><p class="page-sub">The audit log of every decision and admin change.</p></div>
+</header>
+<nav class="tabs" aria-label="Filter activity">
   {{range .Filters}}<a href="/activity{{if .Value}}?status={{.Value}}{{end}}" {{if eq $cur .Value}}aria-current="true"{{end}}>{{.Label}}</a>{{end}}
 </nav>
 {{if .Events}}
   {{template "eventrows" .Events}}
-  {{if .Next}}<p><a href="/activity?{{if .Filter}}status={{.Filter}}&amp;{{end}}before={{.Next}}">Show older activity</a></p>{{end}}
+  {{if .Next}}<p class="pager"><a class="button" href="/activity?{{if .Filter}}status={{.Filter}}&amp;{{end}}before={{.Next}}">Show older activity</a></p>{{end}}
 {{else}}
-  <p class="empty">Nothing matches this filter yet.</p>
+  <p class="empty panel">Nothing matches this filter yet.</p>
 {{end}}
 {{end}}{{end}}

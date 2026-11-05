@@ -1,0 +1,59 @@
+{{define "content"}}{{with .Data}}
+{{$admin := $.User.Admin}}{{$expiries := .Expiries}}
+<header class="page-head">
+  <div><h1>Exception requests</h1><p class="page-sub">Requests to allow a version that's held or refused. To make one, open the package and choose the version.</p></div>
+</header>
+
+<section class="section section-first">
+  <div class="section-head"><h2>Waiting for a decision</h2></div>
+  {{if .Pending}}
+  <ul class="cards">
+    {{range .Pending}}
+    <li class="card">
+      <div class="card-head">
+        <div><a class="code" href="{{pkgpath .Eco .Name}}">{{.Name}}</a> <span class="code muted">{{.Version}}</span> <span class="muted small">{{ecoLabel .Eco}}</span></div>
+        <span class="muted small nowrap" title="{{absolute .CreatedAt}}">{{ago .CreatedAt}}</span>
+      </div>
+      <p class="card-body">{{.Reason}}</p>
+      <p class="muted small">Requested by {{.Requester}}</p>
+      {{with .MalwareWarning}}<p class="form-error">{{.}}</p>{{end}}
+      {{if $admin}}
+      <div class="decide">
+        <form action="/requests/{{.ID}}/approve" method="post" class="inline-form">
+          <div class="field"><label for="exp-{{.ID}}">Allow for</label><select id="exp-{{.ID}}" name="expires_days">{{range $expiries}}<option value="{{.Days}}">{{.Label}}</option>{{end}}</select></div>
+          <button type="submit" class="button button-primary">Approve</button>
+        </form>
+        <form action="/requests/{{.ID}}/deny" method="post" class="inline-form">
+          <div class="field field-grow"><label for="note-{{.ID}}">Note for the requester (optional)</label><input id="note-{{.ID}}" name="note" maxlength="500"></div>
+          <button type="submit" class="button">Deny</button>
+        </form>
+      </div>
+      {{end}}
+    </li>
+    {{end}}
+  </ul>
+  {{else}}
+  <p class="empty panel">Nothing is waiting. New requests also go to your alert webhook, if you've set one.</p>
+  {{end}}
+</section>
+
+{{if .Decided}}
+<section class="section">
+  <div class="section-head"><h2>Decided</h2></div>
+  <div class="table-wrap"><table>
+    <thead><tr><th scope="col">Decision</th><th scope="col">Package</th><th scope="col">Reason</th><th scope="col">Requested by</th><th scope="col">Decided</th></tr></thead>
+    <tbody>
+    {{range .Decided}}
+      <tr>
+        <td class="nowrap">{{if eq .Status "approved"}}<span class="pill pill-cleared"><span class="dot" aria-hidden="true"></span>Approved</span>{{else}}<span class="pill pill-neutral"><span class="dot" aria-hidden="true"></span>Denied</span>{{end}}</td>
+        <td class="cell-pkg"><a class="code" href="{{pkgpath .Eco .Name}}">{{.Name}}</a> <span class="code muted">{{.Version}}</span></td>
+        <td class="cell-why">{{.Reason}}{{with .Note}}<div class="muted small">Note: {{.}}</div>{{end}}</td>
+        <td class="cell-who">{{.Requester}}</td>
+        <td class="cell-who">{{.DecidedBy}}<div class="muted small" title="{{absolute .DecidedAt}}">{{ago .DecidedAt}}{{if not .ExpiresAt.IsZero}}, expires {{ago .ExpiresAt}}{{end}}</div></td>
+      </tr>
+    {{end}}
+    </tbody>
+  </table></div>
+</section>
+{{end}}
+{{end}}{{end}}

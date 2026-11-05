@@ -1,0 +1,48 @@
+{{define "content"}}{{with .Data}}
+{{$admin := $.User.Admin}}{{$me := $.User.Actor}}
+<header class="page-head">
+  <div><h1>Access tokens</h1><p class="page-sub">Tokens let npm, pip, uv and CI use Pratique, and show who pulled each package in the audit log.</p></div>
+</header>
+
+{{with .Created}}
+<section class="token-created" role="status">
+  <h2>Copy your token now</h2>
+  <p>This is the only time it's shown.</p>
+  <pre><code>{{.}}</code></pre>
+  <p><a href="/connect">See how to configure your tools</a></p>
+</section>
+{{end}}
+
+<section class="panel">
+  <div class="panel-head"><h2>Create a token</h2></div>
+  <form action="/tokens" method="post" class="inline-form">
+    <div class="field field-grow"><label for="name">Name</label><input id="name" name="name" required maxlength="60" placeholder="laptop"></div>
+    <div class="field"><label for="exp">Expires</label><select id="exp" name="expires_days">{{range .Expiries}}<option value="{{.Days}}">{{.Label}}</option>{{end}}</select></div>
+    {{if $admin}}<label class="check"><input type="checkbox" name="publish"> Can publish private packages</label>{{end}}
+    <button type="submit" class="button button-primary">Create token</button>
+  </form>
+</section>
+
+<section class="section">
+  <div class="section-head"><h2>{{if $admin}}All tokens{{else}}Your tokens{{end}}</h2></div>
+  {{if .List}}
+  <div class="table-wrap"><table>
+    <thead><tr><th scope="col">Name</th><th scope="col">Owner</th><th scope="col">Access</th><th scope="col">Last used</th><th scope="col">Expires</th><th scope="col"><span class="sr">Actions</span></th></tr></thead>
+    <tbody>
+    {{range .List}}
+      <tr>
+        <td>{{.Name}}</td>
+        <td class="cell-who">{{.Owner}}</td>
+        <td>{{if .Publish}}<span class="tag">Read and publish</span>{{else}}Read{{end}}</td>
+        <td class="nowrap muted">{{if .LastUsed.IsZero}}Never{{else}}<span title="{{absolute .LastUsed}}">{{ago .LastUsed}}</span>{{end}}</td>
+        <td class="nowrap muted">{{if .ExpiresAt.IsZero}}Never{{else}}<span title="{{absolute .ExpiresAt}}">{{ago .ExpiresAt}}</span>{{end}}</td>
+        <td class="cell-actions"><form action="/tokens/{{.ID}}/revoke" method="post"><button type="submit" class="button button-small">Revoke<span class="sr"> {{.Name}}</span></button></form></td>
+      </tr>
+    {{end}}
+    </tbody>
+  </table></div>
+  {{else}}
+  <p class="empty panel">No tokens yet. Create one above to connect your tools.</p>
+  {{end}}
+</section>
+{{end}}{{end}}

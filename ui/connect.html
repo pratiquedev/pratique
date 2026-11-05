@@ -1,34 +1,59 @@
 {{define "content"}}{{with .Data}}
-<h1>Connect your tools</h1>
-<p class="lede">Point each tool at Pratique. Then block direct access to public registries, because a proxy only protects clients that can't go around it.</p>
+<header class="page-head">
+  <div><h1>Connect</h1><p class="page-sub">Point your tools at Pratique, then block direct access to public registries.{{if .TokensRequired}} You'll need an <a href="/tokens">access token</a>.{{end}}</p></div>
+</header>
 
-<section class="snippet">
+{{if .Insecure}}
+<p class="callout callout-warn">This server uses plain HTTP. Put it behind TLS before anyone uses it over a network.</p>
+{{end}}
+
+<div class="snippets">
+<section class="panel">
   <h2>npm</h2>
-  <p>Add this to <code>.npmrc</code> in your project or home directory:</p>
+  <p class="muted">Add this to <code>.npmrc</code> in your project or home directory:</p>
 <pre><code>registry={{.URL}}/npm/{{if .TokensRequired}}
 //{{.Host}}/npm/:_authToken=YOUR_TOKEN{{end}}</code></pre>
 </section>
 
-<section class="snippet">
+<section class="panel">
   <h2>pip</h2>
-  <p>Add this to <code>pip.conf</code>:</p>
+  <p class="muted">Add this to <code>pip.conf</code>:</p>
 <pre><code>[global]
 index-url = {{.URL}}/pypi/simple/{{if .Insecure}}
 trusted-host = {{.HostName}}{{end}}</code></pre>
-  {{if .TokensRequired}}<p class="sub">Put your token in the URL as the password, for example <code>https://ci:YOUR_TOKEN@{{.Host}}/pypi/simple/</code>.</p>{{end}}
+  {{if .TokensRequired}}<p class="muted small">Put your token in the URL as the password: <code>https://token:YOUR_TOKEN@{{.Host}}/pypi/simple/</code></p>{{end}}
 </section>
 
-<section class="snippet">
+<section class="panel">
   <h2>uv</h2>
-  <p>Add this to <code>pyproject.toml</code>:</p>
+  <p class="muted">Add this to <code>pyproject.toml</code>:</p>
 <pre><code>[[tool.uv.index]]
 name = "pratique"
 url = "{{.URL}}/pypi/simple/"
 default = true</code></pre>
-  {{if .TokensRequired}}<p class="sub">Set <code>UV_INDEX_PRATIQUE_USERNAME</code> and <code>UV_INDEX_PRATIQUE_PASSWORD</code>, with your token as the password.</p>{{end}}
+  {{if .TokensRequired}}<p class="muted small">Set <code>UV_INDEX_PRATIQUE_USERNAME=token</code> and <code>UV_INDEX_PRATIQUE_PASSWORD=YOUR_TOKEN</code>.</p>{{end}}
 </section>
 
-{{if .Insecure}}
-<p class="alert">This server uses plain HTTP. Put it behind TLS before anyone uses it over a network.</p>
-{{end}}
+<section class="panel">
+  <h2>Publish private packages</h2>
+  {{if .Reserved}}
+  <p class="muted">Package names must match a reserved pattern (<code>{{join .Reserved ", "}}</code>), and the token needs publish access.</p>
+<pre><code>npm publish --registry={{.URL}}/npm/
+uv publish --publish-url {{.URL}}/pypi/legacy/ --token YOUR_TOKEN</code></pre>
+  {{else}}
+  <p class="muted">Set <code>PRATIQUE_RESERVED</code> to your internal name patterns, such as <code>@acme/*,acme-*</code>, to turn on publishing. A private package can never shadow a public one.</p>
+  {{end}}
+</section>
+</div>
+
+<section class="panel section">
+  <h2>Enforce it</h2>
+  <p class="muted">A proxy only protects clients that can't go around it. Block these hosts from CI and, where you can, from developer machines:</p>
+<pre><code>registry.npmjs.org
+registry.yarnpkg.com
+pypi.org
+files.pythonhosted.org</code></pre>
+  <p class="muted">Then make CI fail when a lockfile points anywhere else:</p>
+<pre><code>pratique lockcheck --registry {{.URL}}</code></pre>
+</section>
 {{end}}{{end}}

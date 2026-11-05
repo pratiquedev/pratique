@@ -55,13 +55,57 @@ CREATE TABLE IF NOT EXISTS incidents (
   UNIQUE (kind, eco, name, version));
 `
 
+// migrations run in order, once each, tracked by PRAGMA user_version. Never edit a shipped entry.
+var migrations = []string{schema, `
+ALTER TABLE overrides ADD COLUMN expires_at INTEGER;
+CREATE TABLE sessions (
+  hash TEXT PRIMARY KEY, email TEXT NOT NULL, expires_at INTEGER NOT NULL);
+CREATE TABLE tokens (
+  id INTEGER PRIMARY KEY, hash TEXT NOT NULL UNIQUE, name TEXT NOT NULL, owner TEXT NOT NULL,
+  publish INTEGER NOT NULL, created_at INTEGER NOT NULL, expires_at INTEGER, last_used INTEGER);
+CREATE TABLE quarantine (
+  eco TEXT NOT NULL, name TEXT NOT NULL, seconds INTEGER NOT NULL, actor TEXT NOT NULL,
+  updated_at INTEGER NOT NULL, PRIMARY KEY (eco, name));
+CREATE TABLE requests (
+  id INTEGER PRIMARY KEY, eco TEXT NOT NULL, name TEXT NOT NULL, version TEXT NOT NULL,
+  reason TEXT NOT NULL, requester TEXT NOT NULL, created_at INTEGER NOT NULL,
+  status TEXT NOT NULL, decided_by TEXT NOT NULL DEFAULT '', decided_at INTEGER,
+  note TEXT NOT NULL DEFAULT '', expires_at INTEGER);
+CREATE UNIQUE INDEX requests_one_pending ON requests (eco, name, version) WHERE status='pending';
+CREATE TABLE private_files (
+  eco TEXT NOT NULL, name TEXT NOT NULL, version TEXT NOT NULL, file TEXT NOT NULL,
+  sha256 TEXT NOT NULL, size INTEGER NOT NULL, meta BLOB NOT NULL, publisher TEXT NOT NULL,
+  published_at INTEGER NOT NULL, PRIMARY KEY (eco, name, file));
+CREATE UNIQUE INDEX private_npm_version ON private_files (name, version) WHERE eco='npm';
+CREATE TABLE private_tags (
+  name TEXT NOT NULL, tag TEXT NOT NULL, version TEXT NOT NULL, PRIMARY KEY (name, tag));
+`}
+
 func openDB(path string) (*sql.DB, error) {
 	db, err := sql.Open("sqlite", "file:"+path+"?_pragma=busy_timeout(10000)&_pragma=journal_mode(WAL)&_pragma=synchronous(NORMAL)")
 	if err != nil {
 		return nil, err
 	}
-	if _, err := db.Exec(schema); err != nil {
-		return nil, fmt.Errorf("creating schema: %w", err)
+	var version int
+	if err := db.QueryRow(`PRAGMA user_version`).Scan(&version); err != nil {
+		return nil, err
+	}
+	for i := version; i < len(migrations); i++ {
+		tx, err := db.Begin()
+		if err != nil {
+			return nil, err
+		}
+		if _, err := tx.Exec(migrations[i]); err != nil {
+			tx.Rollback()
+			return nil, fmt.Errorf("migration %d: %w", i+1, err)
+		}
+		if _, err := tx.Exec(fmt.Sprintf(`PRAGMA user_version = %d`, i+1)); err != nil {
+			tx.Rollback()
+			return nil, fmt.Errorf("migration %d: %w", i+1, err)
+		}
+		if err := tx.Commit(); err != nil {
+			return nil, fmt.Errorf("migration %d: %w", i+1, err)
+		}
 	}
 	return db, nil
 }
@@ -108,6 +152,7 @@ func (s *Server) openIncident(ctx context.Context, kind, eco, name, version, det
 	if n > 0 {
 		s.logEvent(ctx, event{Actor: "system", Eco: eco, Name: name, Version: version, Action: "incident", Rule: kind, Detail: detail})
 		slog.Warn("incident opened", "kind", kind, "eco", eco, "name", name, "version", version)
+		s.notify(fmt.Sprintf("Pratique incident: %s %s@%s", incidentTitle(kind), name, version), detail+"\n"+s.cfg.PublicURL+"/incidents")
 	}
 	return n > 0
 }
@@ -216,7 +261,7 @@ type artifactReq struct {
 // consult filtered metadata.
 func (s *Server) serveArtifact(w http.ResponseWriter, r *http.Request, a artifactReq) {
 	ctx := r.Context()
-	base := event{Actor: actorOf(r), IP: r.RemoteAddr, Eco: a.Eco, Name: a.Name, Version: a.Version, File: a.File}
+	base := event{Actor: actorOf(r), IP: s.clientIP(r), Eco: a.Eco, Name: a.Name, Version: a.Version, File: a.File}
 
 	pol, err := s.policyFor(ctx, a.Eco, a.Name)
 	if err != nil {
@@ -228,7 +273,7 @@ func (s *Server) serveArtifact(w http.ResponseWriter, r *http.Request, a artifac
 		e := base
 		e.Action, e.Rule, e.Detail = v.Status(), v.Rule, v.Reason
 		s.logEvent(ctx, e)
-		http.Error(w, fmt.Sprintf("pratique: %s %s@%s: %s", v.Status(), a.Name, a.Version, v.Reason), http.StatusForbidden)
+		http.Error(w, fmt.Sprintf("pratique: %s %s@%s: %s. %s", v.Status(), a.Name, a.Version, v.Reason, s.exceptionHint(a.Eco, a.Name)), http.StatusForbidden)
 		return
 	}
 	if a.Declared == "" {
@@ -264,21 +309,48 @@ func (s *Server) serveArtifact(w http.ResponseWriter, r *http.Request, a artifac
 		return
 	}
 
+	if !a.Sidecar {
+		e := base
+		e.Action, e.Rule, e.Detail = "cleared", v.Rule, "sha256:"+sum
+		s.logEvent(ctx, e)
+	}
+	s.serveBlob(w, r, sum)
+}
+
+func (s *Server) serveBlob(w http.ResponseWriter, r *http.Request, sum string) {
 	f, err := os.Open(s.blobPath(sum))
 	if err != nil {
 		s.unavailable(w, err)
 		return
 	}
 	defer f.Close()
-	if !a.Sidecar {
-		e := base
-		e.Action, e.Rule, e.Detail = "cleared", v.Rule, "sha256:"+sum
-		s.logEvent(ctx, e)
-	}
 	w.Header().Set("Content-Type", "application/octet-stream")
 	w.Header().Set("X-Content-Type-Options", "nosniff")
 	w.Header().Set("Cache-Control", "no-store")
 	http.ServeContent(w, r, "", time.Time{}, f)
+}
+
+// storeBlob writes content to the content-addressed store and returns its sha256 and size.
+func (s *Server) storeBlob(src io.Reader) (string, int64, error) {
+	tmp, err := os.CreateTemp(s.blobs, "incoming-*")
+	if err != nil {
+		return "", 0, err
+	}
+	defer os.Remove(tmp.Name())
+	defer tmp.Close()
+	h := sha256.New()
+	n, err := io.Copy(io.MultiWriter(tmp, h), src)
+	if err != nil {
+		return "", 0, err
+	}
+	if err := tmp.Close(); err != nil {
+		return "", 0, err
+	}
+	sum := hex.EncodeToString(h.Sum(nil))
+	if err := os.MkdirAll(filepath.Dir(s.blobPath(sum)), 0o700); err != nil {
+		return "", 0, err
+	}
+	return sum, n, os.Rename(tmp.Name(), s.blobPath(sum))
 }
 
 func (s *Server) refuse(w http.ResponseWriter, r *http.Request, e event, rule, reason string) {

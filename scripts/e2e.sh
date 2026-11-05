@@ -10,19 +10,29 @@ pids=()
 cleanup() { for p in "${pids[@]:-}"; do kill "$p" 2>/dev/null; done; rm -rf "$work"; }
 trap cleanup EXIT
 
+ADMIN=e2e-admin-token-0123456789
 fails=0
 pass() { echo "PASS  $1"; }
 fail() { echo "FAIL  $1"; [ -n "${2:-}" ] && echo "$2" | tail -5 | sed 's/^/      /'; fails=$((fails + 1)); }
 
 start() { # port quarantine
   PRATIQUE_LISTEN=127.0.0.1:$1 PRATIQUE_DATA=$work/data-$1 PRATIQUE_QUARANTINE=$2 \
-    PRATIQUE_ADMIN_TOKEN=e2e-admin-token ./pratique >"$work/server-$1.log" 2>&1 &
+    PRATIQUE_ADMIN_TOKEN=$ADMIN PRATIQUE_RESERVED='@pratique-e2e/*,pratique-e2e-*' ./pratique >"$work/server-$1.log" 2>&1 &
   pids+=($!)
   for _ in $(seq 50); do
     node -e "fetch('http://127.0.0.1:$1/healthz').then(r=>process.exit(r.ok?0:1)).catch(()=>process.exit(1))" && return
     sleep 0.2
   done
   echo "server on $1 did not start"; cat "$work/server-$1.log"; exit 1
+}
+
+# adm <base url> <path> <key=value>...: POST a form as the admin, and print the response body.
+adm() {
+  node -e "
+const [base, path, ...kv] = process.argv.slice(1);
+const body = new URLSearchParams(kv.map(p => { const i = p.indexOf('='); return [p.slice(0, i), p.slice(i + 1)]; }));
+fetch(base + path, {method: 'POST', body, redirect: 'manual', headers: {Authorization: 'Basic ' + btoa('x:$ADMIN')}})
+  .then(async r => { console.log(await r.text()); process.exit(r.status < 400 ? 0 : 1); });" "$@"
 }
 
 npmproj() { rm -rf "$work/$1"; mkdir -p "$work/$1"; cd "$work/$1"; npm init -y >/dev/null; }
@@ -98,6 +108,61 @@ back
 code=$(node -e "fetch('$HR/npm/lodash/-/lodash-$latest.tgz').then(r=>console.log(r.status))")
 if [ "$code" = 403 ]; then pass "direct tarball URL of held version returns 403"; else fail "direct tarball URL returns 403" "got $code"; fi
 
+# Setting a package's quarantine to 0 in the UI lets the held version straight through.
+adm "$HR" /settings/quarantine eco=npm name=lodash value=0 unit=days >/dev/null || fail "admin UI saves a quarantine rule"
+npmproj e2
+if out=$(npm --registry="$HR/npm/" --cache="$work/npm-cache-rule" --ignore-scripts --no-audit --no-fund install lodash 2>&1) && [ "$(installed lodash)" = "$latest" ]; then
+  pass "a per-package quarantine rule releases $latest"
+else
+  fail "a per-package quarantine rule releases $latest" "$out"
+fi
+back
+
+echo "--- npm audit and lockfiles"
+cd "$work/a"
+out=$(npm audit --registry="$R/npm/" --json 2>&1)
+if echo "$out" | grep -q '"vulnerabilities"' && ! echo "$out" | grep -qi "endpoint"; then pass "npm audit gets a real report through Pratique"; else fail "npm audit gets a real report" "$out"; fi
+back
+if out=$(./pratique lockcheck --registry "$R" "$work/a" 2>&1); then pass "lockcheck accepts a lockfile that uses Pratique"; else fail "lockcheck accepts a lockfile that uses Pratique" "$out"; fi
+if out=$(./pratique lockcheck --registry "$R" "$work/c" 2>&1); then fail "lockcheck fails a lockfile that points at npmjs.org" "$out"; elif echo "$out" | grep -q registry.npmjs.org; then pass "lockcheck fails a lockfile that points at npmjs.org"; else fail "lockcheck names the bad source" "$out"; fi
+
+echo "--- Private packages"
+TOKEN=$(adm "$R" /tokens name=e2e publish=on expires_days=30 | grep -oE 'prq_[0-9a-f]{48}' | head -1)
+if [ -n "$TOKEN" ]; then pass "admin UI creates a publish token"; else fail "admin UI creates a publish token"; fi
+READ=$(adm "$R" /tokens name=e2e-read expires_days=30 | grep -oE 'prq_[0-9a-f]{48}' | head -1)
+
+npmproj priv
+node -e "const p=require('./package.json');p.name='@pratique-e2e/lib';p.version='1.0.0';require('fs').writeFileSync('package.json',JSON.stringify(p))"
+echo "exports.ok = true" > index.js
+printf '//127.0.0.1:%s/npm/:_authToken=%s\n' "$P" "$TOKEN" > .npmrc
+if out=$(npm publish --registry="$R/npm/" --cache="$work/npm-cache-pub" 2>&1); then pass "npm publish works with a publish token"; else fail "npm publish works with a publish token" "$out"; fi
+if out=$(npm publish --registry="$R/npm/" --cache="$work/npm-cache-pub" 2>&1); then fail "npm refuses to republish a version" "$out"; elif echo "$out" | grep -q "cannot publish over"; then pass "npm refuses to republish a version, using Pratique's metadata"; else fail "republish refused for the right reason" "$out"; fi
+printf '//127.0.0.1:%s/npm/:_authToken=%s\n' "$P" "$READ" > .npmrc
+node -e "const p=require('./package.json');p.version='1.0.1';require('fs').writeFileSync('package.json',JSON.stringify(p))"
+if out=$(npm publish --registry="$R/npm/" --cache="$work/npm-cache-pub" 2>&1); then fail "a read token can't publish" "$out"; elif echo "$out" | grep -q E403; then pass "a read token can't publish (403)"; else fail "read token refused for the right reason" "$out"; fi
+back
+npmproj privuse
+if out=$($NPM install @pratique-e2e/lib 2>&1) && [ "$(installed @pratique-e2e/lib)" = 1.0.0 ]; then pass "npm installs the private package back"; else fail "npm installs the private package back" "$out"; fi
+back
+npmproj shadow
+node -e "const p=require('./package.json');p.name='lodash';p.version='99.0.0';require('fs').writeFileSync('package.json',JSON.stringify(p))"
+printf '//127.0.0.1:%s/npm/:_authToken=%s\n' "$P" "$TOKEN" > .npmrc
+if out=$(npm publish --registry="$R/npm/" --cache="$work/npm-cache-pub" 2>&1); then fail "a publish token can't shadow lodash" "$out"; elif echo "$out" | grep -q E403; then pass "a publish token can't shadow lodash (403)"; else fail "shadowing refused for the right reason" "$out"; fi
+back
+
+mkwheel() { # version
+  python3 -I -c "
+import sys, zipfile
+v = sys.argv[1]; d = 'pratique_e2e_core-%s.dist-info' % v
+with zipfile.ZipFile(sys.argv[2] + '/pratique_e2e_core-%s-py3-none-any.whl' % v, 'w') as z:
+    z.writestr('pratique_e2e_core.py', 'ok = True\\n')
+    z.writestr(d + '/METADATA', 'Metadata-Version: 2.1\\nName: pratique-e2e-core\\nVersion: %s\\n' % v)
+    z.writestr(d + '/WHEEL', 'Wheel-Version: 1.0\\nGenerator: e2e\\nRoot-Is-Purelib: true\\nTag: py3-none-any\\n')
+    z.writestr(d + '/RECORD', '')
+" "$1" "$work"
+}
+mkwheel 1.0.0; mkwheel 1.0.1
+
 echo "--- Python"
 export UV_CACHE_DIR=$work/uv-cache UV_NO_CONFIG=1
 uv venv -q --seed "$work/venv" || exit 1
@@ -105,9 +170,7 @@ if out=$(uv pip install -q --python "$work/venv/bin/python" --index-url "$R/pypi
 if out=$(env -u UV_CACHE_DIR "$work/venv/bin/python" -m pip install -q --no-cache-dir --index-url "$R/pypi/simple/" --trusted-host 127.0.0.1 "idna" "six" 2>&1) && "$work/venv/bin/python" -c "import six"; then pass "pip installs through the simple index"; else fail "pip installs" "$out"; fi
 # PyPI deletes malware outright, so no live malicious file exists to test against; unit tests cover
 # Python malware records. This proves a real client is refused on the same path, via the admin UI.
-node -e "
-const body=new URLSearchParams({eco:'pypi',name:'tomli',version:'*',action:'block',reason:'e2e check'});
-fetch('$R/overrides',{method:'POST',body,redirect:'manual',headers:{Authorization:'Basic '+btoa('x:e2e-admin-token')}}).then(r=>process.exit(r.status===303?0:1))" || fail "admin UI saves a block"
+adm "$R" /overrides eco=pypi name=tomli 'version=*' action=block "reason=e2e check" >/dev/null || fail "admin UI saves a block"
 if out=$(uv pip install -q --python "$work/venv/bin/python" --index-url "$R/pypi/simple/" --no-deps tomli 2>&1); then
   fail "uv is refused a package blocked in the UI" "$out"
 elif [ "$(sqlite3 "$work/data-$P/pratique.db" "SELECT count(*) FROM events WHERE action='refused' AND name='tomli'")" -gt 0 ]; then
@@ -115,6 +178,10 @@ elif [ "$(sqlite3 "$work/data-$P/pratique.db" "SELECT count(*) FROM events WHERE
 else
   fail "uv is refused a package blocked in the UI, for the right reason" "$out"
 fi
+
+if out=$(uv publish --publish-url "$R/pypi/legacy/" --token "$TOKEN" "$work/pratique_e2e_core-1.0.0-py3-none-any.whl" 2>&1); then pass "uv publish works with a publish token"; else fail "uv publish works with a publish token" "$out"; fi
+if out=$(uvx -q twine upload --non-interactive --repository-url "$R/pypi/legacy/" -u __token__ -p "$TOKEN" "$work/pratique_e2e_core-1.0.1-py3-none-any.whl" 2>&1); then pass "twine upload works with a publish token"; else fail "twine upload works with a publish token" "$out"; fi
+if out=$(uv pip install -q --python "$work/venv/bin/python" --index-url "$R/pypi/simple/" pratique-e2e-core 2>&1) && "$work/venv/bin/python" -c "import pratique_e2e_core, importlib.metadata as m; assert m.version('pratique-e2e-core') == '1.0.1'"; then pass "uv installs the newest private package back"; else fail "uv installs the private package back" "$out"; fi
 
 echo "--- Audit"
 db=$work/data-$P/pratique.db

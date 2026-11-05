@@ -145,13 +145,14 @@ func releaseNumbers(v string) ([]int, bool) {
 
 type override struct {
 	Eco, Name, Version, Action, Reason, Actor string
-	CreatedAt                                 time.Time
+	CreatedAt, ExpiresAt                      time.Time
 }
 
 type pkgPolicy struct {
-	s         *Server
-	mal       []malEntry
-	overrides map[string]override
+	s          *Server
+	quarantine time.Duration
+	mal        []malEntry
+	overrides  map[string]override
 }
 
 func (s *Server) reserved(name string) bool {
@@ -176,7 +177,11 @@ func (s *Server) policyFor(ctx context.Context, eco, name string) (*pkgPolicy, e
 	for _, o := range ov {
 		m[o.Version] = o
 	}
-	return &pkgPolicy{s: s, mal: mal, overrides: m}, nil
+	q, _, err := s.quarantineFor(ctx, eco, name)
+	if err != nil {
+		return nil, err
+	}
+	return &pkgPolicy{s: s, quarantine: q, mal: mal, overrides: m}, nil
 }
 
 // check applies the rule order documented in PLAN.md.
@@ -210,14 +215,40 @@ func (p *pkgPolicy) check(version string, published time.Time) verdict {
 	if published.IsZero() {
 		return verdict{Rule: "no-publish-time", Reason: "the registry gives no publish time, so its age cannot be verified"}
 	}
-	if until := published.Add(p.s.cfg.Quarantine); p.s.now().Before(until) {
+	if until := published.Add(p.quarantine); p.s.now().Before(until) {
 		return verdict{Rule: "quarantine", Until: until, Reason: "in quarantine until " + until.UTC().Format("2006-01-02 15:04 UTC")}
 	}
 	return verdict{OK: true, Rule: "age", Reason: "past the quarantine window with no malware reports"}
 }
 
+const maxQuarantine = 365 * 24 * time.Hour
+
+// quarantineFor returns the window for a package and where it came from: a rule for that package,
+// a rule for its registry, or the server default.
+func (s *Server) quarantineFor(ctx context.Context, eco, name string) (time.Duration, string, error) {
+	var secs int64
+	var rule string
+	err := s.db.QueryRowContext(ctx,
+		`SELECT seconds, name FROM quarantine WHERE eco=? AND name IN (?, '') ORDER BY name DESC LIMIT 1`, eco, name).Scan(&secs, &rule)
+	switch {
+	case errors.Is(err, sql.ErrNoRows):
+		return s.cfg.Quarantine, "default", nil
+	case err != nil:
+		return 0, "", err
+	case rule == "":
+		return time.Duration(secs) * time.Second, "registry", nil
+	}
+	return time.Duration(secs) * time.Second, "package", nil
+}
+
+// exceptionHint tells a blocked developer where to ask for an exception.
+func (s *Server) exceptionHint(eco, name string) string {
+	return "To request an exception, open " + s.cfg.PublicURL + "/packages/" + eco + "/" + name
+}
+
 func (s *Server) overridesFor(ctx context.Context, eco, name string) ([]override, error) {
-	rows, err := s.db.QueryContext(ctx, `SELECT version, action, reason, actor, created_at FROM overrides WHERE eco=? AND name=? ORDER BY created_at DESC`, eco, name)
+	rows, err := s.db.QueryContext(ctx, `SELECT version, action, reason, actor, created_at, coalesce(expires_at, 0) FROM overrides
+		 WHERE eco=? AND name=? AND (expires_at IS NULL OR expires_at>?) ORDER BY created_at DESC`, eco, name, s.now().Unix())
 	if err != nil {
 		return nil, err
 	}
@@ -225,11 +256,14 @@ func (s *Server) overridesFor(ctx context.Context, eco, name string) ([]override
 	var out []override
 	for rows.Next() {
 		o := override{Eco: eco, Name: name}
-		var ts int64
-		if err := rows.Scan(&o.Version, &o.Action, &o.Reason, &o.Actor, &ts); err != nil {
+		var ts, exp int64
+		if err := rows.Scan(&o.Version, &o.Action, &o.Reason, &o.Actor, &ts, &exp); err != nil {
 			return nil, err
 		}
 		o.CreatedAt = time.Unix(ts, 0)
+		if exp > 0 {
+			o.ExpiresAt = time.Unix(exp, 0)
+		}
 		out = append(out, o)
 	}
 	return out, rows.Err()

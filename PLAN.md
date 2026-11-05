@@ -43,33 +43,35 @@ browser ─────────▶ UI ───overrides───┘◀─�
 
 - **Storage:** SQLite (WAL) for state and content-addressed files on disk for artifacts.
 - **Network:** upstream hosts are fixed by config, so metadata can't send Pratique elsewhere.
-- **Auth:** static client tokens and an admin token. Listening on a non-loopback address without
-  client tokens is refused at startup.
+- **Auth:** OIDC sessions for people, hashed personal tokens for package clients, and an optional
+  admin token for break-glass and scripts. Anonymous package access exists only on loopback.
 - **UI:** server-rendered and works without JS, under a strict CSP.
+- **Private packages:** publishing requires a reserved name, so a publish token can't shadow a
+  public package. Published names are never looked up upstream.
 
 ## Milestones
 
-### M1: Proxy and quarantine (current)
+### M1: Proxy and quarantine (done)
 - [x] npm: full and abbreviated metadata, scoped packages, tarballs, `latest` repointing
 - [x] Python: PEP 503 HTML, PEP 691 JSON, PEP 658 metadata files, per-file quarantine
 - [x] Policy rules above, with OSV malware data
 - [x] Hash verification, first-seen pinning and a hash-change incident
 - [x] Hourly recheck of cached packages, with a list of who pulled them
-- [x] Audit log and overrides
-- [x] Web UI: overview, packages, decisions, log, incidents and client setup
-- [x] Tests, plus an end-to-end check with real `npm` and `uv`
+- [x] Audit log, overrides and web UI
+- [x] Tests, plus an end-to-end check with real `npm`, `pip` and `uv`
 
-**Done when:** real clients install through Pratique, a held `latest` resolves to an older
-version, and a pinned download of a held version is refused.
-
-### M2: Team-ready
-- [ ] OIDC SSO with admin and viewer roles
-- [ ] Exception requests: developer asks, admin approves, optional expiry
-- [ ] Private package hosting (`npm publish`, `twine upload`), which also serves reserved names
-- [ ] npm audit endpoint and gzip on metadata
-- [ ] Bypass checks: lockfile scanner for CI and egress-blocking recipes
-- [ ] Docker image, health checks, Prometheus metrics and backups
-- [ ] Slack or webhook alerts for incidents
+### M2: Team-ready (current)
+- [x] Quarantine windows per registry and per package, set in the UI
+- [x] OIDC SSO with admin and viewer roles, sessions and personal access tokens
+- [x] Exception requests: developer asks, admin approves, optional expiry
+- [x] Private package hosting (`npm publish`, `uv publish`, `twine upload`) for reserved names
+- [x] npm audit forwarding that never sends private names upstream, and gzip on metadata
+- [x] Bypass checks: `pratique lockcheck` for CI, and egress-blocking recipes
+- [x] Docker image, health checks, Prometheus metrics and backups
+- [x] Slack and webhook alerts for incidents and requests
+- [ ] Verify the Docker image builds and runs (needs a machine with Docker running)
+- [ ] Verify SSO against a real identity provider (tested so far against a real OIDC flow with a
+      fake issuer)
 
 **Done when:** a team of 20 can use it through SSO, and CI fails if a lockfile points elsewhere.
 
@@ -97,7 +99,11 @@ version, and a pinned download of a held version is refused.
   numeric release. Anything ambiguous, such as a prerelease at a range boundary, gets blocked.
 - OSV only knows about reported malware, so an attack that outlasts the quarantine gets through.
 - A proxy protects only those who can't bypass it, so egress blocking is required for real
-  enforcement (M2).
+  enforcement. See [docs/OPERATIONS.md](docs/OPERATIONS.md).
+- Removing a person from the SSO allow list doesn't revoke their access tokens yet.
+- SSO roles come from an email list, not identity provider groups.
+- Webhook retries are held in memory, so an alert can be lost on restart. Incidents themselves are
+  stored.
 - GitHub Actions, IDE extensions and container images are not covered.
 - Python versions are matched from filenames with light normalization, so an unusual PEP 440
   spelling could miss an OSV entry until M3.
