@@ -673,3 +673,122 @@ teams:
 		}
 	}
 }
+
+func TestExceptionOwnersAndReminders(t *testing.T) {
+	w := newWorld(t)
+	got := w.webhookCapture()
+	w.addNPMSpec("kept", []npmSpec{{Version: "1.0.0", Time: days(1), Publisher: "a"}})
+	admin := w.adminBrowser()
+	allow := func(days, owner string) {
+		t.Helper()
+		form := url.Values{"eco": {"npm"}, "name": {"kept"}, "version": {"1.0.0"}, "action": {"allow"}, "reason": {"<!channel> secret reason"}, "expires_days": {days}}
+		if owner != "" {
+			form.Set("owner", owner)
+		}
+		w.form(admin, "/overrides", form)
+	}
+
+	// Plenty of time left: no section, no alert.
+	allow("30", "ops@example.com")
+	if err := w.s.remindExpiringExceptions(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	_, page := w.page(admin, "/exceptions")
+	if strings.Contains(page, "Ending this week") || !strings.Contains(page, "ops@example.com") {
+		t.Fatal("30 days out, it's only listed with its owner")
+	}
+
+	// Under a week left: it's flagged in the UI, and the channel hears about it once.
+	allow("7", "ops@example.com")
+	if err := w.s.remindExpiringExceptions(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	select {
+	case m := <-got:
+		t.Fatalf("a new short exception shouldn't raise an alarm: %s", m)
+	case <-time.After(200 * time.Millisecond):
+	}
+	w.advance(4 * 24 * time.Hour)
+	if err := w.s.remindExpiringExceptions(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	select {
+	case m := <-got:
+		if !strings.Contains(m, "kept 1.0.0") || !strings.Contains(m, "ops@example.com") || strings.Contains(m, "secret reason") || strings.Contains(m, "channel") {
+			t.Fatalf("message: %s", m)
+		}
+	case <-time.After(5 * time.Second):
+		t.Fatal("no reminder")
+	}
+	if err := w.s.remindExpiringExceptions(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	select {
+	case m := <-got:
+		t.Fatalf("reminded twice: %s", m)
+	case <-time.After(200 * time.Millisecond):
+	}
+	admin = w.adminBrowser()
+	_, page = w.page(admin, "/exceptions")
+	if !strings.Contains(page, "Ending this week") {
+		t.Fatal("it should be flagged")
+	}
+	if _, overview := w.page(admin, "/"); !strings.Contains(overview, "1 exception ending this week") {
+		t.Fatal("the overview should say so")
+	}
+
+	// Renewing moves it on, hands it over, and rearms the reminder.
+	renew := url.Values{"eco": {"npm"}, "name": {"kept"}, "version": {"1.0.0"}, "expires_days": {"30"}, "owner": {"new@example.com"}}
+	if code, _, _ := w.form(admin, "/overrides/renew", renew); code >= 400 {
+		t.Fatalf("renew: %d", code)
+	}
+	var owner string
+	var reminded int64
+	w.s.db.QueryRow(`SELECT owner, reminded_at FROM overrides WHERE name='kept'`).Scan(&owner, &reminded)
+	if owner != "new@example.com" || reminded != 0 {
+		t.Fatalf("owner %q, reminded %d", owner, reminded)
+	}
+	if _, page := w.page(admin, "/exceptions"); strings.Contains(page, "Ending this week") {
+		t.Fatal("a renewed exception isn't ending any more")
+	}
+	if code, _, _ := w.form(admin, "/overrides/renew", url.Values{"eco": {"npm"}, "name": {"kept"}, "version": {"1.0.0"}, "expires_days": {"0"}}); code != http.StatusBadRequest {
+		t.Fatalf("renewing forever: %d", code)
+	}
+	if code, _, _ := w.form(admin, "/overrides/renew", url.Values{"eco": {"npm"}, "name": {"kept"}, "version": {"9.9.9"}, "expires_days": {"30"}}); code != http.StatusNotFound {
+		t.Fatalf("no such exception: %d", code)
+	}
+	w.form(admin, "/overrides", url.Values{"eco": {"npm"}, "name": {"kept"}, "version": {"2.0.0"}, "action": {"block"}, "reason": {"no"}})
+	if code, _, _ := w.form(admin, "/overrides/renew", url.Values{"eco": {"npm"}, "name": {"kept"}, "version": {"2.0.0"}, "expires_days": {"30"}}); code != http.StatusNotFound {
+		t.Fatalf("a block can't be renewed: %d", code)
+	}
+	w.s.cfg.Allowed = []string{"@example.com"}
+	if code, _, _ := w.form(w.sessionFor("dev@example.com"), "/overrides/renew", renew); code != http.StatusForbidden {
+		t.Fatalf("a viewer renewed: %d", code)
+	}
+
+	// With no end date it isn't due, but the page says so. Whoever sets one owns it by default.
+	allow("0", "")
+	_, page = w.page(admin, "/exceptions")
+	if !strings.Contains(page, "1 allow never ends") {
+		t.Fatal("an allow with no end should be called out")
+	}
+	w.s.db.QueryRow(`SELECT owner FROM overrides WHERE name='kept' AND version='1.0.0'`).Scan(&owner)
+	if owner == "" || owner == "new@example.com" {
+		t.Fatalf("owner: %q", owner)
+	}
+}
+
+func TestApprovedRequestBelongsToWhoeverAsked(t *testing.T) {
+	w := newWorld(t)
+	w.addNPMSpec("wanted", []npmSpec{{Version: "1.0.0", Time: days(1), Publisher: "a"}})
+	w.s.cfg.Allowed = []string{"@example.com"}
+	w.form(w.sessionFor("dev@example.com"), "/requests", url.Values{"eco": {"npm"}, "name": {"wanted"}, "version": {"1.0.0"}, "reason": {"need it"}})
+	var id int64
+	w.s.db.QueryRow(`SELECT id FROM requests WHERE name='wanted'`).Scan(&id)
+	w.form(w.adminBrowser(), fmt.Sprintf("/requests/%d/approve", id), url.Values{"expires_days": {"7"}})
+	var owner string
+	w.s.db.QueryRow(`SELECT owner FROM overrides WHERE name='wanted'`).Scan(&owner)
+	if owner != "dev@example.com" {
+		t.Fatalf("owner: %q", owner)
+	}
+}

@@ -240,6 +240,7 @@ func (s *Server) uiRoutes() http.Handler {
 
 	mux.HandleFunc("POST /overrides", admin(s.uiSetOverride))
 	mux.HandleFunc("POST /overrides/delete", admin(s.uiDeleteOverride))
+	mux.HandleFunc("POST /overrides/renew", admin(s.uiRenewOverride))
 	mux.HandleFunc("POST /incidents/{id}/resolve", admin(s.uiResolveIncident))
 	mux.HandleFunc("POST /requests/{id}/approve", admin(s.uiApproveRequest))
 	mux.HandleFunc("POST /requests/{id}/deny", admin(s.uiDenyRequest))
@@ -260,6 +261,7 @@ func (s *Server) uiRoutes() http.Handler {
 var notices = map[string]string{
 	"exception-saved":    "Exception saved. It applies to the next request.",
 	"exception-removed":  "Exception removed.",
+	"exception-renewed":  "Exception renewed.",
 	"request-sent":       "Exception request sent. An admin will review it.",
 	"request-exists":     "A request for this version is already waiting for review.",
 	"request-approved":   "Request approved, and the exception is now active.",
@@ -584,8 +586,14 @@ func (s *Server) uiOverview(w http.ResponseWriter, r *http.Request) {
 		s.serverError(w, r, err)
 		return
 	}
+	var expiring int
+	if err := s.db.QueryRowContext(ctx, `SELECT count(*) FROM overrides WHERE `+endingSoonSQL, s.now().Unix(), s.now().Add(exceptionReminder).Unix(), s.now().Unix()).Scan(&expiring); err != nil {
+		s.serverError(w, r, err)
+		return
+	}
 	s.render(w, r, http.StatusOK, "overview", "Overview", map[string]any{
-		"Cleared": counts["cleared"], "Held": counts["held"], "Refused": counts["refused"],
+		"Expiring": expiring,
+		"Cleared":  counts["cleared"], "Held": counts["held"], "Refused": counts["refused"],
 		"Chart": c, "Recent": recent, "Packages": pkgs, "Files": files, "Stored": stored,
 		"NPMQuarantine": npmQ, "PyPIQuarantine": pyQ, "ComposerQuarantine": composerQ, "IntelAt": intelTime,
 	})
@@ -1042,11 +1050,11 @@ func normalizeForEco(eco, name string) string {
 
 func (s *Server) saveOverride(ctx context.Context, tx interface {
 	ExecContext(context.Context, string, ...any) (sql.Result, error)
-}, eco, name, version, action, reason, actor string, expires any) error {
+}, eco, name, version, action, reason, actor, owner string, expires any) error {
 	_, err := tx.ExecContext(ctx,
-		`INSERT INTO overrides (eco, name, version, action, reason, actor, created_at, expires_at) VALUES (?,?,?,?,?,?,?,?)
-		 ON CONFLICT (eco, name, version) DO UPDATE SET action=excluded.action, reason=excluded.reason, actor=excluded.actor, created_at=excluded.created_at, expires_at=excluded.expires_at`,
-		eco, name, version, action, reason, actor, s.now().Unix(), expires)
+		`INSERT INTO overrides (eco, name, version, action, reason, actor, owner, created_at, expires_at) VALUES (?,?,?,?,?,?,?,?,?)
+		 ON CONFLICT (eco, name, version) DO UPDATE SET action=excluded.action, reason=excluded.reason, actor=excluded.actor, owner=excluded.owner, reminded_at=0, created_at=excluded.created_at, expires_at=excluded.expires_at`,
+		eco, name, version, action, reason, actor, owner, s.now().Unix(), expires)
 	return err
 }
 
@@ -1072,6 +1080,14 @@ func (s *Server) uiSetOverride(w http.ResponseWriter, r *http.Request) {
 	eco, name := r.PostFormValue("eco"), normalizeForEco(r.PostFormValue("eco"), r.PostFormValue("name"))
 	version, action := r.PostFormValue("version"), r.PostFormValue("action")
 	reason := strings.TrimSpace(r.PostFormValue("reason"))
+	owner := strings.TrimSpace(r.PostFormValue("owner"))
+	if owner == "" {
+		owner = actorOf(r)
+	}
+	if len(owner) > 200 {
+		s.message(w, r, http.StatusBadRequest, "That exception wasn't saved", "Keep the owner to 200 characters.")
+		return
+	}
 	if s.managedException(eco, name, version) {
 		s.managedConflict(w, r)
 		return
@@ -1096,7 +1112,7 @@ func (s *Server) uiSetOverride(w http.ResponseWriter, r *http.Request) {
 		expires = nil // a block lasts until someone removes it; only allows can lapse
 	}
 	ctx := r.Context()
-	if err := s.saveOverride(ctx, s.db, eco, name, version, action, reason, actorOf(r), expires); err != nil {
+	if err := s.saveOverride(ctx, s.db, eco, name, version, action, reason, actorOf(r), owner, expires); err != nil {
 		s.serverError(w, r, err)
 		return
 	}
@@ -1274,7 +1290,7 @@ func (s *Server) uiApproveRequest(w http.ResponseWriter, r *http.Request) {
 		s.serverError(w, r, err)
 		return
 	}
-	if err := s.saveOverride(ctx, tx, eco, name, version, "allow", "requested by "+requester+": "+reason, actorOf(r), expires); err != nil {
+	if err := s.saveOverride(ctx, tx, eco, name, version, "allow", "requested by "+requester+": "+reason, actorOf(r), requester, expires); err != nil {
 		s.serverError(w, r, err)
 		return
 	}

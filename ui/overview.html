@@ -3,10 +3,11 @@
   <div><h1>Overview</h1><p class="page-sub">Decisions on what your clients pull through Pratique. The totals below cover the last 24 hours.</p></div>
 </header>
 
-{{if or $.OpenIncidents $.PendingRequests}}
+{{if or $.OpenIncidents $.PendingRequests .Expiring}}
 <div class="attention">
   {{if $.OpenIncidents}}<a class="attention-item attention-alert" href="/incidents">{{template "icon" "alert"}}{{plural $.OpenIncidents "open incident"}} to review</a>{{end}}
   {{if $.PendingRequests}}<a class="attention-item" href="/requests">{{template "icon" "inbox"}}{{plural $.PendingRequests "exception request"}} waiting for a decision</a>{{end}}
+  {{if .Expiring}}<a class="attention-item" href="/exceptions">{{template "icon" "inbox"}}{{plural .Expiring "exception"}} ending this week</a>{{end}}
 </div>
 {{end}}
 

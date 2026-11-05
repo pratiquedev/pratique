@@ -159,6 +159,9 @@ CREATE TABLE teams (
 CREATE TABLE team_rules (
   team TEXT NOT NULL, code TEXT NOT NULL, mode TEXT NOT NULL, param TEXT NOT NULL, PRIMARY KEY (team, code));
 ALTER TABLE tokens ADD COLUMN team TEXT NOT NULL DEFAULT '';
+`, `
+ALTER TABLE overrides ADD COLUMN owner TEXT NOT NULL DEFAULT '';
+ALTER TABLE overrides ADD COLUMN reminded_at INTEGER NOT NULL DEFAULT 0;
 `}
 
 type event struct {

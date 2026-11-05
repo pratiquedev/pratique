@@ -174,6 +174,7 @@ func releaseNumbers(v string) ([]int, bool) {
 
 type override struct {
 	Eco, Name, Version, Action, Reason, Actor string
+	Owner                                     string // who answers for it, if not whoever set it
 	CreatedAt, ExpiresAt                      time.Time
 	Managed                                   bool // set in the config file
 }
@@ -389,7 +390,7 @@ func (s *Server) exceptionHint(eco, name string) string {
 }
 
 func (s *Server) overridesFor(ctx context.Context, eco, name string) ([]override, error) {
-	rows, err := s.db.QueryContext(ctx, `SELECT version, action, reason, actor, created_at, coalesce(expires_at, 0) FROM overrides
+	rows, err := s.db.QueryContext(ctx, `SELECT version, action, reason, actor, owner, created_at, coalesce(expires_at, 0) FROM overrides
 		 WHERE eco=? AND name=? AND (expires_at IS NULL OR expires_at>?) ORDER BY created_at DESC`, eco, name, s.now().Unix())
 	if err != nil {
 		return nil, err
@@ -408,7 +409,7 @@ func (s *Server) overridesFor(ctx context.Context, eco, name string) ([]override
 	for rows.Next() {
 		o := override{Eco: eco, Name: name}
 		var ts, exp int64
-		if err := rows.Scan(&o.Version, &o.Action, &o.Reason, &o.Actor, &ts, &exp); err != nil {
+		if err := rows.Scan(&o.Version, &o.Action, &o.Reason, &o.Actor, &o.Owner, &ts, &exp); err != nil {
 			return nil, err
 		}
 		o.CreatedAt = time.Unix(ts, 0)

@@ -552,6 +552,61 @@ func runConfig(args []string) error {
 	return errors.New("usage: pratique config check FILE | pratique config export")
 }
 
+// exportTeams adds teams to an export. Their tokens stay out of the file, because tokens made in the UI
+// are secrets stored as hashes, so they keep their team through the database.
+func exportTeams(ctx context.Context, db *dbT, f *fileConfig) error {
+	rows, err := db.QueryContext(ctx, `SELECT name, coalesce(quarantine_seconds, -1) FROM teams ORDER BY name`)
+	if err != nil {
+		return err
+	}
+	for rows.Next() {
+		var e teamEntry
+		var seconds int64
+		if err := rows.Scan(&e.Name, &seconds); err != nil {
+			rows.Close()
+			return err
+		}
+		if seconds >= 0 {
+			e.Quarantine = (time.Duration(seconds) * time.Second).String()
+		}
+		f.Teams = append(f.Teams, e)
+	}
+	rows.Close()
+	if err := rows.Err(); err != nil {
+		return err
+	}
+	for i := range f.Teams {
+		rows, err := db.QueryContext(ctx, `SELECT code, mode, param FROM team_rules WHERE team=? ORDER BY code`, f.Teams[i].Name)
+		if err != nil {
+			return err
+		}
+		for rows.Next() {
+			var code, mode, param string
+			if err := rows.Scan(&code, &mode, &param); err != nil {
+				rows.Close()
+				return err
+			}
+			e := ruleEntry{Action: mode}
+			if code == "license" {
+				e.Deny = csvList(param)
+			} else if n, err := strconv.Atoi(param); err == nil {
+				e.Value = n
+			} else {
+				e.Severity = param
+			}
+			if f.Teams[i].Rules == nil {
+				f.Teams[i].Rules = map[string]ruleEntry{}
+			}
+			f.Teams[i].Rules[code] = e
+		}
+		rows.Close()
+		if err := rows.Err(); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
 // runConfigExport prints what's been set in the UI as YAML, as a starting point for managing it in
 // a file. Secrets aren't included, and exceptions keep their expiry.
 func runConfigExport() error {
@@ -600,6 +655,10 @@ func runConfigExport() error {
 	}
 	rows.Close()
 	if err := rows.Err(); err != nil {
+		return err
+	}
+
+	if err := exportTeams(ctx, db, &f); err != nil {
 		return err
 	}
 

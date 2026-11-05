@@ -335,7 +335,7 @@ func (s *Server) currentlyBlocked(ctx context.Context, rows []blockedRow) ([]blo
 
 // activeExceptions lists every exception in force, from the UI and the config file.
 func (s *Server) activeExceptions(ctx context.Context) ([]override, error) {
-	rows, err := s.db.QueryContext(ctx, `SELECT eco, name, version, action, reason, actor, created_at, coalesce(expires_at, 0) FROM overrides
+	rows, err := s.db.QueryContext(ctx, `SELECT eco, name, version, action, reason, actor, owner, created_at, coalesce(expires_at, 0) FROM overrides
 		WHERE expires_at IS NULL OR expires_at>? ORDER BY created_at DESC LIMIT ?`, s.now().Unix(), maxActiveExceptions+1)
 	if err != nil {
 		return nil, err
@@ -352,7 +352,7 @@ func (s *Server) activeExceptions(ctx context.Context) ([]override, error) {
 	for rows.Next() {
 		var o override
 		var created, expires int64
-		if err := rows.Scan(&o.Eco, &o.Name, &o.Version, &o.Action, &o.Reason, &o.Actor, &created, &expires); err != nil {
+		if err := rows.Scan(&o.Eco, &o.Name, &o.Version, &o.Action, &o.Reason, &o.Actor, &o.Owner, &created, &expires); err != nil {
 			return nil, err
 		}
 		o.CreatedAt = time.Unix(created, 0)
@@ -388,6 +388,107 @@ func (s *Server) loggedBlocks(ctx context.Context, since int64) ([]blockedRow, e
 	return out, rows.Err()
 }
 
+// exceptionReminder is how long before an allow runs out that someone is told. Long enough to react,
+// because the version stops being offered the moment it expires, which can break a build.
+const exceptionReminder = 7 * 24 * time.Hour
+
+// endingSoonSQL finds allows due a reminder: within the window, and past half their life, so that a
+// 3-day exception doesn't raise an alarm the moment it's made. Parameters: now, now, window end.
+const endingSoonSQL = `action='allow' AND expires_at>? AND expires_at<=? AND ? - created_at >= (expires_at - created_at) / 2`
+
+func endingSoon(o override, now time.Time) bool {
+	if o.ExpiresAt.IsZero() || !o.ExpiresAt.After(now) || o.ExpiresAt.After(now.Add(exceptionReminder)) {
+		return false
+	}
+	return now.Sub(o.CreatedAt) >= o.ExpiresAt.Sub(o.CreatedAt)/2
+}
+
+// remindExpiringExceptions tells the alert channel once about allows that are about to run out. Fixed
+// words and package names only: a reason is free text, and a chat message shouldn't relay it.
+func (s *Server) remindExpiringExceptions(ctx context.Context) error {
+	now := s.now()
+	rows, err := s.db.QueryContext(ctx, `SELECT eco, name, version, owner, actor, expires_at FROM overrides
+		WHERE reminded_at=0 AND `+endingSoonSQL+` ORDER BY expires_at LIMIT 200`, now.Unix(), now.Add(exceptionReminder).Unix(), now.Unix())
+	if err != nil {
+		return err
+	}
+	type due struct {
+		eco, name, version, owner, actor string
+		expires                          int64
+	}
+	var list []due
+	for rows.Next() {
+		var d due
+		if err := rows.Scan(&d.eco, &d.name, &d.version, &d.owner, &d.actor, &d.expires); err != nil {
+			rows.Close()
+			return err
+		}
+		list = append(list, d)
+	}
+	rows.Close()
+	if err := rows.Err(); err != nil {
+		return err
+	}
+	if len(list) == 0 {
+		return nil
+	}
+	lines := make([]string, 0, len(list))
+	for i, d := range list {
+		if _, err := s.db.ExecContext(ctx, `UPDATE overrides SET reminded_at=? WHERE eco=? AND name=? AND version=?`, now.Unix(), d.eco, d.name, d.version); err != nil {
+			return err
+		}
+		if i < 20 {
+			owner := d.owner
+			if owner == "" {
+				owner = d.actor
+			}
+			lines = append(lines, fmt.Sprintf("%s %s, %s, ends %s", d.name, d.version, owner, time.Unix(d.expires, 0).UTC().Format("2006-01-02")))
+		}
+	}
+	if len(list) > 20 {
+		lines = append(lines, fmt.Sprintf("and %d more", len(list)-20))
+	}
+	s.notify(fmt.Sprintf("Pratique: %s %s soon", plural(len(list), "exception"), map[bool]string{true: "expires", false: "expire"}[len(list) == 1]),
+		strings.Join(lines, "\n")+"\nRenew or remove them at "+s.cfg.PublicURL+"/exceptions")
+	return nil
+}
+
+// uiRenewOverride extends an allow, and can hand it to a new owner. A block has no end date to extend.
+func (s *Server) uiRenewOverride(w http.ResponseWriter, r *http.Request) {
+	eco, name, version := r.PostFormValue("eco"), normalizeForEco(r.PostFormValue("eco"), r.PostFormValue("name")), r.PostFormValue("version")
+	if !validName(eco, name) {
+		s.message(w, r, http.StatusBadRequest, "That exception wasn't renewed", "The package name isn't valid.")
+		return
+	}
+	if s.managedException(eco, name, version) {
+		s.managedConflict(w, r)
+		return
+	}
+	expires, ok := s.parseExpiry(r.PostFormValue("expires_days"))
+	if !ok || expires == nil {
+		s.message(w, r, http.StatusBadRequest, "That exception wasn't renewed", "Choose how long it should last.")
+		return
+	}
+	owner := strings.TrimSpace(r.PostFormValue("owner"))
+	if len(owner) > 200 {
+		s.message(w, r, http.StatusBadRequest, "That exception wasn't renewed", "Keep the owner to 200 characters.")
+		return
+	}
+	ctx := r.Context()
+	res, err := s.db.ExecContext(ctx, `UPDATE overrides SET expires_at=?, reminded_at=0, created_at=?, owner=CASE WHEN ?='' THEN owner ELSE ? END
+		WHERE eco=? AND name=? AND version=? AND action='allow'`, expires, s.now().Unix(), owner, owner, eco, name, version)
+	if err != nil {
+		s.serverError(w, r, err)
+		return
+	}
+	if n, _ := res.RowsAffected(); n == 0 {
+		s.message(w, r, http.StatusNotFound, "That exception wasn't renewed", "It may have been removed. Set a new one on the package's page.")
+		return
+	}
+	s.logEvent(ctx, event{Actor: actorOf(r), IP: s.clientIP(r), Eco: eco, Name: name, Version: version, Action: "override", Rule: "renewed", Detail: "allow renewed"})
+	noticeRedirect(w, r, "/exceptions", "exception-renewed")
+}
+
 func (s *Server) uiExceptions(w http.ResponseWriter, r *http.Request) {
 	ctx := r.Context()
 	logged, err := s.loggedBlocks(ctx, s.now().Add(-30*24*time.Hour).Unix())
@@ -416,15 +517,26 @@ func (s *Server) uiExceptions(w http.ResponseWriter, r *http.Request) {
 	if moreExceptions {
 		active = active[:maxActiveExceptions]
 	}
-	var allows, blocks []override
+	var allows, blocks, expiring []override
+	forever := 0
 	for _, o := range active {
 		if o.Action == "allow" {
-			allows = append(allows, o)
+			switch {
+			case o.Managed:
+				allows = append(allows, o)
+			case o.ExpiresAt.IsZero():
+				forever++
+				allows = append(allows, o)
+			case endingSoon(o, s.now()):
+				expiring = append(expiring, o)
+			default:
+				allows = append(allows, o)
+			}
 		} else {
 			blocks = append(blocks, o)
 		}
 	}
 	s.render(w, r, http.StatusOK, "exceptions", "Blocked and allowed", map[string]any{
-		"Held": held, "Refused": refused, "Allows": allows, "Blocks": blocks, "MoreExceptions": moreExceptions, "ExceptionLimit": maxActiveExceptions, "Truncated": truncated, "Limit": maxBlockedPackages,
+		"Held": held, "Refused": refused, "Allows": allows, "Blocks": blocks, "Expiring": expiring, "Forever": forever, "Expiries": expiryOptions[:len(expiryOptions)-1], "MoreExceptions": moreExceptions, "ExceptionLimit": maxActiveExceptions, "Truncated": truncated, "Limit": maxBlockedPackages,
 	})
 }

@@ -65,6 +65,17 @@ good copy and shows the feed as failing. A package newly listed after someone pu
 incident. You can turn OSV off with `threat_feeds.osv.enabled: false`, but Pratique then won't refuse
 reported malware unless a custom feed lists it.
 
+## Keep exceptions honest
+
+An allow is a promise to look again, so each has an owner, whoever set it unless you name someone, and an
+approved request belongs to whoever asked. An exception made in the UI can be renewed once it's due.
+
+**Ending this week** on **Blocked and allowed** lists allows with under 7 days left that are past half
+their life, so a 3-day exception doesn't raise an alarm the moment it's made. Each has a button to renew it
+or hand it to a new owner, and **Overview** counts them. Your webhook gets one reminder, with package names
+and owners but never a free-text reason. When an allow ends, that version stops being offered, which
+is the point, but it can break a build that still needs it. The same page warns about allows with no end.
+
 ## Compare releases
 
 **See changes** on a package's page or an exception request shows what a release changed since the

@@ -18,6 +18,35 @@
 {{if .Truncated}}<p class="callout">There's more than fits here. This covers up to {{.Limit}} packages, refused versions first and then the most recent. Find anything else under Activity or Packages.</p>{{end}}
 {{if .MoreExceptions}}<p class="callout">Only the newest {{.ExceptionLimit}} exceptions are listed. Find the rest on each package's page.</p>{{end}}
 
+{{if .Expiring}}
+<section class="section">
+  <div class="section-head"><h2>Ending this week</h2></div>
+  <p class="muted small section-note">These versions stop being offered when their exception ends, which could break a build that needs them. Renew one if it's still needed.</p>
+  {{$expiries := .Expiries}}{{$admin := $.User.Admin}}
+  <ul class="cards">
+    {{range .Expiring}}
+    <li class="card card-attention">
+      <div class="card-head">
+        <div>
+          <h2><a class="code" href="{{pkgpath .Eco .Name}}">{{.Name}}</a> <span class="code">{{if eq .Version "*"}}all versions{{else}}{{.Version}}{{end}}</span></h2>
+          <p class="muted small">{{ecoLabel .Eco}}. Ends <span title="{{absolute .ExpiresAt}}">{{ago .ExpiresAt}}</span>. Owner: {{if .Owner}}{{.Owner}}{{else}}{{.Actor}}{{end}}.</p>
+        </div>
+      </div>
+      <p class="card-body">{{.Reason}}</p>
+      {{if $admin}}
+      <form action="/overrides/renew" method="post" class="inline-form">
+        <input type="hidden" name="eco" value="{{.Eco}}"><input type="hidden" name="name" value="{{.Name}}"><input type="hidden" name="version" value="{{.Version}}">
+        <div class="field"><label for="renew-{{.Name}}-{{.Version}}">Renew for</label><select id="renew-{{.Name}}-{{.Version}}" name="expires_days">{{range $expiries}}<option value="{{.Days}}">{{.Label}}</option>{{end}}</select></div>
+        <div class="field field-grow"><label for="owner-{{.Name}}-{{.Version}}">Owner</label><input id="owner-{{.Name}}-{{.Version}}" name="owner" maxlength="200" value="{{if .Owner}}{{.Owner}}{{else}}{{.Actor}}{{end}}"></div>
+        <button type="submit" class="button">Renew<span class="sr"> {{.Name}} {{.Version}}</span></button>
+      </form>
+      {{end}}
+    </li>
+    {{end}}
+  </ul>
+</section>
+{{end}}
+
 <section class="section">
   <div class="section-head"><h2>Refused now</h2></div>
   {{if .Refused}}{{template "blocked-table" .Refused}}{{else}}<p class="empty panel">No version anyone has asked for is refused right now.</p>{{end}}
@@ -30,6 +59,7 @@
 
 <section class="section">
   <div class="section-head"><h2>Allowed by exception</h2></div>
+  {{if .Forever}}<p class="callout callout-warn">{{plural .Forever "allow"}} never {{if eq .Forever 1}}ends{{else}}end{{end}}. An exception nobody revisits outlives the reason for it, so give it an end date on the package's page.</p>{{end}}
   {{if .Allows}}{{template "exception-table" .Allows}}{{else}}<p class="empty panel">No exceptions are allowing anything. Every package follows the standard rules.</p>{{end}}
 </section>
 
@@ -59,14 +89,14 @@
 
 {{define "exception-table"}}
 <div class="table-wrap"><table>
-  <thead><tr><th scope="col">Package</th><th scope="col">Versions</th><th scope="col">Reason</th><th scope="col">Set by</th><th scope="col">Expires</th></tr></thead>
+  <thead><tr><th scope="col">Package</th><th scope="col">Versions</th><th scope="col">Reason</th><th scope="col">Owner</th><th scope="col">Expires</th></tr></thead>
   <tbody>
   {{range .}}
     <tr>
       <td class="cell-pkg"><a class="code" href="{{pkgpath .Eco .Name}}">{{.Name}}</a><div class="muted small">{{ecoLabel .Eco}}</div></td>
       <td class="code nowrap">{{if eq .Version "*"}}All versions{{else}}{{.Version}}{{end}}</td>
       <td class="cell-why">{{if isAIHold .Reason}}<span class="tag">AI hold</span> {{end}}{{.Reason}}</td>
-      <td class="cell-who">{{.Actor}}{{if .Managed}} <span class="tag">In code</span>{{else}}<div class="muted small" title="{{absolute .CreatedAt}}">{{ago .CreatedAt}}</div>{{end}}</td>
+      <td class="cell-who">{{if .Owner}}{{.Owner}}{{else}}{{.Actor}}{{end}}{{if .Managed}} <span class="tag">In code</span>{{else}}<div class="muted small" title="{{absolute .CreatedAt}}">set by {{.Actor}} {{ago .CreatedAt}}</div>{{end}}</td>
       <td class="nowrap muted">{{if .ExpiresAt.IsZero}}Never{{else}}<span title="{{absolute .ExpiresAt}}">{{ago .ExpiresAt}}</span>{{end}}</td>
     </tr>
   {{end}}

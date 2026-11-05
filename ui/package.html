@@ -48,7 +48,7 @@
         <div>
           <strong>{{if eq .Action "allow"}}Allow{{else}}Block{{end}} {{if eq .Version "*"}}all versions{{else}}<span class="code">{{.Version}}</span>{{end}}</strong>{{if .Managed}} <span class="tag">In code</span>{{end}}{{if isAIHold .Reason}} <span class="tag">AI hold</span>{{end}}
           <div class="muted small">{{.Reason}}</div>
-          <div class="muted small">{{if .Managed}}Set in the config file. {{else}}Set by {{.Actor}} {{ago .CreatedAt}}. {{end}}{{if .ExpiresAt.IsZero}}No expiry.{{else}}Expires <span title="{{absolute .ExpiresAt}}">{{ago .ExpiresAt}}</span>.{{end}}</div>
+          <div class="muted small">{{if .Managed}}Set in the config file. {{else}}Set by {{.Actor}} {{ago .CreatedAt}}. {{if .Owner}}{{if ne .Owner .Actor}}Owner: {{.Owner}}. {{end}}{{end}}{{end}}{{if .ExpiresAt.IsZero}}No expiry.{{else}}Expires <span title="{{absolute .ExpiresAt}}">{{ago .ExpiresAt}}</span>.{{end}}</div>
         </div>
         {{if and $admin (not .Managed)}}
         <form action="/overrides/delete" method="post">
@@ -111,6 +111,7 @@
               <input type="hidden" name="eco" value="{{$eco}}"><input type="hidden" name="name" value="{{$name}}"><input type="hidden" name="version" value="{{.Version}}">
               {{if eq .Verdict.Rule "malware"}}<p class="form-error">This version is reported as malware. Allow it only if you've confirmed the report is wrong.</p>{{end}}
               <div class="field"><label for="reason-{{.Version}}">Reason</label><input id="reason-{{.Version}}" name="reason" required maxlength="500"></div>
+              <div class="field"><label for="owner-{{.Version}}">Owner</label><input id="owner-{{.Version}}" name="owner" maxlength="200" placeholder="You, unless you name someone"></div>
               <div class="field"><label for="exp-{{.Version}}">Allow expires</label><select id="exp-{{.Version}}" name="expires_days">{{range $expiries}}<option value="{{.Days}}">{{.Label}}</option>{{end}}</select></div>
               <div class="button-row">
                 {{if ne .Status "cleared"}}<button type="submit" name="action" value="allow" class="button">Allow</button>{{end}}

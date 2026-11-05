@@ -515,3 +515,5 @@ pre code { font-size: 0.8125rem; }
 .form-footer { display: flex; justify-content: flex-end; margin-top: 0.85rem; }
 .row-form { display: inline-flex; gap: 0.35rem; align-items: center; }
 .view-as { display: flex; flex-wrap: wrap; align-items: center; gap: 0.5rem; margin-bottom: 0.85rem; font-size: 0.875rem; }
+.card-attention { border-left: 3px solid var(--chart-held); }
+.section-note { margin: -0.25rem 0 0.65rem; }
