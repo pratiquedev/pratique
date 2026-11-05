@@ -7,8 +7,25 @@ export PRATIQUE_ADMIN_TOKEN=$(openssl rand -hex 24)
 docker compose up -d --build
 ```
 
-Edit `compose.yaml` first: set `PRATIQUE_PUBLIC_URL` and your reserved names. Pratique doesn't
-terminate TLS, so put a proxy such as Caddy or nginx in front of it. The proxy must preserve the
+Edit `compose.yaml` first: set `PRATIQUE_PUBLIC_URL` and your reserved names. Then serve it over HTTPS, either
+directly or from a proxy.
+
+**Directly:** give Pratique a certificate and key, and set a public URL that starts with `https://`:
+
+```yaml
+server:
+  listen: 0.0.0.0:8443
+  public_url: https://pratique.example.com:8443
+  tls_cert: /etc/pratique/cert.pem   # the full chain
+  tls_key: /etc/pratique/key.pem
+```
+
+A renewed certificate is picked up from those files without a restart. Replace the key and certificate together.
+Pratique doesn't obtain certificates itself, and plain HTTP isn't answered on that port, so there's no redirect.
+Clients that don't trust your certificate authority by default need it installed, or `SSL_CERT_FILE` set for
+`pratique` commands.
+
+**From a proxy:** run a proxy such as Caddy or nginx in front of it. The proxy must preserve the
 `Host` header and set `X-Forwarded-For`. Only set `PRATIQUE_TRUST_PROXY=true` when a proxy is
 actually in front, because otherwise clients can forge the addresses in your audit log.
 
@@ -35,7 +52,7 @@ pratique config export > pratique.yaml     # start from what's been set in the U
 
 ## Know who downloaded what
 
-Give each person and each bot their own token. The **Downloads** tab of **Activity** then shows who pulled which
+Give each person and each bot their own token. The **Cleared** tab of **Activity** then shows who pulled which
 package and version, when, and from what address, and you can filter it and export it as CSV. Create a bot's token
 as an admin by choosing **A bot or CI system**, so records name the system rather than whoever made
 the token. Tokens set in the config file count as bots too.

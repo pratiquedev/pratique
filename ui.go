@@ -273,6 +273,9 @@ func (s *Server) uiRoutes() http.Handler {
 		w.Header().Set("Content-Security-Policy", "default-src 'none'; style-src 'self'; img-src 'self'; form-action 'self'; base-uri 'none'; frame-ancestors 'none'")
 		w.Header().Set("X-Content-Type-Options", "nosniff")
 		w.Header().Set("Referrer-Policy", "no-referrer")
+		if s.cfg.TLSCert != "" {
+			w.Header().Set("Strict-Transport-Security", "max-age=31536000")
+		}
 		mux.ServeHTTP(w, r)
 	})
 }
@@ -755,6 +758,46 @@ type release struct {
 	Pending     bool
 	Assessments []assessment
 	Provenance  *provenanceRow
+	Unique      []riskSignal // warnings explained on this row
+	Repeated    []riskSignal // warnings explained once, above the table
+}
+
+// repeatedSignal is a warning several versions share, word for word.
+type repeatedSignal struct {
+	riskSignal
+	Versions int
+}
+
+// groupRepeatedSignals finds the warnings shared by several versions, so the same sentence isn't
+// repeated down the table, and leaves anything that differs between versions on its own row.
+func groupRepeatedSignals(rels []release) []repeatedSignal {
+	counts := map[riskSignal]int{}
+	var order []riskSignal
+	for _, r := range rels {
+		for _, sig := range r.Verdict.Signals {
+			if counts[sig] == 0 {
+				order = append(order, sig)
+			}
+			counts[sig]++
+		}
+	}
+	for i := range rels {
+		for _, sig := range rels[i].Verdict.Signals {
+			if counts[sig] > 1 {
+				rels[i].Repeated = append(rels[i].Repeated, sig)
+			} else {
+				rels[i].Unique = append(rels[i].Unique, sig)
+			}
+		}
+	}
+	var out []repeatedSignal
+	for _, sig := range order {
+		if counts[sig] > 1 {
+			out = append(out, repeatedSignal{sig, counts[sig]})
+		}
+	}
+	sort.SliceStable(out, func(i, j int) bool { return out[i].Versions > out[j].Versions })
+	return out
 }
 
 // releases evaluates every version of a package using the same check as the proxy paths. A
@@ -844,6 +887,8 @@ func (s *Server) uiPackage(w http.ResponseWriter, r *http.Request) {
 		s.serverError(w, r, err)
 		return
 	}
+
+	repeated := groupRepeatedSignals(rels)
 
 	pullers := map[string][]string{}
 	rows, err := s.db.QueryContext(ctx, `SELECT DISTINCT version, actor FROM events WHERE eco=? AND name=? AND action='cleared'`, eco, name)
@@ -943,7 +988,7 @@ func (s *Server) uiPackage(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	s.render(w, r, http.StatusOK, "package", name, map[string]any{
-		"UsedBy": usedBy, "Builds": builds,
+		"UsedBy": usedBy, "Builds": builds, "RepeatedSignals": repeated,
 		"Teams": teams, "ViewTeam": viewTeam,
 		"LatestVerified": latestVerified, "RequiredRepo": requiredRepo, "CanRequireRepo": eco == "npm" || eco == "pypi",
 		"Eco": eco, "Name": name, "Private": private, "Releases": rels, "Total": total, "Shown": len(rels),
@@ -963,7 +1008,7 @@ type activityFilter struct {
 
 var activityFilters = []activityFilter{
 	{"", "All", ""},
-	{"cleared", "Downloads", "'cleared'"},
+	{"cleared", "Cleared", "'cleared'"},
 	{"held", "Held", "'held'"},
 	{"flagged", "Flagged", "'flagged'"},
 	{"refused", "Refused", "'refused'"},

@@ -28,15 +28,16 @@ import (
 )
 
 type Config struct {
-	Listen         string
-	PublicURL      string
-	DataDir        string
-	Quarantine     time.Duration // default; registry and package rules live in the database
-	Reserved       []string
-	ClientTokens   map[string]string // CI identities from the environment: name -> token
-	AllowAnonymous bool              // only ever true on loopback with no configured client tokens
-	AdminToken     string            // break-glass and automation; empty disables it
-	TrustProxy     bool
+	Listen          string
+	PublicURL       string
+	TLSCert, TLSKey string
+	DataDir         string
+	Quarantine      time.Duration // default; registry and package rules live in the database
+	Reserved        []string
+	ClientTokens    map[string]string // CI identities from the environment: name -> token
+	AllowAnonymous  bool              // only ever true on loopback with no configured client tokens
+	AdminToken      string            // break-glass and automation; empty disables it
+	TrustProxy      bool
 
 	OIDCIssuer                                                                                     string
 	OIDCClientID                                                                                   string
@@ -221,12 +222,23 @@ func configFromEnv() (Config, error) {
 	ip := net.ParseIP(host)
 	loopback := host == "localhost" || (ip != nil && ip.IsLoopback())
 
+	c.TLSCert, c.TLSKey = os.Getenv("PRATIQUE_TLS_CERT"), os.Getenv("PRATIQUE_TLS_KEY")
+	if (c.TLSCert == "") != (c.TLSKey == "") {
+		return c, errors.New("set both PRATIQUE_TLS_CERT and PRATIQUE_TLS_KEY, or neither")
+	}
+	scheme := "http://"
+	if c.TLSCert != "" {
+		scheme = "https://"
+	}
 	c.PublicURL = strings.TrimRight(os.Getenv("PRATIQUE_PUBLIC_URL"), "/")
 	if c.PublicURL == "" {
 		if !loopback {
 			return c, errors.New("PRATIQUE_PUBLIC_URL is required on a non-loopback address, because clients download from it")
 		}
-		c.PublicURL = "http://" + c.Listen
+		c.PublicURL = scheme + c.Listen
+	}
+	if c.TLSCert != "" && !strings.HasPrefix(c.PublicURL, "https://") {
+		return c, errors.New("PRATIQUE_PUBLIC_URL must start with https:// when Pratique serves HTTPS, because clients download from it")
 	}
 	// A reverse proxy makes a loopback listener reachable from anywhere, so loopback alone isn't enough.
 	localOnly := loopback && !c.TrustProxy && publicURLIsLocal(c.PublicURL)
@@ -466,7 +478,7 @@ func main() {
 	case "backup":
 		err = runBackup(args)
 	case "healthcheck":
-		err = runHealthcheck()
+		err = runHealthcheck(configPath)
 	case "gc":
 		err = runGC(configPath)
 	case "audit-keygen":
@@ -553,7 +565,16 @@ func run(configPath string) error {
 		s.releaseLeases()
 	}()
 	slog.Info("pratique listening", "url", cfg.PublicURL, "quarantine", cfg.Quarantine.String(), "sso", cfg.OIDCIssuer != "")
-	if err := srv.ListenAndServe(); !errors.Is(err, http.ErrServerClosed) {
+	if cfg.TLSCert != "" {
+		srv.TLSConfig, err = tlsConfig(cfg.TLSCert, cfg.TLSKey)
+		if err != nil {
+			return err
+		}
+		err = srv.ListenAndServeTLS("", "")
+	} else {
+		err = srv.ListenAndServe()
+	}
+	if !errors.Is(err, http.ErrServerClosed) {
 		return err
 	}
 	// ListenAndServe returns as soon as shutdown begins, so wait for it to finish, or downloads in

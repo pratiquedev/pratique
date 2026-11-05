@@ -26,6 +26,8 @@ type fileConfig struct {
 	Server struct {
 		Listen       string `yaml:"listen,omitempty"`
 		PublicURL    string `yaml:"public_url,omitempty"`
+		TLSCert      string `yaml:"tls_cert,omitempty"`
+		TLSKey       string `yaml:"tls_key,omitempty"`
 		DataDir      string `yaml:"data_dir,omitempty"`
 		TrustProxy   *bool  `yaml:"trust_proxy,omitempty"`
 		AdminToken   string `yaml:"admin_token,omitempty"`
@@ -444,6 +446,8 @@ func applyConfigToEnv(f *fileConfig) error {
 		"PRATIQUE_LISTEN":             f.Server.Listen,
 		"PRATIQUE_PUBLIC_URL":         f.Server.PublicURL,
 		"PRATIQUE_DATA":               f.Server.DataDir,
+		"PRATIQUE_TLS_CERT":           f.Server.TLSCert,
+		"PRATIQUE_TLS_KEY":            f.Server.TLSKey,
 		"PRATIQUE_TRUST_PROXY":        boolText(f.Server.TrustProxy),
 		"PRATIQUE_ADMIN_TOKEN":        f.Server.AdminToken,
 		"PRATIQUE_AUDIT_KEY":          f.Server.AuditKey,

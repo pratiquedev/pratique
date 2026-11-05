@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"compress/gzip"
 	"context"
+	"crypto/tls"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -281,7 +282,10 @@ func runGC(configPath string) error {
 }
 
 // runHealthcheck is for container images with no shell or curl.
-func runHealthcheck() error {
+func runHealthcheck(configPath string) error {
+	if _, err := loadConfigFile(configPath); err != nil {
+		return err
+	}
 	host, port, err := net.SplitHostPort(env("PRATIQUE_LISTEN", "127.0.0.1:8484"))
 	if err != nil {
 		return err
@@ -291,11 +295,17 @@ func runHealthcheck() error {
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 	defer cancel()
-	req, err := http.NewRequestWithContext(ctx, http.MethodGet, "http://"+net.JoinHostPort(host, port)+"/readyz", nil)
+	scheme, client := "http://", http.DefaultClient
+	if os.Getenv("PRATIQUE_TLS_CERT") != "" {
+		// It's only asking this machine whether the server is up, and the name won't match a loopback address.
+		scheme = "https://"
+		client = &http.Client{Transport: &http.Transport{TLSClientConfig: &tls.Config{InsecureSkipVerify: true}}}
+	}
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, scheme+net.JoinHostPort(host, port)+"/readyz", nil)
 	if err != nil {
 		return err
 	}
-	resp, err := http.DefaultClient.Do(req)
+	resp, err := client.Do(req)
 	if err != nil {
 		return err
 	}

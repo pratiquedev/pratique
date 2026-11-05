@@ -67,6 +67,7 @@ These environment variables override the same setting in `pratique.yaml`.
 | Variable | Default | Purpose |
 |---|---|---|
 | `PRATIQUE_PUBLIC_URL` | `http://` + listen address | URL clients use. Required on a non-loopback address |
+| `PRATIQUE_TLS_CERT`, `PRATIQUE_TLS_KEY` | | Serve HTTPS with this certificate chain and key. A renewal is picked up without a restart |
 | `PRATIQUE_LISTEN` | `127.0.0.1:8484` | Listen address |
 | `PRATIQUE_DATA` | `./data` | Database and package storage |
 | `PRATIQUE_QUARANTINE` | `168h` | Default quarantine. The UI can override it per registry and package |

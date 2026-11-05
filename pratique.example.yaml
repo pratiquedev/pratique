@@ -19,6 +19,8 @@
 server:
   listen: 0.0.0.0:8484
   public_url: https://pratique.example.com
+  # tls_cert: /etc/pratique/cert.pem    # serve HTTPS directly, instead of from a proxy
+  # tls_key: /etc/pratique/key.pem
   data_dir: /data
   trust_proxy: true                     # only when a proxy is really in front
   admin_token: ${PRATIQUE_ADMIN_TOKEN}  # break-glass sign-in; leave out to allow SSO only
