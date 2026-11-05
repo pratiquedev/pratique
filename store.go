@@ -162,6 +162,10 @@ ALTER TABLE tokens ADD COLUMN team TEXT NOT NULL DEFAULT '';
 `, `
 ALTER TABLE overrides ADD COLUMN owner TEXT NOT NULL DEFAULT '';
 ALTER TABLE overrides ADD COLUMN reminded_at INTEGER NOT NULL DEFAULT 0;
+`, `
+CREATE TABLE manifest_checks (
+  eco TEXT NOT NULL, name TEXT NOT NULL, version TEXT NOT NULL, status TEXT NOT NULL,
+  detail TEXT NOT NULL, checked_at INTEGER NOT NULL, PRIMARY KEY (eco, name, version));
 `}
 
 type event struct {

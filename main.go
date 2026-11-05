@@ -466,6 +466,7 @@ func run(configPath string) error {
 	go s.runJob(ctx, "custom-feeds", customFeedEvery, s.syncCustomFeeds)
 	go s.runJob(ctx, "recheck", recheckEvery, s.recheck)
 	go s.runJob(ctx, "exception-reminders", time.Hour, s.remindExpiringExceptions)
+	go s.runJob(ctx, "manifest-checks", manifestEvery, s.runManifestChecks)
 	go s.runJob(ctx, "daily", 24*time.Hour, func(ctx context.Context) error {
 		_, err := s.gc(ctx)
 		return errors.Join(err, s.publishAnchor(ctx))

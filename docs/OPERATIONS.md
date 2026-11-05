@@ -297,6 +297,7 @@ was affected, and 0.58% of all versions were, mostly old `pm2` releases.
 | Sudden release after silence | All | A recent version after a long gap, 12 months by default |
 | Deprecated or abandoned | All | Versions marked deprecated or yanked, or packages marked abandoned |
 | Unmaintained (starts off) | All | Packages with no release for a long time, 2 years by default |
+| Manifest mismatch | npm | A downloaded file has an install script or dependency the listing hides |
 | Install scripts | npm | Versions that run code during install |
 | Install script newly added | npm | A recent version with a script when the one before had none |
 | Composer plugins | Composer | Plugins, which run code during install |
@@ -304,6 +305,12 @@ was affected, and 0.58% of all versions were, mostly old `pm2` releases.
 | Provenance dropped | npm, Python | A recent version without provenance when the one before had it |
 | Possible typosquat | All | Names one edit from a popular package |
 | License deny list | All | Licenses on your list |
+
+**Manifest mismatch** catches manifest confusion. npm's registry lists what a version's manifest says, but
+clients run what's in the tarball, and nothing makes the two agree. So each stored file's `package.json` is
+compared with its listing, and a difference opens an incident. It reads only files clients already pulled, so
+nothing extra is downloaded, and it can only act after the first download of a version. It ignores what the
+listing adds, such as the install script the registry adds for a native build.
 
 Some things to expect before you block:
 

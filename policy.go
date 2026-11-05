@@ -187,13 +187,14 @@ type pkgPolicy struct {
 	rules       map[string]rule
 	typosquatOf string
 	overrides   map[string]override
-	inUse       map[string]bool // versions already stored, which is what makes a fix urgent for you
+	inUse       map[string]bool   // versions already stored, which is what makes a fix urgent for you
+	manifest    map[string]string // versions whose file doesn't match the registry's listing
 }
 
 // aiHold reports whether an override is a hold placed by an AI agent, and not a person's decision.
 // takeoverSignals look like someone else publishing, which is exactly when a release shouldn't jump
 // the queue, even if it's named as a fix.
-var takeoverSignals = map[string]bool{"new-publisher": true, "install-script-added": true, "provenance-dropped": true, "dormant-release": true, "remote-dependency": true}
+var takeoverSignals = map[string]bool{"new-publisher": true, "install-script-added": true, "provenance-dropped": true, "dormant-release": true, "remote-dependency": true, manifestMismatch: true}
 
 // securityFix returns the vulnerability that makes this held release urgent, if there is one: a report
 // at the rule's severity names it as the fix, and you already use a version that report affects.
@@ -294,6 +295,11 @@ func (s *Server) policyFor(ctx context.Context, eco, name string) (*pkgPolicy, e
 	p := &pkgPolicy{s: s, quarantine: q, mal: data.Malware, vulns: data.Vulns, rules: rules, overrides: m}
 	if rules["typosquat"].Mode != modeOff {
 		p.typosquatOf = typosquatTarget(eco, name)
+	}
+	if rules[manifestMismatch].Mode != modeOff {
+		if p.manifest, err = s.manifestProblems(ctx, eco, name); err != nil {
+			return nil, err
+		}
 	}
 	if rules[fastTrackRule].Mode == modeFastTrack && len(data.Vulns) > 0 {
 		if p.inUse, err = s.versionsInUse(ctx, eco, name); err != nil {

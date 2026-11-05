@@ -76,6 +76,7 @@ rules:                                  # action is off, warn or block
   security-fast-track: { action: fast-track, severity: high }   # off or fast-track: a named fix skips quarantine
   dormant-release: { action: warn, value: 12 }                  # months of silence
   deprecated: { action: warn }
+  manifest-mismatch: { action: warn }
   unmaintained: { action: off, value: 2 }                       # years without a release
   remote-dependency: { action: block }
   cve: { action: warn, severity: critical }

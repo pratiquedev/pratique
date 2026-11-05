@@ -928,6 +928,8 @@ func incidentTitle(kind string) string {
 		return "A new release claims to be older than it is"
 	case "malware-in-project":
 		return "A project uses a package reported as malware"
+	case manifestMismatch:
+		return "A file doesn't match what the registry lists"
 	}
 	return kind
 }
