@@ -76,6 +76,7 @@ type fileConfig struct {
 	MetadataCache string               `yaml:"metadata_cache,omitempty"`
 	Rules         map[string]ruleEntry `yaml:"rules,omitempty"`
 	Exceptions    []exceptionEntry     `yaml:"exceptions,omitempty"`
+	Teams         []teamEntry          `yaml:"teams,omitempty"`
 	ThreatFeeds   struct {
 		OSV struct {
 			Enabled *bool  `yaml:"enabled,omitempty"`
@@ -97,6 +98,13 @@ type ruleEntry struct {
 	Severity string   `yaml:"severity,omitempty"` // cve
 	Deny     []string `yaml:"deny,omitempty"`     // license
 	Value    int      `yaml:"value,omitempty"`    // rules that count months or years
+}
+
+type teamEntry struct {
+	Name       string               `yaml:"name"`
+	Quarantine string               `yaml:"quarantine,omitempty"`
+	Rules      map[string]ruleEntry `yaml:"rules,omitempty"`
+	Tokens     []string             `yaml:"tokens,omitempty"` // names under access.client_tokens
 }
 
 type exceptionEntry struct {
@@ -124,6 +132,8 @@ type managedSettings struct {
 	Exceptions    []override
 	Feeds         []customFeed
 	OSVDisabled   bool
+	Teams         []team
+	TokenTeams    map[string]string // a client token from this file, to its team
 	MetadataCache time.Duration
 }
 
@@ -260,6 +270,59 @@ func parseConfigFile(path string) (*fileConfig, *managedSettings, error) {
 			return nil, nil, fmt.Errorf("rules.%s: this rule only takes an action", code)
 		}
 		m.Rules[code] = rule{ruleDef: def, Mode: r.Action, Param: param, Actor: "config file", Managed: true}
+	}
+	m.TokenTeams = map[string]string{}
+	seenTeams := map[string]bool{}
+	for i, e := range f.Teams {
+		if !teamNameRe.MatchString(e.Name) || seenTeams[e.Name] {
+			return nil, nil, fmt.Errorf("teams[%d]: %q needs a unique name of letters, numbers, spaces, dots, dashes and underscores", i, e.Name)
+		}
+		seenTeams[e.Name] = true
+		t := team{Name: e.Name, Managed: true, Actor: "config file", Rules: map[string]teamRule{}}
+		if e.Quarantine != "" {
+			d, err := parseHold(e.Quarantine)
+			if err != nil {
+				return nil, nil, fmt.Errorf("teams[%d].quarantine: %w", i, err)
+			}
+			t.Quarantine = &d
+		}
+		for code, r := range e.Rules {
+			var def ruleDef
+			known := false
+			for _, d := range ruleDefs {
+				if d.Code == code {
+					def, known = d, true
+				}
+			}
+			if !known {
+				return nil, nil, fmt.Errorf("teams[%d].rules: unknown rule %q", i, code)
+			}
+			if !def.validMode(r.Action) {
+				return nil, nil, fmt.Errorf("teams[%d].rules.%s: action must be one of %s", i, code, strings.Join(def.ModeList(), ", "))
+			}
+			param := ""
+			switch {
+			case r.Severity != "":
+				param = strings.ToLower(r.Severity)
+			case r.Value != 0:
+				param = strconv.Itoa(r.Value)
+			case len(r.Deny) > 0:
+				param = strings.Join(r.Deny, ",")
+			}
+			if param != "" {
+				if problem := def.validParam(param); problem != "" || def.ParamLabel == "" {
+					return nil, nil, fmt.Errorf("teams[%d].rules.%s: that setting doesn't fit this rule", i, code)
+				}
+			}
+			t.Rules[code] = teamRule{r.Action, param}
+		}
+		for _, tok := range e.Tokens {
+			if _, ok := f.Access.ClientTokens[tok]; !ok {
+				return nil, nil, fmt.Errorf("teams[%d].tokens: %q isn't listed under access.client_tokens", i, tok)
+			}
+			m.TokenTeams[tok] = e.Name
+		}
+		m.Teams = append(m.Teams, t)
 	}
 	for i, e := range f.Exceptions {
 		eco, ok := registryToEco(e.Registry)

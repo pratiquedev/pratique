@@ -37,6 +37,8 @@ type principal struct {
 	// Triage marks an AI agent, which only ever talks to /mcp. WhoPulled lets it see people's names.
 	Triage    bool
 	WhoPulled bool
+	// Team decides whose quarantine and rules apply to this client. Empty follows the default policy.
+	Team string
 }
 
 func (p principal) Role() string {
@@ -122,17 +124,21 @@ func (s *Server) lookupClientToken(ctx context.Context, tok string) (principal, 
 	}
 	for name, want := range s.cfg.ClientTokens {
 		if tokenEqual(tok, want) {
-			return principal{Actor: botPrefix + name}, true, nil
+			p := principal{Actor: botPrefix + name}
+			if s.cfg.Managed != nil {
+				p.Team = s.cfg.Managed.TokenTeams[name]
+			}
+			return p, true, nil
 		}
 	}
 	var id int64
-	var name, owner string
+	var name, owner, team string
 	var publish, bot, triage, whoPulled bool
 	var lastUsed int64
 	// The lookup is by hash, so timing reveals nothing useful about the token.
 	err := s.db.QueryRowContext(ctx,
-		`SELECT id, name, owner, publish, bot, triage, who_pulled, coalesce(last_used, 0) FROM tokens
-		 WHERE hash=? AND (expires_at IS NULL OR expires_at>?)`, hashSecret(tok), s.now().Unix()).Scan(&id, &name, &owner, &publish, &bot, &triage, &whoPulled, &lastUsed)
+		`SELECT id, name, owner, team, publish, bot, triage, who_pulled, coalesce(last_used, 0) FROM tokens
+		 WHERE hash=? AND (expires_at IS NULL OR expires_at>?)`, hashSecret(tok), s.now().Unix()).Scan(&id, &name, &owner, &team, &publish, &bot, &triage, &whoPulled, &lastUsed)
 	if errors.Is(err, sql.ErrNoRows) {
 		return principal{}, false, nil
 	}
@@ -145,9 +151,9 @@ func (s *Server) lookupClientToken(ctx context.Context, tok string) (principal, 
 		}
 	}
 	if bot {
-		return principal{Actor: botPrefix + name, Email: owner, Publish: publish, Triage: triage, WhoPulled: whoPulled}, true, nil
+		return principal{Actor: botPrefix + name, Email: owner, Publish: publish, Triage: triage, WhoPulled: whoPulled, Team: team}, true, nil
 	}
-	return principal{Actor: owner + " (" + name + ")", Email: owner, Publish: publish}, true, nil
+	return principal{Actor: owner + " (" + name + ")", Email: owner, Publish: publish, Team: team}, true, nil
 }
 
 // botPrefix marks a token for a CI system or service, so the record names the system, not whoever
@@ -173,12 +179,15 @@ func (s *Server) createToken(ctx context.Context, owner, name string, o tokenOpt
 		expires = s.now().Add(ttl).Unix()
 	}
 	_, err = s.db.ExecContext(ctx,
-		`INSERT INTO tokens (hash, name, owner, publish, bot, triage, who_pulled, created_at, expires_at) VALUES (?,?,?,?,?,?,?,?,?)`,
-		hashSecret(plain), name, owner, o.Publish, boolInt(o.Bot), boolInt(o.Triage), boolInt(o.WhoPulled), s.now().Unix(), expires)
+		`INSERT INTO tokens (hash, name, owner, team, publish, bot, triage, who_pulled, created_at, expires_at) VALUES (?,?,?,?,?,?,?,?,?,?)`,
+		hashSecret(plain), name, owner, o.Team, o.Publish, boolInt(o.Bot), boolInt(o.Triage), boolInt(o.WhoPulled), s.now().Unix(), expires)
 	return plain, err
 }
 
-type tokenOptions struct{ Publish, Bot, Triage, WhoPulled bool }
+type tokenOptions struct {
+	Publish, Bot, Triage, WhoPulled bool
+	Team                            string
+}
 
 // --- Web sessions
 

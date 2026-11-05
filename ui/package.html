@@ -8,6 +8,15 @@
   </div>
 </header>
 
+{{if and .Teams (not .Private)}}
+<form class="view-as" action="{{pkgpath .Eco .Name}}" method="get">
+  <label for="view-team">Decisions for</label>
+  <select id="view-team" name="team"><option value="">Everyone, the default policy</option>{{$v := .ViewTeam}}{{range .Teams}}<option value="{{.Name}}" {{if eq .Name $v}}selected{{end}}>{{.Name}}</option>{{end}}</select>
+  <button type="submit" class="button button-small">Show</button>
+  {{if .ViewTeam}}<span class="muted small">Showing what {{.ViewTeam}}'s tokens get. Quarantine settings below are still everyone's.</span>{{end}}
+</form>
+{{end}}
+
 {{if not .Private}}
 <div class="columns columns-even">
   <section class="panel">

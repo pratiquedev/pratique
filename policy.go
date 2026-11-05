@@ -268,13 +268,22 @@ func (s *Server) policyFor(ctx context.Context, eco, name string) (*pkgPolicy, e
 	for _, o := range ov {
 		m[o.Version] = o
 	}
-	q, _, err := s.quarantineFor(ctx, eco, name)
+	q, source, err := s.quarantineFor(ctx, eco, name)
 	if err != nil {
 		return nil, err
 	}
 	rules, err := s.rules(ctx)
 	if err != nil {
 		return nil, err
+	}
+	if name := teamOf(ctx); name != "" {
+		t, err := s.loadTeam(ctx, name)
+		if err != nil {
+			return nil, err
+		}
+		if t != nil {
+			q = s.applyTeam(t, eco, source, q, rules)
+		}
 	}
 	custom, err := s.customFeedEntries(ctx, eco, name)
 	if err != nil {

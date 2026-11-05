@@ -1,0 +1,38 @@
+{{define "content"}}{{with .Data}}
+{{$admin := $.User.Admin}}
+<header class="page-head">
+  <div><h1>Teams</h1><p class="page-sub">Give a group of tokens its own quarantine and rules, such as strict for production CI and looser for experiments. Known malware and a person's decision on a package apply to everyone.</p></div>
+</header>
+
+{{if .Teams}}
+<ul class="team-grid">
+  {{range .Teams}}
+  <li class="card team-card">
+    <div class="card-head">
+      <div>
+        <h2><a href="/teams/{{.Name}}">{{.Name}}</a>{{if .Managed}} <span class="tag">In code</span>{{end}}</h2>
+        <p class="muted small">{{plural .Tokens "token"}}</p>
+      </div>
+    </div>
+    {{if .Changes}}
+    <dl class="team-changes">{{range .Changes}}<div><dt>{{.Label}}</dt><dd>{{.Value}}</dd></div>{{end}}</dl>
+    {{else}}
+    <p class="muted small">Same as everyone, until you change something.</p>
+    {{end}}
+  </li>
+  {{end}}
+</ul>
+{{else}}
+<p class="empty panel">No teams yet, so every token follows the same policy. That's a fine place to start.</p>
+{{end}}
+
+{{if $admin}}
+<section class="panel section">
+  <div class="panel-head"><h2>Create a team</h2></div>
+  <form action="/teams" method="post" class="inline-form">
+    <div class="field field-grow"><label for="name">Name</label><input id="name" name="name" required maxlength="60" spellcheck="false" placeholder="production-ci"></div>
+    <button type="submit" class="button button-primary">Create team</button>
+  </form>
+</section>
+{{end}}
+{{end}}{{end}}

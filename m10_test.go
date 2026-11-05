@@ -454,3 +454,222 @@ func TestUploadLockfileFromTheBrowser(t *testing.T) {
 		t.Fatal("the upload should be searchable")
 	}
 }
+
+// fetchAs reads what a token is offered.
+func (w *world) offeredTo(token, name string) map[string]any {
+	w.t.Helper()
+	code, body := w.get("/npm/"+name, "Authorization", "Bearer "+token, "Accept", "application/vnd.npm.install-v1+json")
+	if code == http.StatusForbidden {
+		return map[string]any{}
+	}
+	if code != http.StatusOK {
+		w.t.Fatalf("metadata: %d %s", code, body)
+	}
+	var doc struct {
+		Versions map[string]any `json:"versions"`
+	}
+	if err := json.Unmarshal([]byte(body), &doc); err != nil {
+		w.t.Fatal(err)
+	}
+	return doc.Versions
+}
+
+func (w *world) saveTeam(c *http.Client, name string, form url.Values) int {
+	w.t.Helper()
+	code, _, _ := w.form(c, "/teams/"+url.PathEscape(name), form)
+	return code
+}
+
+func TestTeamsChangeWhatTheirTokensGet(t *testing.T) {
+	w := newWorld(t)
+	w.addNPMSpec("shared", []npmSpec{{Version: "1.0.0", Time: days(60), Publisher: "a"}, {Version: "1.0.1", Time: days(10), Publisher: "a"}, {Version: "2.0.0", Time: days(1), Publisher: "a"}})
+	admin := w.adminBrowser()
+	w.form(admin, "/teams", url.Values{"name": {"prod ci"}})
+	w.form(admin, "/teams", url.Values{"name": {"sandbox"}})
+	if code := w.saveTeam(admin, "prod ci", url.Values{"quarantine": {"custom"}, "value": {"14"}, "unit": {"days"}}); code >= 400 {
+		t.Fatalf("save: %d", code)
+	}
+	w.saveTeam(admin, "sandbox", url.Values{"quarantine": {"custom"}, "value": {"0"}, "unit": {"days"}})
+	token := func(name, team string) string {
+		tok, err := w.s.createToken(t.Context(), "dev@example.com", name, tokenOptions{Bot: true, Team: team}, 0)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return tok
+	}
+	plain, prod, sandbox := token("plain", ""), token("prod", "prod ci"), token("box", "sandbox")
+
+	has := func(tok, v string) bool { _, ok := w.offeredTo(tok, "shared")[v]; return ok }
+	if !has(plain, "1.0.1") || has(plain, "2.0.0") {
+		t.Fatal("the default policy holds only the newest")
+	}
+	if has(prod, "1.0.1") || !has(prod, "1.0.0") {
+		t.Fatal("a 14-day team shouldn't get a 10-day-old release")
+	}
+	if !has(sandbox, "2.0.0") {
+		t.Fatal("a team with no quarantine should get the newest")
+	}
+	if code, _ := w.get("/npm/shared/-/shared-1.0.1.tgz", "Authorization", "Bearer "+prod); code == http.StatusOK {
+		t.Fatal("the team's policy must also apply at download")
+	}
+	if code, _ := w.get("/npm/shared/-/shared-1.0.1.tgz", "Authorization", "Bearer "+plain); code != http.StatusOK {
+		t.Fatalf("the same file for the default policy: %d", code)
+	}
+
+	// Malware and a person's decision apply to everyone, whatever a team says.
+	w.form(admin, "/overrides", url.Values{"eco": {"npm"}, "name": {"shared"}, "version": {"2.0.0"}, "action": {"block"}, "reason": {"no"}})
+	if has(sandbox, "2.0.0") {
+		t.Fatal("a person's block applies to every team")
+	}
+	w.form(admin, "/overrides/delete", url.Values{"eco": {"npm"}, "name": {"shared"}, "version": {"2.0.0"}})
+	w.osv["shared"] = `{"vulns":[{"id":"MAL-3","affected":[{"package":{"name":"shared","ecosystem":"npm"},"versions":["2.0.0"]}]}]}`
+	if _, err := w.s.intel(t.Context(), "npm", "shared", true); err != nil {
+		t.Fatal(err)
+	}
+	if has(sandbox, "2.0.0") {
+		t.Fatal("known malware is refused for every team")
+	}
+	w.osv["shared"] = `{}`
+	if _, err := w.s.intel(t.Context(), "npm", "shared", true); err != nil {
+		t.Fatal(err)
+	}
+
+	// A rule for one package is the most specific decision, so it wins.
+	w.form(admin, "/settings/quarantine", url.Values{"eco": {"npm"}, "name": {"shared"}, "value": {"1"}, "unit": {"hours"}})
+	if !has(prod, "2.0.0") {
+		t.Fatal("a package's own quarantine should beat the team's")
+	}
+	w.form(admin, "/settings/quarantine/delete", url.Values{"eco": {"npm"}, "name": {"shared"}})
+
+	// The package page shows a team's view.
+	_, page := w.page(admin, "/packages/npm/shared?team=prod%20ci")
+	if !strings.Contains(page, "Showing what prod ci") {
+		t.Fatal("the page should say whose view it is")
+	}
+	// Moving a token applies to its next request, and deleting a team sends tokens back.
+	var id int64
+	w.s.db.QueryRow(`SELECT id FROM tokens WHERE name='plain'`).Scan(&id)
+	w.form(admin, fmt.Sprintf("/tokens/%d/team", id), url.Values{"team": {"prod ci"}})
+	if has(plain, "1.0.1") {
+		t.Fatal("a moved token should follow its new team")
+	}
+	if code, _, _ := w.form(admin, fmt.Sprintf("/tokens/%d/team", id), url.Values{"team": {"nope"}}); code != http.StatusBadRequest {
+		t.Fatalf("no such team: %d", code)
+	}
+	w.form(admin, "/teams/prod%20ci/delete", url.Values{})
+	if !has(prod, "1.0.1") {
+		t.Fatal("deleting a team sends its tokens back to the default policy")
+	}
+}
+
+func TestTeamRules(t *testing.T) {
+	w := newWorld(t)
+	w.addNPMSpec("edgy", []npmSpec{{Version: "1.0.0", Time: days(60), Publisher: "a"}, {Version: "1.0.1", Time: days(30), Publisher: "stranger"}})
+	admin := w.adminBrowser()
+	w.form(admin, "/teams", url.Values{"name": {"strict"}})
+	if code := w.saveTeam(admin, "strict", url.Values{"quarantine": {"inherit"}, "mode-new-publisher": {modeBlock}, "mode-cve": {"inherit"}}); code >= 400 {
+		t.Fatalf("save: %d", code)
+	}
+	strict, _ := w.s.createToken(t.Context(), "dev@example.com", "s", tokenOptions{Bot: true, Team: "strict"}, 0)
+	plain, _ := w.s.createToken(t.Context(), "dev@example.com", "p", tokenOptions{Bot: true}, 0)
+	if _, ok := w.offeredTo(strict, "edgy")["1.0.1"]; ok {
+		t.Fatal("this team blocks a new publisher")
+	}
+	if _, ok := w.offeredTo(plain, "edgy")["1.0.1"]; !ok {
+		t.Fatal("everyone else only gets a warning")
+	}
+	_, page := w.page(admin, "/teams")
+	if !strings.Contains(page, "New publisher") || !strings.Contains(page, "Block") || !strings.Contains(page, "1 token") {
+		t.Fatal("the list should say what's different")
+	}
+	for _, bad := range []url.Values{
+		{"mode-new-publisher": {"fast-track"}},
+		{"mode-cve": {modeWarn}, "param-cve": {"huge"}},
+		{"mode-dormant-release": {modeWarn}, "param-dormant-release": {"0"}},
+		{"quarantine": {"custom"}, "value": {"999"}, "unit": {"days"}},
+		{"quarantine": {"custom"}, "value": {"soon"}, "unit": {"days"}},
+	} {
+		if code := w.saveTeam(admin, "strict", bad); code != http.StatusBadRequest {
+			t.Errorf("%v: %d", bad, code)
+		}
+	}
+	if _, ok := w.offeredTo(strict, "edgy")["1.0.1"]; ok {
+		t.Fatal("a refused save mustn't change the team")
+	}
+	for _, name := range []string{"", " ", "../x", strings.Repeat("a", 61), "<b>"} {
+		if code, _, _ := w.form(admin, "/teams", url.Values{"name": {name}}); code != http.StatusBadRequest {
+			t.Errorf("name %q: %d", name, code)
+		}
+	}
+	if code, _, _ := w.form(admin, "/teams", url.Values{"name": {"strict"}}); code != http.StatusConflict {
+		t.Fatalf("duplicate: %d", code)
+	}
+	w.s.cfg.Allowed = []string{"@example.com"}
+	viewer := w.sessionFor("dev@example.com")
+	if code, _ := w.page(viewer, "/teams/strict"); code != http.StatusOK {
+		t.Fatalf("viewers can read a team: %d", code)
+	}
+	if code := w.saveTeam(viewer, "strict", url.Values{}); code != http.StatusForbidden {
+		t.Fatalf("a viewer saved a team: %d", code)
+	}
+	if code, _, _ := w.form(viewer, "/tokens", url.Values{"name": {"sneak"}, "expires_days": {"30"}, "team": {"strict"}}); code != http.StatusForbidden {
+		t.Fatalf("a viewer chose a team: %d", code)
+	}
+	if code, _ := w.page(admin, "/teams/nope"); code != http.StatusNotFound {
+		t.Fatalf("no such team: %d", code)
+	}
+}
+
+// Policy as code can't be undone from the UI.
+func TestUITeamsCantRelaxTheConfigFile(t *testing.T) {
+	_, m, err := parseConfigFile(writeConfig(t, `
+access:
+  client_tokens: { ci: abcdefghijklmnop }
+quarantine:
+  npm: 30d
+rules:
+  new-publisher: { action: block }
+teams:
+  - name: from-file
+    quarantine: 1d
+    rules:
+      new-publisher: { action: warn }
+    tokens: [ci]
+`))
+	if err != nil {
+		t.Fatal(err)
+	}
+	w := newWorld(t)
+	w.addNPMSpec("guarded", []npmSpec{{Version: "1.0.0", Time: days(60), Publisher: "a"}, {Version: "1.0.1", Time: days(10), Publisher: "stranger"}})
+	admin := w.adminBrowser()
+	w.form(admin, "/teams", url.Values{"name": {"from-ui"}})
+	w.saveTeam(admin, "from-ui", url.Values{"quarantine": {"custom"}, "value": {"0"}, "unit": {"days"}, "mode-new-publisher": {modeOff}})
+	w.s.cfg.Managed = m
+	w.s.cfg.ClientTokens = map[string]string{"ci": "abcdefghijklmnop"}
+	ui, _ := w.s.createToken(t.Context(), "dev@example.com", "u", tokenOptions{Bot: true, Team: "from-ui"}, 0)
+	if _, ok := w.offeredTo(ui, "guarded")["1.0.1"]; ok {
+		t.Fatal("a UI team relaxed what the config file sets")
+	}
+	if _, ok := w.offeredTo("abcdefghijklmnop", "guarded")["1.0.1"]; !ok {
+		t.Fatal("a team in the file itself may change it")
+	}
+	if code := w.saveTeam(admin, "from-file", url.Values{}); code != http.StatusConflict {
+		t.Fatalf("editing a team from the file: %d", code)
+	}
+	if code, _, _ := w.form(admin, "/teams/from-file/delete", url.Values{}); code != http.StatusConflict {
+		t.Fatalf("deleting a team from the file: %d", code)
+	}
+	for _, bad := range []string{
+		"teams:\n  - name: a\n  - name: a\n",
+		"teams:\n  - name: '../x'\n",
+		"teams:\n  - name: a\n    quarantine: soon\n",
+		"teams:\n  - name: a\n    rules: { nope: { action: warn } }\n",
+		"teams:\n  - name: a\n    rules: { typosquat: { action: fast-track } }\n",
+		"teams:\n  - name: a\n    rules: { typosquat: { action: warn, severity: high } }\n",
+		"teams:\n  - name: a\n    tokens: [missing]\n",
+	} {
+		if _, _, err := parseConfigFile(writeConfig(t, bad)); err == nil {
+			t.Errorf("%q should be refused", bad)
+		}
+	}
+}

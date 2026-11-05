@@ -245,6 +245,30 @@ and threat data are all checked on every request, downloads are still verified a
 threat data has its own schedule. A release that first appears while the list is cached is judged by when
 the list was fetched, so it isn't mistaken for a backdated one.
 
+## Teams
+
+A team gives a group of tokens its own quarantine and rules, such as strict for production CI and looser
+for experiments. Create one under **Teams**, then choose it when creating a token, or move a token under
+**Access tokens**. A token's next request uses the new policy, and a token with no team follows the default.
+
+```yaml
+teams:
+  - name: production-ci
+    quarantine: 14d
+    rules:
+      new-publisher: { action: block }
+    tokens: [ci]   # names under access.client_tokens
+```
+
+Anything a team doesn't set follows the Settings page. **What a team can't do:**
+
+- Change known malware or a person's decision on a package, which apply to everyone.
+- Override a quarantine rule set for one package, because that's the most specific decision.
+- If made in the UI, relax something the config file sets. A team in the config file can.
+
+To check a team's policy, open a package and choose the team next to **Decisions for**. People's sign-ins
+and AI agents use the default policy.
+
 ## Risk rules
 
 Under **Settings**, each rule can be off, warn or block. Warn shows a flag on the package page and

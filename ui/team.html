@@ -1,0 +1,66 @@
+{{define "content"}}{{with .Data}}
+{{$admin := $.User.Admin}}{{$t := .Team}}{{$locked := or (not $admin) $t.Managed}}
+<p class="back-link"><a href="/teams">All teams</a></p>
+<header class="page-head">
+  <div><h1>{{$t.Name}}{{if $t.Managed}} <span class="tag">In code</span>{{end}}</h1><p class="page-sub">{{if $t.Managed}}Set in the config file.{{else}}Anything left as "same as everyone" follows the Settings page, including later changes to it.{{end}}</p></div>
+</header>
+
+<form action="/teams/{{$t.Name}}" method="post">
+<section class="panel">
+  <div class="panel-head"><h2>Quarantine</h2></div>
+  {{if .QuarantineLocked}}<p class="callout">A registry's quarantine is set in the config file, and a team made here can't change it for that registry.</p>{{end}}
+  <fieldset class="choice" {{if $locked}}disabled{{end}}>
+    <legend class="sr">How long this team's clients wait for new releases</legend>
+    <label class="check"><input type="radio" name="quarantine" value="inherit" {{if not .CustomQuarantine}}checked{{end}}> Same as everyone <span class="muted small">(its registry's setting)</span></label>
+    <div class="choice-row">
+      <label class="check"><input type="radio" name="quarantine" value="custom" {{if .CustomQuarantine}}checked{{end}}> Its own:</label>
+      <div class="field"><label for="q-value" class="sr">Hold new releases for</label><input id="q-value" name="value" type="number" min="0" max="8760" value="{{.QuarantineValue}}"></div>
+      <div class="field"><label for="q-unit" class="sr">Unit</label><select id="q-unit" name="unit"><option value="days" {{if not .QuarantineHours}}selected{{end}}>Days</option><option value="hours" {{if .QuarantineHours}}selected{{end}}>Hours</option></select></div>
+    </div>
+  </fieldset>
+  <p class="muted small">A rule for one package, set on its page, still wins.</p>
+</section>
+
+<section class="panel section">
+  <div class="panel-head"><h2>Rules</h2></div>
+  <div class="setting-rows">
+  {{range .Rules}}
+    <div class="setting-row">
+      <div class="setting-name">
+        <strong>{{.Label}}</strong>{{if .Locked}} <span class="tag">In code</span>{{end}}
+        <div class="muted small">{{if .Locked}}The config file sets this, so a team made here can't change it.{{else}}Everyone else: {{.DefaultText}}{{if .Param}} ({{.Param}}{{if .ParamUnit}} {{.ParamUnit}}{{end}}){{end}}{{end}}</div>
+      </div>
+      {{if .ParamLabel}}<div class="field"><label for="param-{{.Code}}">{{.ParamLabel}}</label>
+        {{$p := .TeamParam}}{{if eq .ParamKind "severity"}}<select id="param-{{.Code}}" name="param-{{.Code}}" {{if or $locked .Locked}}disabled{{end}}>
+          <option value="" {{if eq $p ""}}selected{{end}}>Same as everyone</option>
+          <option value="low" {{if eq $p "low"}}selected{{end}}>Low</option>
+          <option value="moderate" {{if eq $p "moderate"}}selected{{end}}>Moderate</option>
+          <option value="high" {{if eq $p "high"}}selected{{end}}>High</option>
+          <option value="critical" {{if eq $p "critical"}}selected{{end}}>Critical</option>
+        </select>{{else if eq .ParamKind "number"}}<span class="input-unit"><input id="param-{{.Code}}" name="param-{{.Code}}" type="number" min="1" max="120" value="{{$p}}" placeholder="{{.Param}}" {{if or $locked .Locked}}disabled{{end}}><span class="muted small">{{.ParamUnit}}</span></span>{{else}}<input id="param-{{.Code}}" name="param-{{.Code}}" value="{{$p}}" maxlength="500" spellcheck="false" placeholder="Same as everyone" {{if or $locked .Locked}}disabled{{end}}>{{end}}</div>{{end}}
+      <div class="field"><label for="mode-{{.Code}}">Action</label>
+        <select id="mode-{{.Code}}" name="mode-{{.Code}}" {{if or $locked .Locked}}disabled{{end}}>
+          <option value="inherit" {{if .Inherit}}selected{{end}}>Same as everyone</option>
+          {{$mode := .TeamMode}}{{range .ModeList}}<option value="{{.}}" {{if eq . $mode}}selected{{end}}>{{title .}}</option>{{end}}
+        </select></div>
+    </div>
+  {{end}}
+  </div>
+  {{if not $locked}}<div class="form-footer"><button type="submit" class="button button-primary">Save {{$t.Name}}</button></div>{{end}}
+</section>
+</form>
+
+<section class="panel section">
+  <div class="panel-head"><h2>Tokens</h2>{{if $admin}}<a class="small" href="/tokens">Manage tokens</a>{{end}}</div>
+  {{if .Tokens}}<ul class="rows rows-tight">{{range .Tokens}}<li><span>{{.}}</span></li>{{end}}</ul>
+  {{else}}<p class="muted">No tokens yet, so this team has no effect. Choose it when creating a token, or move one under <a href="/tokens">Access tokens</a>.</p>{{end}}
+</section>
+
+{{if and $admin (not $t.Managed)}}
+<details class="disclosure section">
+  <summary>Delete this team</summary>
+  <p class="muted small">Its tokens go back to the policy everyone else follows, which applies to their next request.</p>
+  <form action="/teams/{{$t.Name}}/delete" method="post"><button type="submit" class="button">Delete {{$t.Name}}</button></form>
+</details>
+{{end}}
+{{end}}{{end}}

@@ -153,6 +153,12 @@ CREATE TABLE project_packages (
   project_id INTEGER NOT NULL, eco TEXT NOT NULL, name TEXT NOT NULL, version TEXT NOT NULL,
   PRIMARY KEY (project_id, eco, name, version));
 CREATE INDEX project_packages_pkg ON project_packages (eco, name, version);
+`, `
+CREATE TABLE teams (
+  name TEXT PRIMARY KEY, quarantine_seconds INTEGER, actor TEXT NOT NULL, updated_at INTEGER NOT NULL);
+CREATE TABLE team_rules (
+  team TEXT NOT NULL, code TEXT NOT NULL, mode TEXT NOT NULL, param TEXT NOT NULL, PRIMARY KEY (team, code));
+ALTER TABLE tokens ADD COLUMN team TEXT NOT NULL DEFAULT '';
 `}
 
 type event struct {

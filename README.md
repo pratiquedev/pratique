@@ -14,6 +14,7 @@ with a web UI, and needs no external services to get started.
   publishers, dropped provenance, sudden releases after silence, and deprecated or unmaintained packages.
 - **Fast-track security fixes:** a release named as the fix for a vulnerability you're exposed to can skip
   quarantine, unless it looks like an account takeover.
+- **Teams:** give a group of tokens its own quarantine and rules, such as strict for production CI.
 - **Hard stop at download:** lockfiles and direct URLs are checked too, not just metadata.
 - **Release diff:** see exactly what changed between two versions before you allow one.
 - **Policy preview:** see what a rule would have done to your last 30 days of downloads before you

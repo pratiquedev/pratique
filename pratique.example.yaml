@@ -87,6 +87,15 @@ rules:                                  # action is off, warn or block
   typosquat: { action: block }
   license: { action: block, deny: [AGPL-3.0, unknown] }
 
+# A team's tokens get its quarantine and rules. Anything left out follows the settings above. Known
+# malware and a person's decision on a package apply to everyone.
+teams:
+  - name: production-ci
+    quarantine: 14d
+    rules:
+      new-publisher: { action: block }
+    tokens: [ci]   # names under access.client_tokens
+
 exceptions:
   - registry: npm
     name: esbuild

@@ -19,6 +19,7 @@
     <div class="field field-grow"><label for="name">Name</label><input id="name" name="name" required maxlength="60" placeholder="laptop"></div>
     <div class="field"><label for="exp">Expires</label><select id="exp" name="expires_days">{{range .Expiries}}<option value="{{.Days}}">{{.Label}}</option>{{end}}</select></div>
     {{if $admin}}<div class="field"><label for="kind">For</label><select id="kind" name="kind"><option value="person">Me</option><option value="bot">A bot or CI system</option><option value="agent">An AI triage agent</option></select></div>
+    {{if .Teams}}<div class="field"><label for="team">Team</label><select id="team" name="team"><option value="">Default policy</option>{{range .Teams}}<option value="{{.Name}}">{{.Name}}</option>{{end}}</select></div>{{end}}
     <label class="check"><input type="checkbox" name="publish"> Can publish private packages</label>
     <label class="check"><input type="checkbox" name="who_pulled"> AI agent can see who downloaded what</label>{{end}}
     <button type="submit" class="button button-primary">Create token</button>
@@ -29,13 +30,14 @@
   <div class="section-head"><h2>{{if $admin}}All tokens{{else}}Your tokens{{end}}</h2></div>
   {{if .List}}
   <div class="table-wrap"><table>
-    <thead><tr><th scope="col">Name</th><th scope="col">Owner</th><th scope="col">Access</th><th scope="col">Last used</th><th scope="col">Expires</th><th scope="col"><span class="sr">Actions</span></th></tr></thead>
+    <thead><tr><th scope="col">Name</th><th scope="col">Owner</th><th scope="col">Access</th>{{if .Teams}}<th scope="col">Team</th>{{end}}<th scope="col">Last used</th><th scope="col">Expires</th><th scope="col"><span class="sr">Actions</span></th></tr></thead>
     <tbody>
     {{range .List}}
       <tr>
         <td>{{.Name}}{{if .Triage}} <span class="tag">AI agent</span>{{else if .Bot}} <span class="tag">Bot</span>{{end}}</td>
         <td class="cell-who">{{.Owner}}</td>
         <td>{{if .Triage}}{{if .WhoPulled}}Triage, and who downloaded{{else}}Triage{{end}}{{else if .Publish}}<span class="tag">Read and publish</span>{{else}}Read{{end}}</td>
+        {{if $.Data.Teams}}<td class="nowrap">{{if $admin}}{{if not .Triage}}{{$tok := .}}<form action="/tokens/{{.ID}}/team" method="post" class="row-form"><input type="hidden" name="page" value="{{$.Data.Pager.Page}}"><label class="sr" for="team-{{.ID}}">Team for {{.Name}}</label><select id="team-{{.ID}}" name="team"><option value="" {{if eq $tok.Team ""}}selected{{end}}>Default policy</option>{{range $.Data.Teams}}<option value="{{.Name}}" {{if eq .Name $tok.Team}}selected{{end}}>{{.Name}}</option>{{end}}</select><button type="submit" class="button button-small">Move<span class="sr"> {{.Name}}</span></button></form>{{end}}{{else if .Team}}{{.Team}}{{else}}<span class="muted">Default policy</span>{{end}}</td>{{end}}
         <td class="nowrap muted">{{if .LastUsed.IsZero}}Never{{else}}<span title="{{absolute .LastUsed}}">{{ago .LastUsed}}</span>{{end}}</td>
         <td class="nowrap muted">{{if .ExpiresAt.IsZero}}Never{{else}}<span title="{{absolute .ExpiresAt}}">{{ago .ExpiresAt}}</span>{{end}}</td>
         <td class="cell-actions"><form action="/tokens/{{.ID}}/revoke" method="post"><input type="hidden" name="page" value="{{$.Data.Pager.Page}}"><button type="submit" class="button button-small">Revoke<span class="sr"> {{.Name}}</span></button></form></td>

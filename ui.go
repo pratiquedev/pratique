@@ -14,6 +14,7 @@ import (
 	"net/url"
 	"path/filepath"
 	"regexp"
+	"slices"
 	"sort"
 	"strconv"
 	"strings"
@@ -53,7 +54,7 @@ func newUI() (*uiT, error) {
 		return nil, err
 	}
 	u := &uiT{pages: map[string]*template.Template{}, bare: map[string]*template.Template{}}
-	for _, p := range []string{"overview", "packages", "package", "projects", "project", "activity", "requests", "incidents", "tokens", "settings", "connect", "message", "diff", "simulate", "feeds", "exceptions"} {
+	for _, p := range []string{"overview", "packages", "package", "projects", "project", "teams", "team", "activity", "requests", "incidents", "tokens", "settings", "connect", "message", "diff", "simulate", "feeds", "exceptions"} {
 		t, err := base.Clone()
 		if err != nil {
 			return nil, err
@@ -213,6 +214,12 @@ func (s *Server) uiRoutes() http.Handler {
 	mux.HandleFunc("GET /projects/{id}", user(s.uiProject))
 	mux.HandleFunc("POST /projects/upload", user(s.uiUploadLockfile))
 	mux.HandleFunc("POST /projects/{id}/delete", admin(s.uiDeleteProject))
+	mux.HandleFunc("GET /teams", user(s.uiTeams))
+	mux.HandleFunc("GET /teams/{name}", user(s.uiTeam))
+	mux.HandleFunc("POST /teams", admin(s.uiCreateTeam))
+	mux.HandleFunc("POST /teams/{name}", admin(s.uiSaveTeam))
+	mux.HandleFunc("POST /teams/{name}/delete", admin(s.uiDeleteTeam))
+	mux.HandleFunc("POST /tokens/{id}/team", admin(s.uiSetTokenTeam))
 	mux.HandleFunc("GET /activity", user(s.uiActivity))
 	mux.HandleFunc("GET /incidents", user(s.uiIncidents))
 	mux.HandleFunc("GET /requests", user(s.uiRequests))
@@ -259,6 +266,10 @@ var notices = map[string]string{
 	"request-denied":     "Request denied.",
 	"quarantine-saved":   "Quarantine setting saved. It applies to the next request.",
 	"project-saved":      "Project saved.",
+	"team-created":       "Team created. Change what it needs below, then give it some tokens.",
+	"team-saved":         "Team saved. It applies to its tokens' next request.",
+	"team-deleted":       "Team deleted. Its tokens went back to the default policy.",
+	"token-moved":        "Token moved. It applies to the token's next request.",
 	"project-removed":    "Project removed.",
 	"cache-saved":        "Metadata cache saved. It applies to the next request.",
 	"quarantine-removed": "Quarantine rule removed.",
@@ -284,6 +295,8 @@ func (s *Server) render(w http.ResponseWriter, r *http.Request, code int, page, 
 		pd.Nav = "packages"
 	case "project":
 		pd.Nav = "projects"
+	case "team":
+		pd.Nav = "teams"
 	case "simulate":
 		pd.Nav = "settings"
 	case "requests":
@@ -733,6 +746,17 @@ func (s *Server) privateReleases(ctx context.Context, eco, name string) ([]relea
 
 func (s *Server) uiPackage(w http.ResponseWriter, r *http.Request) {
 	ctx := r.Context()
+	teams, err := s.allTeams(ctx)
+	if err != nil {
+		s.serverError(w, r, err)
+		return
+	}
+	viewTeam := r.URL.Query().Get("team")
+	if slices.ContainsFunc(teams, func(t team) bool { return t.Name == viewTeam }) {
+		ctx = withTeam(ctx, viewTeam)
+	} else {
+		viewTeam = ""
+	}
 	eco, name := r.PathValue("eco"), normalizeForEco(r.PathValue("eco"), r.PathValue("name"))
 	if !validName(eco, name) {
 		s.message(w, r, http.StatusNotFound, "No such package", "Package names may use letters, numbers, dots, dashes and underscores. npm scopes are also allowed.")
@@ -837,7 +861,8 @@ func (s *Server) uiPackage(w http.ResponseWriter, r *http.Request) {
 	}
 	s.render(w, r, http.StatusOK, "package", name, map[string]any{
 		"UsedBy": usedBy,
-		"Eco":    eco, "Name": name, "Private": private, "Releases": rels, "Total": total, "Shown": len(rels),
+		"Teams":  teams, "ViewTeam": viewTeam,
+		"Eco": eco, "Name": name, "Private": private, "Releases": rels, "Total": total, "Shown": len(rels),
 		"Cleared": counts["cleared"], "Held": counts["held"], "Refused": counts["refused"],
 		"Overrides": ovs, "Events": events, "Quarantine": q, "QuarantineSource": source, "QuarantineValue": qValue, "QuarantineHours": qHours, "QuarantineManaged": s.managedQuarantine(eco, name),
 		"Expiries": expiryOptions,
@@ -1294,6 +1319,7 @@ type tokenRow struct {
 	ID                              int64
 	Name, Owner                     string
 	Publish, Bot, Triage, WhoPulled bool
+	Team                            string
 	CreatedAt, LastUsed, ExpiresAt  time.Time
 }
 
@@ -1309,7 +1335,7 @@ func (s *Server) tokenList(ctx context.Context, r *http.Request, p principal) ([
 		return nil, pager{}, err
 	}
 	page := newPager(r, total, tokensPageSize)
-	rows, err := s.db.QueryContext(ctx, `SELECT id, name, owner, publish, bot, triage, who_pulled, created_at, coalesce(last_used,0), coalesce(expires_at,0) FROM tokens`+where+` ORDER BY id DESC LIMIT ? OFFSET ?`, append(args, page.Size, page.Offset())...)
+	rows, err := s.db.QueryContext(ctx, `SELECT id, name, owner, team, publish, bot, triage, who_pulled, created_at, coalesce(last_used,0), coalesce(expires_at,0) FROM tokens`+where+` ORDER BY id DESC LIMIT ? OFFSET ?`, append(args, page.Size, page.Offset())...)
 	if err != nil {
 		return nil, pager{}, err
 	}
@@ -1318,7 +1344,7 @@ func (s *Server) tokenList(ctx context.Context, r *http.Request, p principal) ([
 	for rows.Next() {
 		var t tokenRow
 		var created, used, exp int64
-		if err := rows.Scan(&t.ID, &t.Name, &t.Owner, &t.Publish, &t.Bot, &t.Triage, &t.WhoPulled, &created, &used, &exp); err != nil {
+		if err := rows.Scan(&t.ID, &t.Name, &t.Owner, &t.Team, &t.Publish, &t.Bot, &t.Triage, &t.WhoPulled, &created, &used, &exp); err != nil {
 			return nil, pager{}, err
 		}
 		t.CreatedAt = time.Unix(created, 0)
@@ -1339,8 +1365,13 @@ func (s *Server) renderTokens(w http.ResponseWriter, r *http.Request, created st
 		s.serverError(w, r, err)
 		return
 	}
+	teams, err := s.allTeams(r.Context())
+	if err != nil {
+		s.serverError(w, r, err)
+		return
+	}
 	s.render(w, r, http.StatusOK, "tokens", "Access tokens", map[string]any{
-		"List": list, "Pager": page, "Created": created, "Expiries": []struct {
+		"List": list, "Pager": page, "Created": created, "Teams": teams, "Expiries": []struct {
 			Days  int
 			Label string
 		}{{90, "90 days"}, {30, "30 days"}, {365, "1 year"}, {0, "No expiry"}},
@@ -1368,6 +1399,22 @@ func (s *Server) uiCreateToken(w http.ResponseWriter, r *http.Request) {
 	}
 	kind := r.PostFormValue("kind")
 	opts := tokenOptions{Publish: publish, Bot: kind == "bot" || kind == "agent", Triage: kind == "agent", WhoPulled: kind == "agent" && r.PostFormValue("who_pulled") == "on"}
+	if team := r.PostFormValue("team"); team != "" {
+		if !p.Admin {
+			s.message(w, r, http.StatusForbidden, "Admin access required", "Only admins can put a token in a team.")
+			return
+		}
+		t, err := s.loadTeam(r.Context(), team)
+		if err != nil {
+			s.serverError(w, r, err)
+			return
+		}
+		if t == nil {
+			s.message(w, r, http.StatusBadRequest, "That token wasn't created", "There's no team with that name.")
+			return
+		}
+		opts.Team = team
+	}
 	if opts.Bot && !p.Admin {
 		s.message(w, r, http.StatusForbidden, "Admin access required", "Only admins can create tokens for bots and AI agents. Ask an admin to create one.")
 		return
