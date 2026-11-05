@@ -138,9 +138,10 @@ func (s *Server) npmMetadata(w http.ResponseWriter, r *http.Request, name string
 	var newestBlockedAt time.Time
 	var newestVerdict verdict
 	abbreviated := strings.Contains(r.Header.Get("Accept"), "application/vnd.npm.install-v1+json")
+	facts := npmFacts(doc, s.now())
 	for ver, raw := range doc.versions {
 		pub := doc.published(ver)
-		v := pol.check(ver, pub)
+		v := pol.check(ver, pub, facts[ver])
 		if !v.OK {
 			withheld = append(withheld, ver)
 			if newestBlocked == "" || pub.After(newestBlockedAt) {
@@ -326,6 +327,7 @@ func (s *Server) npmTarball(w http.ResponseWriter, r *http.Request, name, file s
 		s.metaError(w, err)
 		return
 	}
+	facts := npmFacts(doc, s.now())
 	for ver, raw := range doc.versions {
 		var v struct {
 			Dist struct {
@@ -346,7 +348,7 @@ func (s *Server) npmTarball(w http.ResponseWriter, r *http.Request, name, file s
 		}
 		s.serveArtifact(w, r, artifactReq{
 			Eco: "npm", Name: name, Version: ver, File: file,
-			UpstreamURL: v.Dist.Tarball, Declared: declared, Published: doc.published(ver),
+			UpstreamURL: v.Dist.Tarball, Declared: declared, Published: doc.published(ver), Facts: facts[ver],
 		})
 		return
 	}

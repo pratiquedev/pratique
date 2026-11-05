@@ -35,11 +35,25 @@ default = true</code></pre>
 </section>
 
 <section class="panel">
+  <h2>Composer</h2>
+  <p class="muted">Add this to <code>composer.json</code>. Turning off Packagist keeps every download on Pratique:</p>
+<pre><code>{
+  "repositories": [
+    {"type": "composer", "url": "{{.URL}}/composer"},
+    {"packagist.org": false}
+  ]{{if .Insecure}},
+  "config": {"secure-http": false}{{end}}
+}</code></pre>
+  {{if .TokensRequired}}<p class="muted small">Add your token to <code>auth.json</code>: <code>{"http-basic": {"{{.Host}}": {"username": "token", "password": "YOUR_TOKEN"}}}</code></p>{{end}}
+</section>
+
+<section class="panel">
   <h2>Publish private packages</h2>
   {{if .Reserved}}
   <p class="muted">Package names must match a reserved pattern (<code>{{join .Reserved ", "}}</code>), and the token needs publish access.</p>
 <pre><code>npm publish --registry={{.URL}}/npm/
-uv publish --publish-url {{.URL}}/pypi/legacy/ --token YOUR_TOKEN</code></pre>
+uv publish --publish-url {{.URL}}/pypi/legacy/ --token YOUR_TOKEN
+curl -u token:YOUR_TOKEN --upload-file package.zip '{{.URL}}/composer/upload?version=1.0.0'</code></pre>
   {{else}}
   <p class="muted">Set <code>PRATIQUE_RESERVED</code> to your internal name patterns, such as <code>@acme/*,acme-*</code>, to turn on publishing. A private package can never shadow a public one.</p>
   {{end}}
@@ -52,7 +66,11 @@ uv publish --publish-url {{.URL}}/pypi/legacy/ --token YOUR_TOKEN</code></pre>
 <pre><code>registry.npmjs.org
 registry.yarnpkg.com
 pypi.org
-files.pythonhosted.org</code></pre>
+files.pythonhosted.org
+repo.packagist.org
+packagist.org
+api.github.com
+codeload.github.com</code></pre>
   <p class="muted">Then make CI fail when a lockfile points anywhere else:</p>
 <pre><code>pratique lockcheck --registry {{.URL}}</code></pre>
 </section>

@@ -13,6 +13,7 @@
     <select id="eco" name="eco">
       <option value="npm" {{if eq .Eco "npm"}}selected{{end}}>npm</option>
       <option value="pypi" {{if eq .Eco "pypi"}}selected{{end}}>Python</option>
+      <option value="composer" {{if eq .Eco "composer"}}selected{{end}}>Composer</option>
     </select>
   </div>
   <button type="submit" class="button">Search</button>
@@ -40,6 +41,6 @@
 {{else if .Q}}
 <p class="empty panel">No client has requested a package matching “{{.Q}}”.</p>
 {{else}}
-<p class="empty panel">Packages appear here after a client requests them. <a href="/connect">Connect npm, pip or uv</a> to start.</p>
+<p class="empty panel">Packages appear here after a client requests them. <a href="/connect">Connect npm, pip, uv or Composer</a> to start.</p>
 {{end}}
 {{end}}{{end}}

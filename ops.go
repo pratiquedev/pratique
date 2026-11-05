@@ -173,6 +173,7 @@ func (s *Server) handleMetrics(w http.ResponseWriter, r *http.Request) {
 	gauge("pratique_artifacts", "Cached upstream files.", scalar(`SELECT count(*) FROM artifacts`))
 	gauge("pratique_artifact_bytes", "Size of cached upstream files.", scalar(`SELECT coalesce(sum(size),0) FROM artifacts`))
 	gauge("pratique_private_files", "Published private files.", scalar(`SELECT count(*) FROM private_files`))
+	gauge("pratique_feed_last_sync_timestamp_seconds", "When the threat feed last synced.", scalar(`SELECT coalesce(max(synced_at),0) FROM feed_cursor`))
 	w.Header().Set("Content-Type", "text/plain; version=0.0.4; charset=utf-8")
 	io.WriteString(w, b.String())
 }

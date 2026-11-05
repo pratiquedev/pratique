@@ -17,7 +17,7 @@ fail() { echo "FAIL  $1"; [ -n "${2:-}" ] && echo "$2" | tail -5 | sed 's/^/    
 
 start() { # port quarantine
   PRATIQUE_LISTEN=127.0.0.1:$1 PRATIQUE_DATA=$work/data-$1 PRATIQUE_QUARANTINE=$2 \
-    PRATIQUE_ADMIN_TOKEN=$ADMIN PRATIQUE_RESERVED='@pratique-e2e/*,pratique-e2e-*' ./pratique >"$work/server-$1.log" 2>&1 &
+    PRATIQUE_ADMIN_TOKEN=$ADMIN PRATIQUE_RESERVED='@pratique-e2e/*,pratique-e2e-*,pratique-e2e/*' ./pratique >"$work/server-$1.log" 2>&1 &
   pids+=($!)
   for _ in $(seq 50); do
     node -e "fetch('http://127.0.0.1:$1/healthz').then(r=>process.exit(r.ok?0:1)).catch(()=>process.exit(1))" && return
@@ -182,6 +182,53 @@ fi
 if out=$(uv publish --publish-url "$R/pypi/legacy/" --token "$TOKEN" "$work/pratique_e2e_core-1.0.0-py3-none-any.whl" 2>&1); then pass "uv publish works with a publish token"; else fail "uv publish works with a publish token" "$out"; fi
 if out=$(uvx -q twine upload --non-interactive --repository-url "$R/pypi/legacy/" -u __token__ -p "$TOKEN" "$work/pratique_e2e_core-1.0.1-py3-none-any.whl" 2>&1); then pass "twine upload works with a publish token"; else fail "twine upload works with a publish token" "$out"; fi
 if out=$(uv pip install -q --python "$work/venv/bin/python" --index-url "$R/pypi/simple/" pratique-e2e-core 2>&1) && "$work/venv/bin/python" -c "import pratique_e2e_core, importlib.metadata as m; assert m.version('pratique-e2e-core') == '1.0.1'"; then pass "uv installs the newest private package back"; else fail "uv installs the private package back" "$out"; fi
+
+echo "--- Composer protocol (no client)"
+if ! node scripts/e2e-composer.mjs "$R" "$ADMIN"; then fails=$((fails + 1)); fi
+
+mkzip() { python3 -I -c "
+import sys, zipfile
+with zipfile.ZipFile(sys.argv[1], 'w') as z:
+    z.writestr('pkg/composer.json', '{\"name\": \"pratique-e2e/core\", \"description\": \"e2e\", \"autoload\": {\"psr-4\": {\"E2e\\\\\\\\\": \"src/\"}}}')
+    z.writestr('pkg/src/Core.php', '<?php namespace E2e; class Core {}')
+" "$1"; }
+mkzip "$work/core.zip"
+cat > "$work/upload.mjs" <<UPLOAD
+import { readFileSync } from 'node:fs';
+const up = (tok, v) => fetch('$R/composer/upload?version=' + v, {method: 'PUT', body: readFileSync('$work/core.zip'), headers: {Authorization: 'Basic ' + btoa('token:' + tok)}}).then(r => r.status);
+const read = await up('$READ', '1.0.0'), first = await up('$TOKEN', '1.0.0'), second = await up('$TOKEN', '1.0.0');
+const meta = await (await fetch('$R/composer/p2/pratique-e2e/core.json')).json();
+const v = meta.packages['pratique-e2e/core'][0];
+const file = await fetch(v.dist.url);
+const same = Buffer.from(await file.arrayBuffer()).equals(readFileSync('$work/core.zip'));
+console.log(read, first, second, v.version, same);
+UPLOAD
+got=$(node "$work/upload.mjs")
+if [ "$got" = "403 201 409 1.0.0 true" ]; then pass "private Composer upload: read token refused, published once, then immutable"; else fail "private Composer upload" "$got"; fi
+
+echo "--- Composer client"
+if command -v composer >/dev/null 2>&1; then
+  mkdir -p "$work/php" && cd "$work/php"
+  cat > composer.json <<COMPOSER
+{"repositories": [{"type": "composer", "url": "$R/composer"}, {"packagist.org": false}],
+ "config": {"secure-http": false, "preferred-install": "dist"}}
+COMPOSER
+  export COMPOSER_HOME="$work/composer-home" COMPOSER_CACHE_DIR="$work/composer-cache" COMPOSER_NO_INTERACTION=1
+  if out=$(composer require monolog/monolog 2>&1) && [ -f vendor/monolog/monolog/composer.json ]; then pass "composer require installs monolog and its dependencies"; else fail "composer require" "$out"; fi
+  if ! grep -q '"source"' composer.lock && ! grep -q 'github.com' <(grep '"url"' composer.lock); then pass "composer.lock has no Git source or GitHub URL"; else fail "composer.lock points around Pratique"; fi
+  if out=$(composer require pratique-e2e/core:1.0.0 2>&1) && [ -f vendor/pratique-e2e/core/src/Core.php ]; then pass "composer installs the private package"; else fail "composer installs the private package" "$out"; fi
+  if out=$(composer audit --format=json 2>&1); echo "$out" | grep -q '"advisories"'; then pass "composer audit works through Pratique"; else fail "composer audit" "$out"; fi
+  rm -rf vendor "$COMPOSER_CACHE_DIR"
+  if out=$(composer install 2>&1) && [ -f vendor/monolog/monolog/composer.json ]; then pass "composer install works from the lockfile"; else fail "composer install from the lockfile" "$out"; fi
+  cd - >/dev/null
+  if out=$(./pratique lockcheck --registry "$R" "$work/php" 2>&1); then pass "lockcheck accepts composer.lock"; else fail "lockcheck accepts composer.lock" "$out"; fi
+else
+  echo "SKIP  composer isn't installed, so the real client wasn't tested. Install it and rerun."
+fi
+
+echo "--- Threat feed"
+n=$(sqlite3 "$work/data-$P/pratique.db" "SELECT count(*) FROM feed_cursor")
+if [ "$n" = 3 ]; then pass "the live OSV change feed synced for all three registries"; else fail "the live OSV change feed synced" "$n of 3. $(tail -3 "$work/server-$P.log")"; fi
 
 echo "--- Audit"
 db=$work/data-$P/pratique.db

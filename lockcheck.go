@@ -2,6 +2,8 @@ package main
 
 import (
 	"bufio"
+	"bytes"
+	"encoding/json"
 	"errors"
 	"flag"
 	"fmt"
@@ -22,6 +24,7 @@ var lockSources = map[string][]*regexp.Regexp{
 	"pnpm-lock.yaml":      {regexp.MustCompile(`tarball:\s*([^\s,}]+)`), regexp.MustCompile(`repo:\s*([^\s,}]+)`)},
 	"uv.lock":             {regexp.MustCompile(`\b(?:registry|url|git)\s*=\s*"([^"]+)"`)},
 	"poetry.lock":         {regexp.MustCompile(`^\s*url\s*=\s*"([^"]+)"`)},
+	"composer.lock":       nil, // parsed as JSON, because funding and homepage links also use "url"
 }
 
 var (
@@ -62,8 +65,44 @@ func isRequirements(base string) bool {
 	return strings.HasSuffix(base, ".txt") && strings.Contains(base, "requirements")
 }
 
+// scanComposerLock reads only the fields Composer downloads from.
+func scanComposerLock(r io.Reader, file, host string) ([]lockFinding, error) {
+	raw, err := io.ReadAll(r)
+	if err != nil {
+		return nil, err
+	}
+	type source struct {
+		URL string `json:"url"`
+	}
+	type pkg struct {
+		Source source `json:"source"`
+		Dist   source `json:"dist"`
+	}
+	var doc struct {
+		Packages    []pkg `json:"packages"`
+		PackagesDev []pkg `json:"packages-dev"`
+	}
+	if err := json.Unmarshal(raw, &doc); err != nil {
+		return nil, fmt.Errorf("composer.lock isn't valid JSON: %w", err)
+	}
+	var out []lockFinding
+	for _, p := range append(doc.Packages, doc.PackagesDev...) {
+		for _, u := range []string{p.Source.URL, p.Dist.URL} {
+			if u != "" && !sourceAllowed(u, host) {
+				escaped, _ := json.Marshal(u)
+				line := 1 + bytes.Count(raw[:max(bytes.Index(raw, escaped), 0)], []byte("\n"))
+				out = append(out, lockFinding{File: file, Line: line, Source: redactSource(u)})
+			}
+		}
+	}
+	return out, nil
+}
+
 func scanLockfile(r io.Reader, file, host string) ([]lockFinding, error) {
 	base := filepath.Base(file)
+	if base == "composer.lock" {
+		return scanComposerLock(r, file, host)
+	}
 	patterns := lockSources[base]
 	var out []lockFinding
 	sc := bufio.NewScanner(r)

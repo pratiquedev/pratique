@@ -26,10 +26,11 @@ const (
 
 // verdict is the outcome for one version. Until is set only while a version is held.
 type verdict struct {
-	OK     bool
-	Rule   string
-	Reason string
-	Until  time.Time
+	OK      bool
+	Rule    string
+	Reason  string
+	Until   time.Time
+	Signals []riskSignal
 }
 
 // Status is the word used across the log and UI: cleared, held or refused.
@@ -46,6 +47,7 @@ func (v verdict) Status() string {
 type malEntry struct {
 	ID       string
 	Summary  string
+	Severity string `json:",omitempty"`
 	Versions []string
 	Ranges   []malRange
 	All      bool // the record names no versions at all, so it covers the whole package
@@ -61,7 +63,7 @@ func (m malEntry) matches(version string) bool {
 		return true
 	}
 	for _, v := range m.Versions {
-		if strings.EqualFold(v, version) {
+		if strings.EqualFold(trimV(v), trimV(version)) {
 			return true
 		}
 	}
@@ -71,6 +73,14 @@ func (m malEntry) matches(version string) bool {
 		}
 	}
 	return false
+}
+
+// trimV drops the v that Composer versions often carry, so v2.0.1 matches 2.0.1.
+func trimV(v string) string {
+	if len(v) > 1 && (v[0] == 'v' || v[0] == 'V') && v[1] >= '0' && v[1] <= '9' {
+		return v[1:]
+	}
+	return v
 }
 
 func (r malRange) contains(v string) bool {
@@ -85,7 +95,7 @@ func (r malRange) contains(v string) bool {
 		}
 	}
 	if r.Fixed != "" {
-		if cmp, ok := compareVersions(v, r.Fixed); ok && (cmp > 0 || strings.EqualFold(v, r.Fixed)) {
+		if cmp, ok := compareVersions(v, r.Fixed); ok && (cmp > 0 || strings.EqualFold(trimV(v), trimV(r.Fixed))) {
 			return false
 		}
 	}
@@ -121,6 +131,7 @@ func compareVersions(a, b string) (int, bool) {
 }
 
 func releaseNumbers(v string) ([]int, bool) {
+	v = trimV(v)
 	if strings.Contains(v, "!") {
 		return nil, false
 	}
@@ -149,10 +160,13 @@ type override struct {
 }
 
 type pkgPolicy struct {
-	s          *Server
-	quarantine time.Duration
-	mal        []malEntry
-	overrides  map[string]override
+	s           *Server
+	quarantine  time.Duration
+	mal         []malEntry
+	vulns       []malEntry
+	rules       map[string]rule
+	typosquatOf string
+	overrides   map[string]override
 }
 
 func (s *Server) reserved(name string) bool {
@@ -165,7 +179,7 @@ func (s *Server) reserved(name string) bool {
 }
 
 func (s *Server) policyFor(ctx context.Context, eco, name string) (*pkgPolicy, error) {
-	mal, err := s.malware(ctx, eco, name, false)
+	data, err := s.intel(ctx, eco, name, false)
 	if err != nil {
 		return nil, err
 	}
@@ -181,11 +195,20 @@ func (s *Server) policyFor(ctx context.Context, eco, name string) (*pkgPolicy, e
 	if err != nil {
 		return nil, err
 	}
-	return &pkgPolicy{s: s, quarantine: q, mal: mal, overrides: m}, nil
+	rules, err := s.rules(ctx)
+	if err != nil {
+		return nil, err
+	}
+	p := &pkgPolicy{s: s, quarantine: q, mal: data.Malware, vulns: data.Vulns, rules: rules, overrides: m}
+	if rules["typosquat"].Mode != modeOff {
+		p.typosquatOf = typosquatTarget(eco, name)
+	}
+	return p, nil
 }
 
 // check applies the rule order documented in PLAN.md.
-func (p *pkgPolicy) check(version string, published time.Time) verdict {
+func (p *pkgPolicy) check(version string, published time.Time, facts versionFacts) verdict {
+	signals := p.signalsFor(version, facts)
 	exact, hasExact := p.overrides[version]
 	wild, hasWild := p.overrides["*"]
 	if hasExact && exact.Action == "block" {
@@ -195,7 +218,7 @@ func (p *pkgPolicy) check(version string, published time.Time) verdict {
 		return verdict{Rule: "override", Reason: "package blocked by " + wild.Actor + ": " + wild.Reason}
 	}
 	if hasExact && exact.Action == "allow" {
-		return verdict{OK: true, Rule: "override", Reason: "allowed by " + exact.Actor + ": " + exact.Reason}
+		return verdict{OK: true, Rule: "override", Reason: "allowed by " + exact.Actor + ": " + exact.Reason, Signals: signals}
 	}
 	for _, m := range p.mal {
 		if m.matches(version) {
@@ -206,8 +229,11 @@ func (p *pkgPolicy) check(version string, published time.Time) verdict {
 			return verdict{Rule: "malware", Reason: reason}
 		}
 	}
+	if facts.Refuse != "" {
+		return verdict{Rule: "changed-upstream", Reason: facts.Refuse}
+	}
 	if hasWild && wild.Action == "allow" {
-		return verdict{OK: true, Rule: "override", Reason: "package allowed by " + wild.Actor + ": " + wild.Reason}
+		return verdict{OK: true, Rule: "override", Reason: "package allowed by " + wild.Actor + ": " + wild.Reason, Signals: signals}
 	}
 	if version == "" {
 		return verdict{Rule: "no-version", Reason: "could not determine the version from the filename"}
@@ -215,10 +241,15 @@ func (p *pkgPolicy) check(version string, published time.Time) verdict {
 	if published.IsZero() {
 		return verdict{Rule: "no-publish-time", Reason: "the registry gives no publish time, so its age cannot be verified"}
 	}
-	if until := published.Add(p.quarantine); p.s.now().Before(until) {
-		return verdict{Rule: "quarantine", Until: until, Reason: "in quarantine until " + until.UTC().Format("2006-01-02 15:04 UTC")}
+	for _, sig := range signals {
+		if p.rules[sig.Code].Mode == modeBlock {
+			return verdict{Rule: sig.Code, Reason: "blocked by the " + strings.ToLower(ruleLabel(sig.Code)) + " rule: " + sig.Detail, Signals: signals}
+		}
 	}
-	return verdict{OK: true, Rule: "age", Reason: "past the quarantine window with no malware reports"}
+	if until := published.Add(p.quarantine); p.s.now().Before(until) {
+		return verdict{Rule: "quarantine", Until: until, Reason: "in quarantine until " + until.UTC().Format("2006-01-02 15:04 UTC"), Signals: signals}
+	}
+	return verdict{OK: true, Rule: "age", Reason: "past the quarantine window with no malware reports", Signals: signals}
 }
 
 const maxQuarantine = 365 * 24 * time.Hour
@@ -271,37 +302,49 @@ func (s *Server) overridesFor(ctx context.Context, eco, name string) ([]override
 
 var errIntelUnavailable = errors.New("threat data unavailable")
 
-// malware returns malware entries for a package. A stale copy is preferred to an outage, but a
-// package with no threat data at all is not served.
+// intelData is what OSV reports for one package.
+type intelData struct {
+	Malware []malEntry
+	Vulns   []malEntry
+}
+
 func (s *Server) malware(ctx context.Context, eco, name string, force bool) ([]malEntry, error) {
+	d, err := s.intel(ctx, eco, name, force)
+	return d.Malware, err
+}
+
+// intel returns a package's OSV records. A stale copy is preferred to an outage, but a package with
+// no threat data at all is not served.
+func (s *Server) intel(ctx context.Context, eco, name string, force bool) (intelData, error) {
 	var body []byte
 	var fetched int64
 	err := s.db.QueryRowContext(ctx, `SELECT body, fetched_at FROM intel WHERE eco=? AND name=?`, eco, name).Scan(&body, &fetched)
 	cached := err == nil
 	if err != nil && !errors.Is(err, sql.ErrNoRows) {
-		return nil, err
+		return intelData{}, err
 	}
-	var entries []malEntry
+	var data intelData
 	if cached {
-		if err := json.Unmarshal(body, &entries); err != nil {
+		// Copies from older versions have a different shape, and simply get refreshed.
+		if err := json.Unmarshal(body, &data); err != nil {
 			cached = false
 		}
 	}
 	if cached && !force && s.now().Sub(time.Unix(fetched, 0)) < intelTTL {
-		return entries, nil
+		return data, nil
 	}
 
 	fresh, err := s.queryOSV(ctx, eco, name)
 	if err != nil {
 		if cached {
 			slog.Warn("OSV unavailable, using stale threat data", "eco", eco, "name", name, "err", err)
-			return entries, nil
+			return data, nil
 		}
-		return nil, fmt.Errorf("%w: %v", errIntelUnavailable, err)
+		return intelData{}, fmt.Errorf("%w: %v", errIntelUnavailable, err)
 	}
 	body, err = json.Marshal(fresh)
 	if err != nil {
-		return nil, err
+		return intelData{}, err
 	}
 	_, err = s.db.ExecContext(ctx,
 		`INSERT INTO intel (eco, name, body, fetched_at) VALUES (?,?,?,?)
@@ -329,19 +372,23 @@ type osvVuln struct {
 	Withdrawn        string        `json:"withdrawn"`
 	Affected         []osvAffected `json:"affected"`
 	DatabaseSpecific struct {
-		CWEs []string `json:"cwe_ids"`
+		CWEs     []string `json:"cwe_ids"`
+		Severity string   `json:"severity"`
 	} `json:"database_specific"`
 }
 
 func osvEcosystem(eco string) string {
-	if eco == "pypi" {
+	switch eco {
+	case "pypi":
 		return "PyPI"
+	case "composer":
+		return "Packagist"
 	}
 	return "npm"
 }
 
-func (s *Server) queryOSV(ctx context.Context, eco, name string) ([]malEntry, error) {
-	entries := []malEntry{}
+func (s *Server) queryOSV(ctx context.Context, eco, name string) (intelData, error) {
+	data := intelData{Malware: []malEntry{}, Vulns: []malEntry{}}
 	token := ""
 	for range 50 {
 		q := map[string]any{"package": map[string]string{"name": name, "ecosystem": osvEcosystem(eco)}}
@@ -350,16 +397,16 @@ func (s *Server) queryOSV(ctx context.Context, eco, name string) ([]malEntry, er
 		}
 		b, err := json.Marshal(q)
 		if err != nil {
-			return nil, err
+			return intelData{}, err
 		}
 		req, err := http.NewRequestWithContext(ctx, http.MethodPost, s.cfg.OSVURL+"/v1/query", bytes.NewReader(b))
 		if err != nil {
-			return nil, err
+			return intelData{}, err
 		}
 		req.Header.Set("Content-Type", "application/json")
 		resp, err := s.http.Do(req)
 		if err != nil {
-			return nil, err
+			return intelData{}, err
 		}
 		var out struct {
 			Vulns []osvVuln `json:"vulns"`
@@ -367,24 +414,27 @@ func (s *Server) queryOSV(ctx context.Context, eco, name string) ([]malEntry, er
 		}
 		if resp.StatusCode != http.StatusOK {
 			resp.Body.Close()
-			return nil, fmt.Errorf("OSV returned %d", resp.StatusCode)
+			return intelData{}, fmt.Errorf("OSV returned %d", resp.StatusCode)
 		}
 		err = json.NewDecoder(io.LimitReader(resp.Body, maxIntelBytes)).Decode(&out)
 		resp.Body.Close()
 		if err != nil {
-			return nil, fmt.Errorf("decoding OSV response: %w", err)
+			return intelData{}, fmt.Errorf("decoding OSV response: %w", err)
 		}
 		for _, v := range out.Vulns {
 			if e, ok := malwareEntry(v, name, osvEcosystem(eco)); ok {
-				entries = append(entries, e)
+				data.Malware = append(data.Malware, e)
+			} else if e, ok := affectedEntry(v, name, osvEcosystem(eco)); ok && v.Withdrawn == "" && !isMalwareRecord(v) {
+				e.Severity = v.DatabaseSpecific.Severity
+				data.Vulns = append(data.Vulns, e)
 			}
 		}
 		if out.Next == "" {
-			return entries, nil
+			return data, nil
 		}
 		token = out.Next
 	}
-	return nil, errors.New("OSV pagination did not finish")
+	return intelData{}, errors.New("OSV pagination did not finish")
 }
 
 // Older reports predate the MAL- namespace: crossenv and ua-parser-js are only marked by CWE-506,
@@ -405,13 +455,19 @@ func isMalwareRecord(v osvVuln) bool {
 	return malwareSummary.MatchString(v.Summary)
 }
 
-// malwareEntry converts an OSV record. A record may split a package across several affected
+// malwareEntry converts an OSV malware record. A record may split a package across several affected
 // blocks, some with only ranges, so it covers the whole package only when no block names any
 // version or range.
 func malwareEntry(v osvVuln, name, ecosystem string) (malEntry, bool) {
 	if !isMalwareRecord(v) || v.Withdrawn != "" {
 		return malEntry{}, false
 	}
+	e, found := affectedEntry(v, name, ecosystem)
+	e.All = found && len(e.Versions) == 0 && len(e.Ranges) == 0
+	return e, found
+}
+
+func affectedEntry(v osvVuln, name, ecosystem string) (malEntry, bool) {
 	e := malEntry{ID: v.ID, Summary: v.Summary}
 	found := false
 	for _, a := range v.Affected {
@@ -426,7 +482,6 @@ func malwareEntry(v osvVuln, name, ecosystem string) (malEntry, bool) {
 			}
 		}
 	}
-	e.All = found && len(e.Versions) == 0 && len(e.Ranges) == 0
 	return e, found
 }
 
@@ -485,20 +540,49 @@ func (s *Server) recheck(ctx context.Context) error {
 		return err
 	}
 
-	// ponytail: one OSV query per cached package each hour; switch to the feed sync in M3.
-	var last row
-	var mal []malEntry
+	// ponytail: one OSV query per cached package each hour, as a safety net behind the change feed.
+	done := map[row]bool{}
 	for _, a := range all {
-		if a.eco != last.eco || a.name != last.name {
-			if mal, err = s.malware(ctx, a.eco, a.name, true); err != nil {
-				slog.Warn("recheck skipped a package", "name", a.name, "err", err)
-				mal = nil
-			}
-			last = a
+		key := row{a.eco, a.name, ""}
+		if done[key] {
+			continue
 		}
+		done[key] = true
+		if err := s.recheckPackage(ctx, a.eco, a.name); err != nil {
+			slog.Warn("recheck skipped a package", "name", a.name, "err", err)
+		}
+	}
+	return nil
+}
+
+// recheckPackage refreshes a package's threat data, which also updates what clients are offered,
+// and opens an incident for any version already pulled that's now reported as malware.
+func (s *Server) recheckPackage(ctx context.Context, eco, name string) error {
+	mal, err := s.malware(ctx, eco, name, true)
+	if err != nil {
+		return err
+	}
+	rows, err := s.db.QueryContext(ctx, `SELECT DISTINCT version FROM artifacts WHERE eco=? AND name=?`, eco, name)
+	if err != nil {
+		return err
+	}
+	var versions []string
+	for rows.Next() {
+		var v string
+		if err := rows.Scan(&v); err != nil {
+			rows.Close()
+			return err
+		}
+		versions = append(versions, v)
+	}
+	rows.Close()
+	if err := rows.Err(); err != nil {
+		return err
+	}
+	for _, v := range versions {
 		for _, m := range mal {
-			if m.matches(a.version) {
-				s.openIncident(ctx, "malware-after-pull", a.eco, a.name, a.version, m.ID+": cached and possibly installed before this report appeared")
+			if m.matches(v) {
+				s.openIncident(ctx, "malware-after-pull", eco, name, v, m.ID+": cached and possibly installed before this report appeared")
 				break
 			}
 		}

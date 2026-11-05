@@ -45,7 +45,7 @@
   {{if $admin}}
   <form action="/settings/quarantine" method="post" class="inline-form">
     <div class="field field-grow"><label for="p-name">Package name</label><input id="p-name" name="name" required spellcheck="false" autocomplete="off"></div>
-    <div class="field"><label for="p-eco">Registry</label><select id="p-eco" name="eco"><option value="npm">npm</option><option value="pypi">Python</option></select></div>
+    <div class="field"><label for="p-eco">Registry</label><select id="p-eco" name="eco"><option value="npm">npm</option><option value="pypi">Python</option><option value="composer">Composer</option></select></div>
     <div class="field"><label for="p-value">Hold for</label><input id="p-value" name="value" type="number" min="0" max="8760" required class="input-short"></div>
     <div class="field"><label for="p-unit">Unit</label><select id="p-unit" name="unit"><option value="days">Days</option><option value="hours">Hours</option></select></div>
     <button type="submit" class="button">Add rule</button>
@@ -53,6 +53,37 @@
   {{else if not .Packages}}
   <p class="muted">No package rules.</p>
   {{end}}
+</section>
+
+<section class="panel section">
+  <div class="panel-head"><h2>Risk rules</h2></div>
+  <p class="muted panel-intro">Warn shows a flag on the package and logs each download, without stopping it. Block refuses the version. Everything starts on warn, so you can see what a rule would catch before you block with it.</p>
+  <div class="setting-rows">
+  {{range .Rules}}
+    <form action="/settings/rules" method="post" class="setting-row">
+      <input type="hidden" name="code" value="{{.Code}}">
+      <div class="setting-name">
+        <strong>{{.Label}}</strong> <span class="muted small">{{.Applies}}</span>
+        <div class="muted small rule-help">{{.Help}}</div>
+      </div>
+      {{if .ParamLabel}}<div class="field"><label for="param-{{.Code}}">{{.ParamLabel}}</label>
+        {{if eq .Code "cve"}}<select id="param-{{.Code}}" name="param" {{if not $admin}}disabled{{end}}>
+          <option value="low" {{if eq .Param "low"}}selected{{end}}>Low</option>
+          <option value="moderate" {{if eq .Param "moderate"}}selected{{end}}>Moderate</option>
+          <option value="high" {{if eq .Param "high"}}selected{{end}}>High</option>
+          <option value="critical" {{if eq .Param "critical"}}selected{{end}}>Critical</option>
+        </select>
+        {{else}}<input id="param-{{.Code}}" name="param" value="{{.Param}}" maxlength="500" spellcheck="false" {{if not $admin}}disabled{{end}}>{{end}}</div>{{end}}
+      <div class="field"><label for="mode-{{.Code}}">Action</label>
+        <select id="mode-{{.Code}}" name="mode" {{if not $admin}}disabled{{end}}>
+          <option value="off" {{if eq .Mode "off"}}selected{{end}}>Off</option>
+          <option value="warn" {{if eq .Mode "warn"}}selected{{end}}>Warn</option>
+          <option value="block" {{if eq .Mode "block"}}selected{{end}}>Block</option>
+        </select></div>
+      {{if $admin}}<button type="submit" class="button">Save<span class="sr"> {{.Label}} rule</span></button>{{end}}
+    </form>
+  {{end}}
+  </div>
 </section>
 
 <section class="panel section">
@@ -64,6 +95,7 @@
     <div><dt>Admin token sign-in</dt><dd>{{if .AdminToken}}On{{else}}Off{{end}}</dd></div>
     <div><dt>Package access without a token</dt><dd>{{if .Anonymous}}Allowed, local address only{{else}}Not allowed{{end}}</dd></div>
     <div><dt>Reserved names</dt><dd class="code">{{if .Reserved}}{{join .Reserved ", "}}{{else}}None{{end}}</dd></div>
+    <div><dt>Threat feed synced</dt><dd>{{if .FeedAt.IsZero}}Not yet{{else}}{{ago .FeedAt}}{{end}}</dd></div>
     <div><dt>Alert webhook</dt><dd>{{if .Webhook}}Configured{{else}}Not configured{{end}}</dd></div>
     <div><dt>Prometheus metrics</dt><dd>{{if .Metrics}}On{{else}}Off{{end}}</dd></div>
   </dl>

@@ -84,8 +84,8 @@
     {{range .Releases}}
       <tr>
         <td class="nowrap">{{template "status" .Status}}</td>
-        <td class="code nowrap">{{.Version}}</td>
-        <td class="cell-why">{{title .Verdict.Reason}}</td>
+        <td class="code nowrap">{{if .Version}}{{.Version}}{{else}}<span class="muted">Unreadable filename</span>{{end}}</td>
+        <td class="cell-why">{{title .Verdict.Reason}}{{if .Verdict.Signals}}<ul class="signals">{{range .Verdict.Signals}}<li title="{{.Detail}}"><strong>{{ruleLabel .Code}}:</strong> {{.Detail}}</li>{{end}}</ul>{{end}}</td>
         <td class="nowrap muted">{{if .Published.IsZero}}Unknown{{else}}<span title="{{absolute .Published}}">{{ago .Published}}</span>{{end}}</td>
         <td class="cell-who">{{if .PulledBy}}{{join .PulledBy ", "}}{{else}}<span class="muted">Not pulled</span>{{end}}</td>
         {{if not $private}}

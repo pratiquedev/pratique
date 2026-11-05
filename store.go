@@ -16,6 +16,7 @@ import (
 	"net/url"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"time"
 
@@ -79,6 +80,16 @@ CREATE TABLE private_files (
 CREATE UNIQUE INDEX private_npm_version ON private_files (name, version) WHERE eco='npm';
 CREATE TABLE private_tags (
   name TEXT NOT NULL, tag TEXT NOT NULL, version TEXT NOT NULL, PRIMARY KEY (name, tag));
+`, `
+ALTER TABLE artifacts ADD COLUMN sha1 TEXT;
+CREATE TABLE seen_versions (
+  eco TEXT NOT NULL, name TEXT NOT NULL, version TEXT NOT NULL, ref TEXT NOT NULL,
+  first_seen INTEGER NOT NULL, PRIMARY KEY (eco, name, version));
+CREATE TABLE rules (
+  code TEXT PRIMARY KEY, mode TEXT NOT NULL, param TEXT NOT NULL, actor TEXT NOT NULL,
+  updated_at INTEGER NOT NULL);
+CREATE TABLE feed_cursor (
+  eco TEXT PRIMARY KEY, cursor TEXT NOT NULL, synced_at INTEGER NOT NULL);
 `}
 
 func openDB(path string) (*sql.DB, error) {
@@ -161,9 +172,14 @@ var errNotFound = errors.New("not found upstream")
 
 // metaURL returns the upstream metadata URL and Accept header for a package.
 func (s *Server) metaURL(eco, name string) (string, string) {
-	if eco == "npm" {
+	switch eco {
+	case "npm":
 		// Always the full document: the abbreviated one omits the publish times quarantine needs.
 		return s.cfg.NPMUpstream + "/" + strings.ReplaceAll(url.PathEscape(name), "%40", "@"), "application/json"
+	case "composer":
+		return s.cfg.PackagistURL + "/p2/" + name + ".json", "application/json"
+	case "pypi-json":
+		return s.cfg.PyPIUpstream + "/pypi/" + name + "/json", "application/json"
 	}
 	return s.cfg.PyPIUpstream + "/simple/" + name + "/", "application/vnd.pypi.simple.v1+json"
 }
@@ -239,13 +255,13 @@ func (s *Server) upstreamAllowed(raw string) bool {
 	if err != nil || u.User != nil {
 		return false
 	}
-	for _, base := range []string{s.cfg.NPMUpstream, s.cfg.PyPIUpstream, s.cfg.PyPIFiles} {
+	for _, base := range []string{s.cfg.NPMUpstream, s.cfg.PyPIUpstream, s.cfg.PyPIFiles, s.cfg.PackagistURL, s.cfg.PackagistAPI} {
 		b, err := url.Parse(base)
 		if err == nil && u.Scheme == b.Scheme && u.Host == b.Host {
 			return true
 		}
 	}
-	return false
+	return u.Scheme == "https" && slices.Contains(s.cfg.ComposerDistHosts, u.Host)
 }
 
 // artifactReq describes one file a client wants, already resolved from trusted metadata.
@@ -255,6 +271,7 @@ type artifactReq struct {
 	Declared                 string // "sha512-<base64>", "sha256-<hex>" or "sha1-<hex>"
 	Published                time.Time
 	Sidecar                  bool // a PEP 658 metadata file, audited with its parent file
+	Facts                    versionFacts
 }
 
 // serveArtifact is the hard stop. Policy runs again here because lockfiles and direct URLs never
@@ -268,7 +285,7 @@ func (s *Server) serveArtifact(w http.ResponseWriter, r *http.Request, a artifac
 		s.unavailable(w, err)
 		return
 	}
-	v := pol.check(a.Version, a.Published)
+	v := pol.check(a.Version, a.Published, a.Facts)
 	if !v.OK {
 		e := base
 		e.Action, e.Rule, e.Detail = v.Status(), v.Rule, v.Reason
@@ -313,6 +330,14 @@ func (s *Server) serveArtifact(w http.ResponseWriter, r *http.Request, a artifac
 		e := base
 		e.Action, e.Rule, e.Detail = "cleared", v.Rule, "sha256:"+sum
 		s.logEvent(ctx, e)
+		if len(v.Signals) > 0 {
+			details := make([]string, 0, len(v.Signals))
+			for _, sig := range v.Signals {
+				details = append(details, ruleLabel(sig.Code)+": "+sig.Detail)
+			}
+			e.Action, e.Rule, e.Detail = "flagged", v.Signals[0].Code, "served with warnings. "+strings.Join(details, "; ")
+			s.logEvent(ctx, e)
+		}
 	}
 	s.serveBlob(w, r, sum)
 }
@@ -423,6 +448,9 @@ func (s *Server) download(ctx context.Context, a artifactReq) (string, error) {
 		got = hex.EncodeToString(h256.Sum(nil))
 	case "sha1":
 		got = hex.EncodeToString(h1.Sum(nil))
+	case "ref":
+		// The registry has no file hash to compare. Pinning this download's hash happens below.
+		got = want
 	default:
 		return "", fmt.Errorf("%w: unsupported algorithm %q", errHashMismatch, algo)
 	}
@@ -442,7 +470,7 @@ func (s *Server) download(ctx context.Context, a artifactReq) (string, error) {
 		return "", err
 	}
 	_, err = s.db.ExecContext(ctx,
-		`INSERT OR IGNORE INTO artifacts (eco, name, version, file, sha256, declared, size, first_seen) VALUES (?,?,?,?,?,?,?,?)`,
-		a.Eco, a.Name, a.Version, a.File, sum, a.Declared, n, s.now().Unix())
+		`INSERT OR IGNORE INTO artifacts (eco, name, version, file, sha256, declared, size, first_seen, sha1) VALUES (?,?,?,?,?,?,?,?,?)`,
+		a.Eco, a.Name, a.Version, a.File, sum, a.Declared, n, s.now().Unix(), hex.EncodeToString(h1.Sum(nil)))
 	return sum, err
 }

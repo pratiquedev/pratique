@@ -2,14 +2,16 @@
   <img src="docs/banner.png" alt="Pratique: npm and PyPI packages reach a checkpoint. Most are cleared through to developers and CI with pinned hashes, some are held in quarantine, and one typosquatted package is refused as known malware.">
 </p>
 
-Pratique is a self-hosted package proxy for npm and Python teams. It holds new releases in
+Pratique is a self-hosted package proxy for npm, Python and Composer teams. It holds new releases in
 quarantine, refuses known malware, pins file hashes and records who pulled what. It's one Go binary
 with a web UI, and needs no external services.
 
 - **Quarantine:** new releases wait 7 days by default. Set the window per registry or per package.
   Installs get the newest cleared version automatically.
-- **Malware blocking:** versions reported in OSV are refused. Cached packages are rechecked hourly,
-  and an incident lists who pulled a package reported later.
+- **Malware blocking:** versions reported in OSV are refused. A change feed reaches cached packages
+  within minutes, and an incident lists who pulled a package reported later.
+- **Risk rules:** warn on or block CVEs, install scripts, Composer plugins, licenses, typosquats, new
+  publishers and dropped provenance. Everything starts on warn.
 - **Hard stop at download:** lockfiles and direct URLs are checked too, not just metadata.
 - **Integrity:** Pratique verifies each file's hash and pins it the first time it sees it, so it
   refuses a file that later changes upstream.
@@ -19,7 +21,7 @@ with a web UI, and needs no external services.
   log and alerts.
 - **CI check:** `pratique lockcheck` fails a build when a lockfile points anywhere but Pratique.
 
-Composer support is planned. See [PLAN.md](PLAN.md) for the roadmap.
+See [PLAN.md](PLAN.md) for the roadmap and known limits.
 
 ## Run it
 
@@ -29,7 +31,7 @@ PRATIQUE_ADMIN_TOKEN=choose-a-token-of-16-plus-characters ./pratique
 ```
 
 Open <http://127.0.0.1:8484> and sign in with the token. The **Connect** page has the setup for npm,
-pip and uv. On a local address, clients can connect without a token.
+pip, uv and Composer. On a local address, clients can connect without a token.
 
 To deploy for a team, read [docs/OPERATIONS.md](docs/OPERATIONS.md). It covers Docker, single
 sign-on, blocking direct registry access, CI checks, alerts, metrics and backups.
@@ -54,10 +56,12 @@ sign-on, blocking direct registry access, CI checks, alerts, metrics and backups
 | `PRATIQUE_TRUST_PROXY` | `false` | Read client addresses from `X-Forwarded-For` |
 | `PRATIQUE_WEBHOOK_URL` | None | Alerts for incidents and exception requests |
 | `PRATIQUE_METRICS_TOKEN` | None | Turns on `/metrics` |
+| `PRATIQUE_COMPOSER_DIST_HOSTS` | GitHub, GitLab, Bitbucket | Hosts Composer archives may come from |
 
 ## Tests
 
 ```sh
 go test ./...        # policy, protocols, auth and failure cases, against fake services
 scripts/e2e.sh       # real npm, pip, uv and twine against the live registries and OSV
+                     # also runs real Composer when it's installed
 ```

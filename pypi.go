@@ -34,6 +34,7 @@ type pypiFile struct {
 	Yanked       any               `json:"yanked,omitempty"`
 	CoreMetadata any               `json:"core-metadata,omitempty"`
 	DistInfo     any               `json:"dist-info-metadata,omitempty"`
+	Provenance   any               `json:"provenance,omitempty"`
 }
 
 type pypiDoc struct {
@@ -156,6 +157,7 @@ func (s *Server) pypiProject(w http.ResponseWriter, r *http.Request, rawName str
 		return
 	}
 
+	facts := pypiFacts(doc, s.pypiLicense(ctx, name, pol), s.now())
 	kept := []pypiFile{}
 	versions := map[string]bool{}
 	withheld := 0
@@ -165,7 +167,7 @@ func (s *Server) pypiProject(w http.ResponseWriter, r *http.Request, rawName str
 	for _, f := range doc.Files {
 		ver := pypiVersion(f.Filename)
 		// Evaluated per file: a new wheel added to an old release gets its own quarantine.
-		v := pol.check(ver, f.uploaded())
+		v := pol.check(ver, f.uploaded(), facts[ver])
 		if !v.OK || f.Hashes["sha256"] == "" {
 			if v.OK {
 				v = verdict{Rule: "no-hash", Reason: "the registry declares no sha256 for this file"}
@@ -263,13 +265,19 @@ func (s *Server) pypiFileGet(w http.ResponseWriter, r *http.Request, rawName, fi
 		return
 	}
 	dist, sidecar := strings.CutSuffix(file, ".metadata")
+	pol, err := s.policyFor(r.Context(), "pypi", name)
+	if err != nil {
+		s.unavailable(w, err)
+		return
+	}
+	facts := pypiFacts(doc, s.pypiLicense(r.Context(), name, pol), s.now())
 	for _, f := range doc.Files {
 		if f.Filename != dist {
 			continue
 		}
 		a := artifactReq{
 			Eco: "pypi", Name: name, Version: pypiVersion(f.Filename), File: file,
-			UpstreamURL: f.URL, Published: f.uploaded(), Sidecar: sidecar,
+			UpstreamURL: f.URL, Published: f.uploaded(), Sidecar: sidecar, Facts: facts[pypiVersion(f.Filename)],
 		}
 		if sidecar {
 			h := metadataSHA(f.CoreMetadata)

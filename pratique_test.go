@@ -81,6 +81,7 @@ func newWorld(t *testing.T) *world {
 		DataDir: t.TempDir(), Quarantine: 7 * 24 * time.Hour, Reserved: []string{"@acme/*", "acme-*"},
 		AdminToken: "admin-token-0123456789", ClientTokens: map[string]string{}, AllowAnonymous: true,
 		NPMUpstream: w.up.URL, PyPIUpstream: w.up.URL, PyPIFiles: w.up.URL, OSVURL: w.up.URL,
+		OSVFeedURL: w.up.URL, PackagistURL: w.up.URL, PackagistAPI: w.up.URL,
 	}
 	s, err := newServer(cfg)
 	if err != nil {

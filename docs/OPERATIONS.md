@@ -61,6 +61,36 @@ Set the window under **Settings**, or on a package's page. The most specific rul
 
 A value of 0 turns quarantine off for that scope. Known malware is refused either way.
 
+## Risk rules
+
+Under **Settings**, each rule can be off, warn or block. They all start on warn, which shows a flag
+on the package page and logs a `flagged` event for each download, without stopping anything. Watch
+what a rule catches under **Activity**, then decide whether to block with it.
+
+| Rule | Registries | Flags |
+|---|---|---|
+| Known vulnerabilities | All | Versions affected by a CVE at or above your chosen severity |
+| Install scripts | npm | Versions that run code during install |
+| Install script newly added | npm | A recent version with a script when the one before had none |
+| Composer plugins | Composer | Plugins, which run code during install |
+| New publisher | npm | A recent version from an account new to this package |
+| Provenance dropped | npm, Python | A recent version without provenance when the one before had it |
+| Possible typosquat | All | Names one edit from a popular package |
+| License deny list | All | Licenses on your list |
+
+Some things to expect before you block:
+
+- **Known vulnerabilities:** most older versions of popular packages have one, so this rule refuses a
+  lot. New installs move to a patched version, but a lockfile pinned to an affected version stops
+  working until someone updates it.
+- **Install scripts:** this will catch legitimate packages such as `esbuild` and `sharp`. Add an
+  exception for the ones you trust.
+- **Exceptions:** an exception on a version overrides every rule. An exception on a whole package
+  overrides rules too, but not the malware check.
+
+`popular.txt` holds the names used for typosquat checks. Refresh it with
+`node scripts/gen-popular.mjs` now and then, and review the diff.
+
 ## Block direct access
 
 A proxy only protects clients that can't go around it. These hosts should be unreachable except
@@ -71,6 +101,10 @@ registry.npmjs.org
 registry.yarnpkg.com
 pypi.org
 files.pythonhosted.org
+repo.packagist.org
+packagist.org
+api.github.com
+codeload.github.com
 ```
 
 These registries sit behind CDNs with changing addresses, so blocking by IP is unreliable. It's
@@ -108,24 +142,48 @@ guarantee. Lockfile checks still catch mistakes.
 **Developer machines:** full enforcement usually needs a managed proxy or endpoint policy. As a
 lighter step, distribute `.npmrc` and `pip.conf`, and rely on the CI check below.
 
+## Composer
+
+Add Pratique to `composer.json` and turn off Packagist. The **Connect** page has the exact block.
+
+Composer differs from npm and Python in ways worth knowing:
+
+- **Integrity:** Packagist publishes no file hashes. Pratique pins each release's Git commit and the
+  hash of its first download. If a tag later moves to a different commit, the release is refused and
+  an incident opens.
+- **Quarantine dates:** Packagist's dates can come from Git, which an author can backdate. So a new
+  release's clock starts when Pratique first sees it. The first time Pratique sees a whole package,
+  it has no history and accepts upstream dates, so request your important packages early.
+- **Git:** every release's Git source is removed, so Composer can't clone around the proxy. Releases
+  with no downloadable archive aren't offered, and neither are development branches (`dev-main`).
+- **Scripts:** Composer only runs scripts from your own project, not from dependencies. Plugins do
+  run code, so review the Composer plugins rule alongside Composer's own `allow-plugins` setting.
+- **Hosts:** archives may only come from `codeload.github.com`, `api.github.com`, `gitlab.com` and
+  `bitbucket.org`. Set `PRATIQUE_COMPOSER_DIST_HOSTS` to change that.
+
 ## Check lockfiles in CI
 
 `pratique lockcheck` fails when a lockfile would fetch from anywhere but Pratique, including Git
 dependencies and direct URLs. It reads `package-lock.json`, `npm-shrinkwrap.json`, `yarn.lock`,
-`pnpm-lock.yaml`, `uv.lock`, `poetry.lock` and `requirements*.txt`.
+`pnpm-lock.yaml`, `uv.lock`, `poetry.lock`, `composer.lock` and `requirements*.txt`.
 
 ```sh
 pratique lockcheck --registry https://pratique.example.com
 ```
 
-It also fails when it finds no lockfiles, so a misconfigured path can't pass silently. It can't see
-Composer lockfiles yet (M3). Credentials in URLs are redacted from its output.
+It also fails when it finds no lockfiles, so a misconfigured path can't pass silently. Credentials in URLs are redacted from its output.
 
 ## Publish private packages
 
 1. Set `PRATIQUE_RESERVED` to your internal patterns, such as `@acme/*,acme-*`.
 2. As an admin, create a token with publish access under **Access tokens**.
-3. Publish with `npm publish`, `uv publish` or `twine upload`. The **Connect** page has the commands.
+3. Publish with `npm publish`, `uv publish` or `twine upload`. Composer has no publish command, so
+   upload a zip that contains `composer.json`:
+
+   ```sh
+   curl -u token:YOUR_TOKEN --upload-file package.zip \
+     'https://pratique.example.com/composer/upload?version=1.0.0'
+   ```
 
 Only reserved names can be published, so a private package can't shadow a public one. Reserved names
 are never looked up upstream, and neither are names that have been published. Published versions
@@ -154,7 +212,9 @@ scrape_configs:
       - targets: ["pratique:8484"]
 ```
 
-Alert on `pratique_incidents_open > 0`, and on `/readyz` failing.
+Alert on `pratique_incidents_open > 0`, on `/readyz` failing, and on
+`pratique_feed_last_sync_timestamp_seconds` going stale. If the feed stops, the hourly recheck still
+runs, but new malware reports take longer to arrive.
 
 ## Back up and restore
 

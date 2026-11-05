@@ -43,6 +43,7 @@ func newUI() (*uiT, error) {
 		"eventLabel": eventLabel,
 		"eventClass": eventClass,
 		"window":     quarantineLabel,
+		"ruleLabel":  ruleLabel,
 	}
 	base, err := template.New("layout.html").Funcs(funcs).ParseFS(uiFS, "ui/layout.html")
 	if err != nil {
@@ -76,6 +77,8 @@ func ecoLabel(eco string) string {
 		return "Python"
 	case "npm":
 		return "npm"
+	case "composer":
+		return "Composer"
 	}
 	return ""
 }
@@ -89,7 +92,7 @@ func titleCase(s string) string {
 
 func eventLabel(e event) string {
 	switch e.Action {
-	case "cleared", "held", "refused", "incident", "published":
+	case "cleared", "held", "refused", "incident", "published", "flagged":
 		return titleCase(e.Action)
 	case "override":
 		switch e.Rule {
@@ -123,6 +126,8 @@ func eventClass(action string) string {
 		return action
 	case "incident":
 		return "refused"
+	case "flagged":
+		return "held"
 	}
 	return "neutral"
 }
@@ -210,6 +215,7 @@ func (s *Server) uiRoutes() http.Handler {
 	mux.HandleFunc("POST /requests/{id}/deny", admin(s.uiDenyRequest))
 	mux.HandleFunc("POST /settings/quarantine", admin(s.uiSetQuarantine))
 	mux.HandleFunc("POST /settings/quarantine/delete", admin(s.uiDeleteQuarantine))
+	mux.HandleFunc("POST /settings/rules", admin(s.uiSetRule))
 
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Content-Security-Policy", "default-src 'none'; style-src 'self'; img-src 'self'; form-action 'self'; base-uri 'none'; frame-ancestors 'none'")
@@ -229,6 +235,7 @@ var notices = map[string]string{
 	"request-denied":     "Request denied.",
 	"quarantine-saved":   "Quarantine setting saved. It applies to the next request.",
 	"quarantine-removed": "Quarantine rule removed.",
+	"rule-saved":         "Rule saved. It applies to the next request.",
 	"token-revoked":      "Token revoked. It stops working immediately.",
 	"incident-resolved":  "Incident marked as resolved.",
 }
@@ -450,7 +457,7 @@ func (s *Server) uiOverview(w http.ResponseWriter, r *http.Request) {
 		s.serverError(w, r, err)
 		return
 	}
-	recent, err := s.recentEvents(ctx, `action IN ('cleared','held','refused','incident','published')`, 10)
+	recent, err := s.recentEvents(ctx, `action IN ('cleared','held','refused','incident','published','flagged')`, 10)
 	if err != nil {
 		s.serverError(w, r, err)
 		return
@@ -458,7 +465,7 @@ func (s *Server) uiOverview(w http.ResponseWriter, r *http.Request) {
 	var pkgs, files int
 	var stored, intelAt int64
 	err = s.db.QueryRowContext(ctx, `SELECT
-		(SELECT count(*) FROM meta) + (SELECT count(DISTINCT eco||name) FROM private_files),
+		(SELECT count(*) FROM meta WHERE eco<>'pypi-json') + (SELECT count(DISTINCT eco||name) FROM private_files),
 		(SELECT count(*) FROM artifacts),
 		(SELECT coalesce(sum(size),0) FROM artifacts),
 		(SELECT coalesce(max(fetched_at),0) FROM intel)`).Scan(&pkgs, &files, &stored, &intelAt)
@@ -472,14 +479,15 @@ func (s *Server) uiOverview(w http.ResponseWriter, r *http.Request) {
 	}
 	npmQ, _, err1 := s.quarantineFor(ctx, "npm", "")
 	pyQ, _, err2 := s.quarantineFor(ctx, "pypi", "")
-	if err := errors.Join(err1, err2); err != nil {
+	composerQ, _, err3 := s.quarantineFor(ctx, "composer", "")
+	if err := errors.Join(err1, err2, err3); err != nil {
 		s.serverError(w, r, err)
 		return
 	}
 	s.render(w, r, http.StatusOK, "overview", "Overview", map[string]any{
 		"Cleared": counts["cleared"], "Held": counts["held"], "Refused": counts["refused"],
 		"Chart": c, "Recent": recent, "Packages": pkgs, "Files": files, "Stored": stored,
-		"NPMQuarantine": npmQ, "PyPIQuarantine": pyQ, "IntelAt": intelTime,
+		"NPMQuarantine": npmQ, "PyPIQuarantine": pyQ, "ComposerQuarantine": composerQ, "IntelAt": intelTime,
 	})
 }
 
@@ -496,12 +504,12 @@ type seenPackage struct {
 func (s *Server) uiPackages(w http.ResponseWriter, r *http.Request) {
 	q := strings.TrimSpace(r.URL.Query().Get("q"))
 	eco := r.URL.Query().Get("eco")
-	if eco != "pypi" {
+	if ecoLabel(eco) == "" {
 		eco = "npm"
 	}
 	rows, err := s.db.QueryContext(r.Context(), `
 		WITH seen AS (
-		  SELECT eco, name, 0 AS private, fetched_at AS seen_at FROM meta
+		  SELECT eco, name, 0 AS private, fetched_at AS seen_at FROM meta WHERE eco<>'pypi-json'
 		  UNION ALL
 		  SELECT eco, name, 1, max(published_at) FROM private_files GROUP BY eco, name)
 		SELECT eco, name, private, seen_at,
@@ -516,10 +524,7 @@ func (s *Server) uiPackages(w http.ResponseWriter, r *http.Request) {
 	defer rows.Close()
 	var list []seenPackage
 	exact := false
-	lookupName := q
-	if eco == "pypi" {
-		lookupName = normalizePyPI(q)
-	}
+	lookupName := normalizeForEco(eco, q)
 	for rows.Next() {
 		var p seenPackage
 		var ts int64
@@ -537,8 +542,11 @@ func (s *Server) uiPackages(w http.ResponseWriter, r *http.Request) {
 }
 
 func validName(eco, name string) bool {
-	if eco == "npm" {
+	switch eco {
+	case "npm":
 		return npmName.MatchString(name)
+	case "composer":
+		return composerNameRe.MatchString(name)
 	}
 	return eco == "pypi" && pypiNameRe.MatchString(name)
 }
@@ -556,16 +564,26 @@ type release struct {
 // releases evaluates every version of a package using the same check as the proxy paths. A
 // Python version is judged by its newest file, the one most recently able to change.
 func (s *Server) releases(ctx context.Context, eco, name string) ([]release, error) {
-	body, err := s.fetchMeta(ctx, eco, name)
-	if err != nil {
-		return nil, err
-	}
 	pol, err := s.policyFor(ctx, eco, name)
 	if err != nil {
 		return nil, err
 	}
 	published := map[string]time.Time{}
-	if eco == "npm" {
+	facts := map[string]versionFacts{}
+	switch eco {
+	case "composer":
+		versions, err := s.composerLoad(ctx, name)
+		if err != nil {
+			return nil, err
+		}
+		for _, v := range versions {
+			published[v.Version], facts[v.Version] = v.Published, v.Facts
+		}
+	case "npm":
+		body, err := s.fetchMeta(ctx, eco, name)
+		if err != nil {
+			return nil, err
+		}
 		doc, err := parseNPM(body)
 		if err != nil {
 			return nil, err
@@ -573,7 +591,12 @@ func (s *Server) releases(ctx context.Context, eco, name string) ([]release, err
 		for v := range doc.versions {
 			published[v] = doc.published(v)
 		}
-	} else {
+		facts = npmFacts(doc, s.now())
+	default:
+		body, err := s.fetchMeta(ctx, eco, name)
+		if err != nil {
+			return nil, err
+		}
 		doc, err := parsePyPI(body)
 		if err != nil {
 			return nil, err
@@ -586,10 +609,11 @@ func (s *Server) releases(ctx context.Context, eco, name string) ([]release, err
 				published[v] = t
 			}
 		}
+		facts = pypiFacts(doc, s.pypiLicense(ctx, name, pol), s.now())
 	}
 	out := make([]release, 0, len(published))
 	for v, t := range published {
-		vd := pol.check(v, t)
+		vd := pol.check(v, t, facts[v])
 		out = append(out, release{Version: v, Published: t, Verdict: vd, Status: vd.Status()})
 	}
 	sort.Slice(out, func(i, j int) bool {
@@ -621,10 +645,7 @@ func (s *Server) privateReleases(ctx context.Context, eco, name string) ([]relea
 
 func (s *Server) uiPackage(w http.ResponseWriter, r *http.Request) {
 	ctx := r.Context()
-	eco, name := r.PathValue("eco"), r.PathValue("name")
-	if eco == "pypi" {
-		name = normalizePyPI(name)
-	}
+	eco, name := r.PathValue("eco"), normalizeForEco(r.PathValue("eco"), r.PathValue("name"))
 	if !validName(eco, name) {
 		s.message(w, r, http.StatusNotFound, "No such package", "Package names may use letters, numbers, dots, dashes and underscores. npm scopes are also allowed.")
 		return
@@ -729,6 +750,7 @@ var activityFilters = []struct {
 	{"", "All", ""},
 	{"cleared", "Cleared", "'cleared'"},
 	{"held", "Held", "'held'"},
+	{"flagged", "Flagged", "'flagged'"},
 	{"refused", "Refused", "'refused'"},
 	{"incident", "Incidents", "'incident'"},
 	{"exceptions", "Exceptions", "'override','request'"},
@@ -891,8 +913,11 @@ func (s *Server) parseExpiry(v string) (any, bool) {
 var versionRe = regexp.MustCompile(`^[A-Za-z0-9*][A-Za-z0-9.+!_~-]*$`)
 
 func normalizeForEco(eco, name string) string {
-	if eco == "pypi" {
+	switch eco {
+	case "pypi":
 		return normalizePyPI(name)
+	case "composer":
+		return strings.ToLower(name)
 	}
 	return name
 }
@@ -1261,7 +1286,7 @@ func (s *Server) uiSettings(w http.ResponseWriter, r *http.Request) {
 		Hours  bool
 	}
 	var regs []regView
-	for _, eco := range []string{"npm", "pypi"} {
+	for _, eco := range []string{"npm", "pypi", "composer"} {
 		v := regView{Eco: eco, Window: s.cfg.Quarantine, Rule: registry[eco]}
 		if v.Rule != nil {
 			v.Window = v.Rule.Window
@@ -1273,7 +1298,26 @@ func (s *Server) uiSettings(w http.ResponseWriter, r *http.Request) {
 		}
 		regs = append(regs, v)
 	}
+	rules, err := s.rules(ctx)
+	if err != nil {
+		s.serverError(w, r, err)
+		return
+	}
+	ruleList := make([]rule, 0, len(ruleDefs))
+	for _, d := range ruleDefs {
+		ruleList = append(ruleList, rules[d.Code])
+	}
+	var feedAt int64
+	if err := s.db.QueryRowContext(ctx, `SELECT coalesce(max(synced_at), 0) FROM feed_cursor`).Scan(&feedAt); err != nil {
+		s.serverError(w, r, err)
+		return
+	}
+	var feedTime time.Time
+	if feedAt > 0 {
+		feedTime = time.Unix(feedAt, 0)
+	}
 	s.render(w, r, http.StatusOK, "settings", "Settings", map[string]any{
+		"Rules": ruleList, "FeedAt": feedTime,
 		"Registries": regs, "Packages": packages, "Default": s.cfg.Quarantine,
 		"Reserved": s.cfg.Reserved, "SSO": s.cfg.OIDCIssuer != "", "Issuer": s.cfg.OIDCIssuer,
 		"Webhook": s.cfg.WebhookURL != "", "Metrics": s.cfg.MetricsToken != "", "Anonymous": s.cfg.AllowAnonymous,

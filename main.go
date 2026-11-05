@@ -43,10 +43,14 @@ type Config struct {
 	WebhookURL   string
 	MetricsToken string
 
-	NPMUpstream  string
-	PyPIUpstream string
-	PyPIFiles    string
-	OSVURL       string
+	NPMUpstream       string
+	PyPIUpstream      string
+	PyPIFiles         string
+	OSVURL            string
+	OSVFeedURL        string
+	PackagistURL      string
+	PackagistAPI      string
+	ComposerDistHosts []string // HTTPS hosts Composer archives may come from
 }
 
 type Server struct {
@@ -75,24 +79,28 @@ func csvList(v string) []string {
 
 func configFromEnv() (Config, error) {
 	c := Config{
-		Listen:           env("PRATIQUE_LISTEN", "127.0.0.1:8484"),
-		DataDir:          env("PRATIQUE_DATA", "./data"),
-		AdminToken:       os.Getenv("PRATIQUE_ADMIN_TOKEN"),
-		ClientTokens:     map[string]string{},
-		Reserved:         csvList(os.Getenv("PRATIQUE_RESERVED")),
-		TrustProxy:       os.Getenv("PRATIQUE_TRUST_PROXY") == "true",
-		OIDCIssuer:       os.Getenv("PRATIQUE_OIDC_ISSUER"),
-		OIDCClientID:     os.Getenv("PRATIQUE_OIDC_CLIENT_ID"),
-		OIDCClientSecret: os.Getenv("PRATIQUE_OIDC_CLIENT_SECRET"),
-		OIDCTrustEmail:   os.Getenv("PRATIQUE_OIDC_TRUST_EMAIL") == "true",
-		Admins:           csvList(strings.ToLower(os.Getenv("PRATIQUE_ADMINS"))),
-		Allowed:          csvList(strings.ToLower(os.Getenv("PRATIQUE_OIDC_ALLOWED"))),
-		WebhookURL:       os.Getenv("PRATIQUE_WEBHOOK_URL"),
-		MetricsToken:     os.Getenv("PRATIQUE_METRICS_TOKEN"),
-		NPMUpstream:      env("PRATIQUE_NPM_UPSTREAM", "https://registry.npmjs.org"),
-		PyPIUpstream:     env("PRATIQUE_PYPI_UPSTREAM", "https://pypi.org"),
-		PyPIFiles:        env("PRATIQUE_PYPI_FILES", "https://files.pythonhosted.org"),
-		OSVURL:           env("PRATIQUE_OSV_URL", "https://api.osv.dev"),
+		Listen:            env("PRATIQUE_LISTEN", "127.0.0.1:8484"),
+		DataDir:           env("PRATIQUE_DATA", "./data"),
+		AdminToken:        os.Getenv("PRATIQUE_ADMIN_TOKEN"),
+		ClientTokens:      map[string]string{},
+		Reserved:          csvList(os.Getenv("PRATIQUE_RESERVED")),
+		TrustProxy:        os.Getenv("PRATIQUE_TRUST_PROXY") == "true",
+		OIDCIssuer:        os.Getenv("PRATIQUE_OIDC_ISSUER"),
+		OIDCClientID:      os.Getenv("PRATIQUE_OIDC_CLIENT_ID"),
+		OIDCClientSecret:  os.Getenv("PRATIQUE_OIDC_CLIENT_SECRET"),
+		OIDCTrustEmail:    os.Getenv("PRATIQUE_OIDC_TRUST_EMAIL") == "true",
+		Admins:            csvList(strings.ToLower(os.Getenv("PRATIQUE_ADMINS"))),
+		Allowed:           csvList(strings.ToLower(os.Getenv("PRATIQUE_OIDC_ALLOWED"))),
+		WebhookURL:        os.Getenv("PRATIQUE_WEBHOOK_URL"),
+		MetricsToken:      os.Getenv("PRATIQUE_METRICS_TOKEN"),
+		NPMUpstream:       env("PRATIQUE_NPM_UPSTREAM", "https://registry.npmjs.org"),
+		PyPIUpstream:      env("PRATIQUE_PYPI_UPSTREAM", "https://pypi.org"),
+		PyPIFiles:         env("PRATIQUE_PYPI_FILES", "https://files.pythonhosted.org"),
+		OSVURL:            env("PRATIQUE_OSV_URL", "https://api.osv.dev"),
+		OSVFeedURL:        env("PRATIQUE_OSV_FEED_URL", "https://osv-vulnerabilities.storage.googleapis.com"),
+		PackagistURL:      env("PRATIQUE_PACKAGIST_URL", "https://repo.packagist.org"),
+		PackagistAPI:      env("PRATIQUE_PACKAGIST_API", "https://packagist.org"),
+		ComposerDistHosts: csvList(env("PRATIQUE_COMPOSER_DIST_HOSTS", "codeload.github.com,api.github.com,gitlab.com,bitbucket.org")),
 	}
 
 	var err error
@@ -181,6 +189,7 @@ func (s *Server) routes() http.Handler {
 	mux.HandleFunc("GET /metrics", s.handleMetrics)
 	mux.Handle("/npm/", s.clientAuth(http.HandlerFunc(s.handleNPM)))
 	mux.Handle("/pypi/", s.clientAuth(http.HandlerFunc(s.handlePyPI)))
+	mux.Handle("/composer/", s.clientAuth(http.HandlerFunc(s.handleComposer)))
 	cop := http.NewCrossOriginProtection()
 	if s.cfg.PublicURL != "" {
 		if err := cop.AddTrustedOrigin(s.cfg.PublicURL); err != nil {
@@ -252,6 +261,7 @@ func run() error {
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
 	go s.recheckLoop(ctx)
+	go s.feedLoop(ctx)
 
 	srv := &http.Server{
 		Addr:              cfg.Listen,
