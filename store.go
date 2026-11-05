@@ -141,6 +141,10 @@ CREATE INDEX meta_seen ON meta (eco, name, fetched_at);
 `, `
 CREATE TABLE settings (
   name TEXT PRIMARY KEY, seconds INTEGER NOT NULL, actor TEXT NOT NULL, updated_at INTEGER NOT NULL);
+`, `
+DROP TABLE reviews;
+DROP TABLE inspections;
+DELETE FROM rules WHERE code='suspicious-code';
 `}
 
 type event struct {
@@ -477,7 +481,7 @@ type artifactReq struct {
 	Sidecar                  bool // a PEP 658 metadata file, audited with its parent file
 	Facts                    versionFacts
 	Size                     int64 // when the registry states it
-	MaxBytes                 int64 // a lower download limit, for inspection
+	MaxBytes                 int64 // a lower download limit, for comparing
 }
 
 // serveArtifact is the hard stop. Policy runs again here because lockfiles and direct URLs never
@@ -544,9 +548,6 @@ func (s *Server) serveArtifact(w http.ResponseWriter, r *http.Request, a artifac
 			}
 			e.Action, e.Rule, e.Detail = "flagged", v.Signals[0].Code, "served with warnings. "+strings.Join(details, "; ")
 			s.logEvent(ctx, e)
-		}
-		if !isPrerelease(a.Eco, a.Version) {
-			s.enqueueInspections(ctx, a.Eco, a.Name, []string{a.Version})
 		}
 	}
 	s.serveBlob(w, r, sum)
@@ -675,7 +676,7 @@ func (s *Server) download(ctx context.Context, a artifactReq) (string, error) {
 	}
 	if n > limit {
 		if a.MaxBytes > 0 {
-			return "", errInspectSkipped
+			return "", errArchiveSkipped
 		}
 		return "", fmt.Errorf("file exceeds the size limit")
 	}

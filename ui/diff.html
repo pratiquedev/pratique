@@ -19,33 +19,8 @@
 
 {{with .Error}}
 <p class="callout callout-warn">{{.}}</p>
-{{else}}{{if .Preparing}}
-<p class="callout">Pratique is downloading these releases to compare them. <a href="/diff/{{.Eco}}/{{.Name}}?to={{.To}}&amp;from={{.From}}">Reload this page</a> in a minute.</p>
 {{else}}
 
-<section class="panel">
-  <div class="panel-head"><h2>Inspection</h2></div>
-  {{if .Findings}}
-  <ul class="rows">
-    {{range .Findings}}
-    <li><div>
-      <span class="pill {{if eq .Severity "high"}}pill-refused{{else}}pill-held{{end}}"><span class="dot" aria-hidden="true"></span>{{title .Severity}}</span>
-      <strong>{{inspectLabel .Rule}}</strong>
-      <div class="muted small code">{{.Path}}{{if .Line}}:{{.Line}}{{end}}</div>
-      {{with .Snippet}}<pre class="snippet"><code>{{.}}</code></pre>{{end}}
-    </div></li>
-    {{end}}
-  </ul>
-  {{else if eq .InspectStatus "done"}}
-  <p class="muted">Nothing suspicious is new in this release. That means the checks found nothing, not that it's safe, so read the changes that matter to you.</p>
-  {{else if eq .InspectStatus "skipped"}}
-  <p class="muted">This release is too large to inspect automatically.</p>
-  {{else if eq .InspectStatus "failed"}}
-  <p class="muted">This release couldn't be inspected automatically.</p>
-  {{else}}
-  <p class="muted">Inspection is queued. Reload this page in a minute.</p>
-  {{end}}
-</section>
 
 {{if .Assessments}}
 <section class="panel section">
@@ -59,11 +34,10 @@
   {{if .Files}}
   <div class="diff-files">
   {{range .Files}}
-    <details class="diff-file" {{if or .Findings (lt (len .Lines) 200)}}open{{end}}>
+    <details class="diff-file" {{if lt (len .Lines) 200}}open{{end}}>
       <summary>
         <span class="tag tag-{{.Status}}">{{title .Status}}</span>
         <span class="code diff-path">{{.Path}}</span>
-        {{if .Findings}}<span class="pill pill-refused"><span class="dot" aria-hidden="true"></span>{{plural (len .Findings) "finding"}}</span>{{end}}
         <span class="muted small">{{if .Note}}{{bytes .SizeFrom}} to {{bytes .SizeTo}}{{else}}+{{.Added}} -{{.Removed}}{{end}}</span>
       </summary>
       {{with .Note}}<p class="muted small diff-note">{{.}}</p>{{end}}
@@ -80,7 +54,6 @@
   </div>
   {{else}}
   <p class="empty panel">These two releases have identical files.</p>
-  {{end}}
 </section>
 {{end}}{{end}}
 {{end}}{{end}}

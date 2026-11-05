@@ -33,27 +33,26 @@ const maxVersionsShown = 100
 
 func newUI() (*uiT, error) {
 	funcs := template.FuncMap{
-		"ago":          ago,
-		"absolute":     func(t time.Time) string { return t.UTC().Format("2006-01-02 15:04 UTC") },
-		"plural":       plural,
-		"pkgpath":      func(eco, name string) string { return "/packages/" + eco + "/" + name },
-		"ecoLabel":     ecoLabel,
-		"join":         strings.Join,
-		"bytes":        humanBytes,
-		"title":        titleCase,
-		"eventLabel":   eventLabel,
-		"eventClass":   eventClass,
-		"window":       quarantineLabel,
-		"ruleLabel":    ruleLabel,
-		"inspectLabel": inspectRuleLabel,
-		"isAIHold":     func(reason string) bool { return strings.HasPrefix(reason, aiHoldPrefix) },
+		"ago":        ago,
+		"absolute":   func(t time.Time) string { return t.UTC().Format("2006-01-02 15:04 UTC") },
+		"plural":     plural,
+		"pkgpath":    func(eco, name string) string { return "/packages/" + eco + "/" + name },
+		"ecoLabel":   ecoLabel,
+		"join":       strings.Join,
+		"bytes":      humanBytes,
+		"title":      titleCase,
+		"eventLabel": eventLabel,
+		"eventClass": eventClass,
+		"window":     quarantineLabel,
+		"ruleLabel":  ruleLabel,
+		"isAIHold":   func(reason string) bool { return strings.HasPrefix(reason, aiHoldPrefix) },
 	}
 	base, err := template.New("layout.html").Funcs(funcs).ParseFS(uiFS, "ui/layout.html")
 	if err != nil {
 		return nil, err
 	}
 	u := &uiT{pages: map[string]*template.Template{}, bare: map[string]*template.Template{}}
-	for _, p := range []string{"overview", "packages", "package", "review", "activity", "requests", "incidents", "tokens", "settings", "connect", "message", "diff", "simulate", "feeds", "exceptions"} {
+	for _, p := range []string{"overview", "packages", "package", "activity", "requests", "incidents", "tokens", "settings", "connect", "message", "diff", "simulate", "feeds", "exceptions"} {
 		t, err := base.Clone()
 		if err != nil {
 			return nil, err
@@ -97,8 +96,6 @@ func eventLabel(e event) string {
 	switch e.Action {
 	case "cleared", "held", "refused", "incident", "published", "flagged":
 		return titleCase(e.Action)
-	case "review":
-		return "Review"
 	case "assessment":
 		return "AI assessment"
 	case "hold":
@@ -209,7 +206,6 @@ func (s *Server) uiRoutes() http.Handler {
 	mux.HandleFunc("GET /{$}", user(s.uiOverview))
 	mux.HandleFunc("GET /packages", user(s.uiPackages))
 	mux.HandleFunc("GET /packages/{eco}/{name...}", user(s.uiPackage))
-	mux.HandleFunc("GET /review", user(s.uiReview))
 	mux.HandleFunc("GET /activity", user(s.uiActivity))
 	mux.HandleFunc("GET /incidents", user(s.uiIncidents))
 	mux.HandleFunc("GET /requests", user(s.uiRequests))
@@ -228,8 +224,6 @@ func (s *Server) uiRoutes() http.Handler {
 	mux.HandleFunc("GET /feeds", user(s.uiFeeds))
 	mux.HandleFunc("GET /exceptions", user(s.uiExceptions))
 
-	mux.HandleFunc("POST /review/mark", admin(s.uiMarkReviewed))
-	mux.HandleFunc("POST /review/reopen", admin(s.uiReopenReview))
 	mux.HandleFunc("POST /overrides", admin(s.uiSetOverride))
 	mux.HandleFunc("POST /overrides/delete", admin(s.uiDeleteOverride))
 	mux.HandleFunc("POST /incidents/{id}/resolve", admin(s.uiResolveIncident))
@@ -251,8 +245,6 @@ func (s *Server) uiRoutes() http.Handler {
 // notices are fixed strings chosen by code, so a crafted link can't put words in the UI.
 var notices = map[string]string{
 	"exception-saved":    "Exception saved. It applies to the next request.",
-	"review-saved":       "Marked as reviewed.",
-	"review-reopened":    "Back in the review list.",
 	"exception-removed":  "Exception removed.",
 	"request-sent":       "Exception request sent. An admin will review it.",
 	"request-exists":     "A request for this version is already waiting for review.",
@@ -271,7 +263,6 @@ type pageData struct {
 	Nav             string
 	User            principal
 	OpenIncidents   int
-	ToReview        int
 	PendingRequests int
 	Notice          string
 	Data            any
@@ -289,8 +280,7 @@ func (s *Server) render(w http.ResponseWriter, r *http.Request, code int, page, 
 	}
 	err := s.db.QueryRowContext(r.Context(), `SELECT
 		(SELECT count(*) FROM incidents WHERE resolved_at IS NULL),
-		(SELECT count(*) FROM requests WHERE status='pending'),
-		(SELECT count(*) FROM inspections i WHERE `+reviewWhere+`)`, s.reviewArgs()...).Scan(&pd.OpenIncidents, &pd.PendingRequests, &pd.ToReview)
+		(SELECT count(*) FROM requests WHERE status='pending')`).Scan(&pd.OpenIncidents, &pd.PendingRequests)
 	if err != nil {
 		slog.Error("counting sidebar badges", "err", err)
 	}
@@ -849,7 +839,7 @@ var activityFilters = []activityFilter{
 	{"flagged", "Flagged", "'flagged'"},
 	{"refused", "Refused", "'refused'"},
 	{"incident", "Incidents", "'incident'"},
-	{"exceptions", "Exceptions", "'override','request','review'"},
+	{"exceptions", "Exceptions", "'override','request'"},
 	{"ai", "AI", "'assessment','hold','ai-access'"},
 	{"admin", "Admin", "'setting','token','login','published'"},
 }
@@ -1144,7 +1134,7 @@ func (s *Server) uiRequests(w http.ResponseWriter, r *http.Request) {
 	s.render(w, r, http.StatusOK, "requests", "Exception requests", map[string]any{"Pending": pending, "Decided": decided, "Expiries": expiryOptions, "Pager": page})
 }
 
-// maxPendingRequests stops one account filling the review queue, the alerts and the urgent inspections.
+// maxPendingRequests stops one account filling the queue and the alerts.
 const maxPendingRequests = 20
 
 func (s *Server) uiCreateRequest(w http.ResponseWriter, r *http.Request) {
@@ -1187,8 +1177,6 @@ func (s *Server) uiCreateRequest(w http.ResponseWriter, r *http.Request) {
 		s.serverError(w, r, err)
 		return
 	}
-	// Whoever reviews this should be able to see what the release changes.
-	s.enqueueUrgent(ctx, eco, name, []string{version})
 	back := "/packages/" + eco + "/" + name
 	if n, _ := res.RowsAffected(); n == 0 {
 		noticeRedirect(w, r, back, "request-exists")

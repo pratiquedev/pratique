@@ -74,7 +74,6 @@ quarantine:
 
 rules:                                  # action is off, warn or block
   remote-dependency: { action: block }
-  suspicious-code: { action: warn, severity: high }
   cve: { action: warn, severity: critical }
   install-script: { action: warn }
   install-script-added: { action: block }
@@ -101,15 +100,6 @@ exceptions:
     version: "*"
     action: block
     reason: Not approved by legal
-
-# Off unless you turn it on. When on, an AI reads what changed in each flagged release and records
-# its opinion on the Review page. This sends the code of public packages to Anthropic. Private
-# packages are never sent, and the AI can't let a package in.
-# ai_triage:
-#   enabled: true
-#   api_key: ${ANTHROPIC_API_KEY}
-#   model: claude-opus-5-5
-#   daily_limit: 50      # reviews in any 24 hours, to bound the cost
 
 threat_feeds:
   osv:

@@ -105,7 +105,7 @@ browser ─────────▶ UI ───overrides───┘◀─�
 **Done when:** an outside reviewer has signed off, and it has run under real load.
 
 ### M5: Knowing what's inside, and running it as code (current)
-- [x] Release inspection: heuristics on held and downloaded releases, compared with the previous one
+- [x] Release inspection: heuristics on held and downloaded releases (later removed, so that held releases are never fetched)
 - [x] Release diff in the UI, linked from packages and exception requests
 - [x] Policy preview against the last 30 days of real downloads
 - [x] Downloads page: who pulled what and when, with CSV export and separate bot tokens

@@ -65,48 +65,14 @@ good copy and shows the feed as failing. A package newly listed after someone pu
 incident. You can turn OSV off with `threat_feeds.osv.enabled: false`, but Pratique then won't refuse
 reported malware unless a custom feed lists it.
 
-## Release inspection
-
-When a release is held, or a client downloads one, Pratique fetches it in the background and reads the
-files inside. It never runs them or writes them out as files. **This means Pratique downloads held
-releases before anyone asks.** It looks for these signs, and most only count when the previous release
-didn't have them:
-
-| Sign | Severity | Counts even if the previous release had it, in a young package |
-|---|---|---|
-| Runs code it decodes at runtime | High | Yes |
-| Downloads code and pipes it to a shell | High | Yes |
-| Contacts a host used to collect stolen data | High | Yes |
-| Python `.pth` file that runs code | High | Yes |
-| Install script runs a downloader or inline code | High | No |
-| Collects environment variables and has network access | Moderate | No |
-| Reads credential files | Moderate | No |
-| Heavily obfuscated code | Moderate | No |
-| Very long encoded data | Moderate | No |
-| Contains a compiled executable | Moderate | No |
-| `setup.py` overrides install commands | Moderate | No |
-
-In an established package, over a year old with at least 5 releases, nothing counts unless it's new in
-that release. Long-standing code is usually a feature, such as Monolog's Telegram handler, while a
-hijacked release still shows up as a change. The trade-off is that if malicious code stays in an
-established package, only the first release containing it is flagged. Young packages get the stricter
-check, because that's where a malicious package's second release could hide behind its first.
-
-A high-severity finding alerts your webhook. The **Suspicious code** rule starts on warn, and blocking
-with it refuses flagged versions. It also withholds any release that couldn't be inspected, because
-otherwise padding an archive past a limit would get it through. So a large package needs an exception
-in block mode, and one that failed because a registry was down stays withheld until someone decides.
-Treat a flag as a reason to look, not as proof, and treat a clean
-result as "nothing found", not "safe". It has only been tested against samples written for the purpose,
-because registries remove real malware quickly, so how much it would catch in practice isn't proven.
-
-Limits: inspected releases stay in the cache, so storage grows with what clients request. Archives are skipped if they're over 256 MB, hold over 20,000 entries, unpack to over 512 MB, or have entries that can't be read here, such as names over 4 KB or compression Go doesn't support. Prereleases aren't inspected unless requested, and each
-release gets one file inspected, a universal wheel or else the source archive.
-
 ## Compare releases
 
 **See changes** on a package's page or an exception request shows what a release changed since the
-previous one, with suspicious files first. Package contents are shown as plain text, and never run.
+previous one. Package contents are shown as plain text, and never run.
+
+Pratique only downloads a release to compare it if clients could install it. **A release that's held,
+refused or reported as malware is never fetched**, so its changes can't be shown until it's cleared, for
+example by a person's allow.
 
 ## Preview a change
 
@@ -146,6 +112,9 @@ claude mcp add --transport http pratique https://pratique.example.com/mcp \
 Any MCP-compatible AI can connect the same way. Ask it "what needs my attention in Pratique?", or use
 the `triage` prompt it provides.
 
+The same rule applies to an AI. It can read the decision, threat reports and warnings for a held release,
+but not its code.
+
 **Limit what else the agent can do.** This is the one risk Pratique can't control. Text in a malicious
 package could tell the agent to misuse any other tool it has, such as your email or source control, so
 give a triage agent as few other tools as possible.
@@ -173,35 +142,7 @@ package's page, or allow the version, which replaces the hold.
 people's identities. Each lookup is recorded in the audit log.
 
 **Automate it** by running your agent on a schedule, such as a Claude Code routine that runs the `triage`
-prompt every hour, or let Pratique run one for you, as described next.
-
-### Built-in AI triage
-
-Everything flagged appears on the **Review** page, whether or not an AI is involved, with the worst first.
-A release stays there, however long it takes, until a person marks it reviewed or sets an exception for
-it. Marking it reviewed changes nothing for clients.
-
-Pratique can also have an AI review each flagged release as it appears. This is off by default:
-
-```yaml
-ai_triage:
-  enabled: true
-  api_key: ${ANTHROPIC_API_KEY}
-  daily_limit: 50   # reviews in any 24 hours, to bound the cost
-```
-
-Every 5 minutes, Pratique sends up to 3 flagged releases to the Anthropic API, each with its findings and
-what changed since the previous version, up to 60 KB. **This sends the code of public packages to
-Anthropic.** Private packages are never sent. The model gets no tools, so text in a package can only
-influence the opinion it gives, and that opinion has the limits above: it can't let a package in. If it
-answers suspicious or malicious with high confidence, Pratique places a hold within the same limits,
-which you can lift on the package's page. If the model declines, or its answer can't be read, the release
-is recorded as "unsure" and isn't sent again.
-
-It works as the agent `bot:pratique-ai`, so its opinions and holds appear in the audit log like any other
-agent's. Turning it on also reviews anything on the list that was flagged in the past 30 days, worst first,
-up to the daily limit. Older items wait for a person.
-`PRATIQUE_AI_BASE_URL` sends requests through a gateway, and `model` picks another Claude model.
+prompt every hour. Pratique doesn't start agents itself, and it runs the same without one.
 
 ## Run more than one instance
 

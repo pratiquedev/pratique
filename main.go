@@ -17,10 +17,8 @@ import (
 	"os/signal"
 	"path"
 	"path/filepath"
-	"strconv"
 	"strings"
 	"sync"
-	"sync/atomic"
 	"syscall"
 	"time"
 
@@ -49,12 +47,6 @@ type Config struct {
 	WebhookURL   string
 	MetricsToken string
 
-	AITriage     bool // off unless turned on, because it sends package code to an outside service
-	AIAPIKey     string
-	AIModel      string
-	AIBaseURL    string
-	AIDailyLimit int
-
 	AuditKey ed25519.PrivateKey
 	Managed  *managedSettings // policy from the config file, if there is one
 
@@ -78,19 +70,18 @@ type Config struct {
 }
 
 type Server struct {
-	cfg         Config
-	db          *dbT
-	store       blobStore
-	scratch     string // local temp files, on the same filesystem as a local store
-	http        *http.Client
-	plain       *http.Client // webhooks and the identity provider, which pick their own hosts
-	metaFlight  singleflight.Group
-	npmDocs     npmDocCache
-	aiLastError atomic.Pointer[string] // shown on the Review page until a request succeeds
-	now         func() time.Time
-	ui          *uiT
-	limiter     loginLimiter
-	holder      string // identifies this instance for leases
+	cfg        Config
+	db         *dbT
+	store      blobStore
+	scratch    string // local temp files, on the same filesystem as a local store
+	http       *http.Client
+	plain      *http.Client // webhooks and the identity provider, which pick their own hosts
+	metaFlight singleflight.Group
+	npmDocs    npmDocCache
+	now        func() time.Time
+	ui         *uiT
+	limiter    loginLimiter
+	holder     string // identifies this instance for leases
 
 	oidcMu       sync.Mutex
 	oidcProvider *oidc.Provider
@@ -121,11 +112,6 @@ func configFromEnv() (Config, error) {
 		Admins:            csvList(strings.ToLower(os.Getenv("PRATIQUE_ADMINS"))),
 		Allowed:           csvList(strings.ToLower(os.Getenv("PRATIQUE_OIDC_ALLOWED"))),
 		WebhookURL:        os.Getenv("PRATIQUE_WEBHOOK_URL"),
-		AITriage:          os.Getenv("PRATIQUE_AI_TRIAGE") == "true",
-		AIAPIKey:          env("PRATIQUE_AI_API_KEY", os.Getenv("ANTHROPIC_API_KEY")),
-		AIModel:           env("PRATIQUE_AI_MODEL", defaultAIModel),
-		AIBaseURL:         os.Getenv("PRATIQUE_AI_BASE_URL"),
-		AIDailyLimit:      defaultAILimit,
 		MetricsToken:      os.Getenv("PRATIQUE_METRICS_TOKEN"),
 		DatabaseURL:       os.Getenv("PRATIQUE_DATABASE_URL"),
 		S3Bucket:          os.Getenv("PRATIQUE_S3_BUCKET"),
@@ -166,16 +152,6 @@ func configFromEnv() (Config, error) {
 	}
 	if c.AdminToken != "" && len(c.AdminToken) < 16 {
 		return c, errors.New("PRATIQUE_ADMIN_TOKEN must be at least 16 characters")
-	}
-	if c.AITriage && c.AIAPIKey == "" {
-		return c, errors.New("PRATIQUE_AI_TRIAGE also needs PRATIQUE_AI_API_KEY or ANTHROPIC_API_KEY")
-	}
-	if v := os.Getenv("PRATIQUE_AI_DAILY_LIMIT"); v != "" {
-		n, err := strconv.Atoi(v)
-		if err != nil || n < 1 {
-			return c, errors.New("PRATIQUE_AI_DAILY_LIMIT must be a whole number of at least 1")
-		}
-		c.AIDailyLimit = n
 	}
 	if c.OIDCIssuer != "" {
 		if c.OIDCClientID == "" || c.OIDCClientSecret == "" {
@@ -486,10 +462,6 @@ func run(configPath string) error {
 	go s.runJob(ctx, "feed", feedEvery, s.syncFeed)
 	go s.runJob(ctx, "custom-feeds", customFeedEvery, s.syncCustomFeeds)
 	go s.runJob(ctx, "recheck", recheckEvery, s.recheck)
-	go s.runJob(ctx, "inspect", inspectEvery, s.runInspections)
-	if cfg.AITriage {
-		go s.runJob(ctx, "ai-triage", aiTriageEvery, s.runAITriage)
-	}
 	go s.runJob(ctx, "daily", 24*time.Hour, func(ctx context.Context) error {
 		_, err := s.gc(ctx)
 		return errors.Join(err, s.publishAnchor(ctx))

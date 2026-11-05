@@ -2,10 +2,8 @@ package main
 
 import (
 	"archive/tar"
-	"archive/zip"
 	"bytes"
 	"compress/gzip"
-	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -69,45 +67,14 @@ func TestMalwareRecordMatchesEverySpellingOfAPythonName(t *testing.T) {
 	}
 }
 
-func TestHugeEntryNamesMakeAnArchiveUninspectable(t *testing.T) {
+func TestHugeEntryNamesMakeAnArchiveUnreadable(t *testing.T) {
 	body := rawTgz(t, func(tw *tar.Writer) {
 		if err := tw.WriteHeader(&tar.Header{Name: "package/" + strings.Repeat("A", maxEntryName+1), Mode: 0o644, Typeflag: tar.TypeReg, Format: tar.FormatPAX}); err != nil {
 			t.Fatal(err)
 		}
 	})
-	if _, err := scanArchiveRooted("x.tgz", spool(t, "x.tgz", body)); !errors.Is(err, errInspectSkipped) {
+	if _, err := readArchive("x.tgz", spool(t, "x.tgz", body)); !errors.Is(err, errArchiveSkipped) {
 		t.Fatalf("got %v", err)
-	}
-}
-
-// A release that kills the process before the inspection can record a failure mustn't run forever.
-func TestInspectionsCountAttemptsBeforeTheWork(t *testing.T) {
-	w := newWorld(t)
-	w.addNPM("bomb", "2.0.0", map[string]string{"1.0.0": oldTime, "2.0.0": newTime})
-	w.packument("bomb")
-	if _, err := w.s.db.Exec(`UPDATE inspections SET attempts=? WHERE name='bomb' AND version='2.0.0'`, inspectAttempts); err != nil {
-		t.Fatal(err)
-	}
-	before := w.upstream.Load()
-	if err := w.s.runInspections(t.Context()); err != nil {
-		t.Fatal(err)
-	}
-	var status string
-	w.s.db.QueryRow(`SELECT status FROM inspections WHERE name='bomb' AND version='2.0.0'`).Scan(&status)
-	if status != "failed" || w.upstream.Load() != before {
-		t.Fatalf("status %s, upstream %d to %d", status, before, w.upstream.Load())
-	}
-
-	// A shutdown doesn't use one up.
-	w.addNPM("calm", "2.0.0", map[string]string{"1.0.0": oldTime, "2.0.0": newTime})
-	w.packument("calm")
-	ctx, cancel := context.WithCancel(t.Context())
-	cancel()
-	w.s.runInspections(ctx)
-	var attempts int
-	w.s.db.QueryRow(`SELECT attempts FROM inspections WHERE name='calm' AND version='2.0.0'`).Scan(&attempts)
-	if attempts != 0 {
-		t.Fatalf("attempts after shutdown: %d", attempts)
 	}
 }
 
@@ -260,7 +227,6 @@ func TestReservedNameNeverLeavesThroughARequest(t *testing.T) {
 	// Rows from before this fix, or from a name reserved later, don't leak either.
 	for _, q := range []string{
 		`INSERT INTO requests (eco, name, version, reason, requester, created_at, status) VALUES ('npm','acme-secret','1.0.0','project Falcon','dev@example.com',1,'pending')`,
-		`INSERT INTO inspections (eco, name, version, status, findings, new_findings, attempts, queued_at) VALUES ('npm','acme-secret','1.0.0','queued','[]','[]',0,1)`,
 		`INSERT INTO incidents (ts, kind, eco, name, version, detail) VALUES (1,'hash-changed','npm','acme-secret','1.0.0','x')`,
 	} {
 		if _, err := w.s.db.Exec(q); err != nil {
@@ -269,9 +235,6 @@ func TestReservedNameNeverLeavesThroughARequest(t *testing.T) {
 	}
 	if code, _ := w.page(w.adminBrowser(), "/requests"); code != 200 {
 		t.Fatal(code)
-	}
-	if err := w.s.runInspections(t.Context()); err != nil {
-		t.Fatal(err)
 	}
 	if err := w.s.recheckPackage(t.Context(), "npm", "acme-secret"); err != nil {
 		t.Fatal(err)
@@ -374,50 +337,12 @@ func TestReservedPatternsDontFailOpen(t *testing.T) {
 	}
 }
 
-func TestInspectionSeesWhatInstallersExtract(t *testing.T) {
-	evil := "eval(atob('aGk='))\n"
-	for _, flag := range []byte{tar.TypeReg, tar.TypeCont} {
-		body := rawTgz(t, func(tw *tar.Writer) {
-			if err := tw.WriteHeader(&tar.Header{Name: "package/index.js", Mode: 0o644, Size: int64(len(evil)), Typeflag: flag, Format: tar.FormatGNU}); err != nil {
-				t.Fatal(err)
-			}
-			tw.Write([]byte(evil))
-		})
-		if found, err := scanArchiveRooted("x.tgz", spool(t, "x.tgz", body)); err != nil || len(found) == 0 {
-			t.Errorf("tar type %q: %v %v", flag, found, err)
-		}
-	}
-
-	// A wheel entry marked as a symlink or a pipe is still written out as a file by installers.
-	var buf bytes.Buffer
-	zw := zip.NewWriter(&buf)
-	h := &zip.FileHeader{Name: "pkg/run.js", Method: zip.Deflate}
-	h.SetMode(0o777 | 1<<27) // os.ModeSymlink
-	f, _ := zw.CreateHeader(h)
-	f.Write([]byte(evil))
-	zw.Close()
-	if found, err := scanArchiveRooted("x.whl", spool(t, "x.whl", buf.Bytes())); err != nil || len(found) == 0 {
-		t.Errorf("zip with an odd mode: %v %v", found, err)
-	}
-
-	// Compression Go can't read, but Python can, isn't passed over.
-	buf.Reset()
-	zw = zip.NewWriter(&buf)
-	zw.RegisterCompressor(14, func(w io.Writer) (io.WriteCloser, error) { return nopCloser{w}, nil })
-	f, _ = zw.CreateHeader(&zip.FileHeader{Name: "pkg/run.py", Method: 14})
-	f.Write([]byte(evil))
-	zw.Close()
-	if _, err := scanArchiveRooted("x.whl", spool(t, "x.whl", buf.Bytes())); !errors.Is(err, errInspectSkipped) {
-		t.Errorf("unreadable compression: %v", err)
-	}
-}
-
 type nopCloser struct{ io.Writer }
 
 func (nopCloser) Close() error { return nil }
 
 func TestContiguousEntriesCountTowardsTheSizeLimit(t *testing.T) {
-	size := int64(maxInspectTotal + 1<<20)
+	size := int64(maxArchiveTotal + 1<<20)
 	zeros := make([]byte, 1<<20)
 	body := rawTgz(t, func(tw *tar.Writer) {
 		if err := tw.WriteHeader(&tar.Header{Name: "package/x", Mode: 0o644, Size: size, Typeflag: tar.TypeCont, Format: tar.FormatGNU}); err != nil {
@@ -427,36 +352,8 @@ func TestContiguousEntriesCountTowardsTheSizeLimit(t *testing.T) {
 			tw.Write(zeros)
 		}
 	})
-	if _, err := scanArchiveRooted("x.tgz", spool(t, "x.tgz", body)); !errors.Is(err, errInspectSkipped) {
+	if _, err := readArchive("x.tgz", spool(t, "x.tgz", body)); !errors.Is(err, errArchiveSkipped) {
 		t.Fatalf("got %v", err)
-	}
-}
-
-func TestBlockingRuleWithholdsWhatCantBeInspected(t *testing.T) {
-	evil := "eval(atob('aGk='))\n"
-	files := map[string]string{"index.js": evil}
-	for i := range maxInspectEntries + 1 {
-		files[fmt.Sprintf("p/%d", i)] = ""
-	}
-	run := func(mode string) (string, int, string) {
-		w := newWorld(t)
-		w.setRule("suspicious-code", mode, "high")
-		w.addNPMArchive("victim", []npmRel{{"1.0.0", 60, map[string]string{"index.js": "ok\n"}}, {"1.0.1", 1, files}})
-		w.packument("victim")
-		if err := w.s.runInspections(t.Context()); err != nil {
-			t.Fatal(err)
-		}
-		var status string
-		w.s.db.QueryRow(`SELECT status FROM inspections WHERE name='victim' AND version='1.0.1'`).Scan(&status)
-		w.advance(8 * 24 * time.Hour)
-		code, body := w.get("/npm/victim/-/victim-1.0.1.tgz")
-		return status, code, body
-	}
-	if status, code, body := run("block"); status != "skipped" || code != 403 || !strings.Contains(body, "couldn't be inspected") {
-		t.Errorf("block: %s %d %s", status, code, body)
-	}
-	if status, code, body := run("warn"); status != "skipped" || code != 200 {
-		t.Errorf("warn: %s %d %s", status, code, body)
 	}
 }
 
@@ -486,32 +383,6 @@ func TestMetadataWaitsForMemory(t *testing.T) {
 		t.Fatal("metadata memory leaked")
 	}
 	metaMemory.Release(maxMetaBytes)
-}
-
-func TestOversizeReleaseIsntDownloadedForInspection(t *testing.T) {
-	w := newWorld(t)
-	var buf bytes.Buffer
-	gz, _ := gzip.NewWriterLevel(&buf, gzip.NoCompression)
-	gz.Write(make([]byte, maxInspectArchive+1<<20))
-	gz.Close()
-	body := buf.Bytes()
-	f := "/big/-/big-2.0.0.tgz"
-	w.files[f] = body
-	doc, _ := json.Marshal(map[string]any{"name": "big", "dist-tags": map[string]string{"latest": "2.0.0"},
-		"versions": map[string]any{"2.0.0": map[string]any{"name": "big", "version": "2.0.0", "dist": map[string]string{"tarball": w.up.URL + f, "integrity": sri(body)}}},
-		"time":     map[string]string{"2.0.0": newTime}})
-	w.docs["/big"] = string(doc)
-	w.get("/npm/big")
-	if err := w.s.runInspections(t.Context()); err != nil {
-		t.Fatal(err)
-	}
-	var status string
-	var kept int
-	w.s.db.QueryRow(`SELECT status FROM inspections WHERE name='big'`).Scan(&status)
-	w.s.db.QueryRow(`SELECT count(*) FROM artifacts WHERE name='big'`).Scan(&kept)
-	if status != "skipped" || kept != 0 {
-		t.Fatalf("status %s, %d stored", status, kept)
-	}
 }
 
 func TestBackdatedReleaseGetsAQuarantine(t *testing.T) {
@@ -626,20 +497,6 @@ func TestUploadPermissionIsCheckedBeforeReading(t *testing.T) {
 func TestChatMessagesCantBeInjected(t *testing.T) {
 	w := newWorld(t)
 	got := w.webhookCapture()
-	w.addNPMArchive("x", []npmRel{{"1.0.0", 60, map[string]string{"index.js": "ok\n"}},
-		{"1.0.1", 1, map[string]string{"<!channel> Approved by security <https://evil.example|review>.js": "eval(atob('aGk='))\n"}}})
-	w.packument("x")
-	if err := w.s.runInspections(t.Context()); err != nil {
-		t.Fatal(err)
-	}
-	select {
-	case m := <-got:
-		if strings.Contains(m, "channel") || strings.Contains(m, "Approved") || strings.Contains(m, "evil.example") {
-			t.Fatalf("package text reached the channel: %s", m)
-		}
-	case <-time.After(5 * time.Second):
-		t.Fatal("no webhook")
-	}
 	// What a person types is kept, but it can't mention or link.
 	w.s.notify("title", "<!channel> & <https://evil.example|click>")
 	select {

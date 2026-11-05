@@ -346,7 +346,6 @@ func (s *Server) composerMetadata(w http.ResponseWriter, r *http.Request, name s
 		shas[f] = h
 	}
 
-	held := map[string]time.Time{}
 	var newestOffered time.Time
 	kept := []map[string]json.RawMessage{}
 	withheld := 0
@@ -355,9 +354,6 @@ func (s *Server) composerMetadata(w http.ResponseWriter, r *http.Request, name s
 	var newestVerdict verdict
 	for _, v := range versions {
 		vd := pol.check(v.Version, v.Published, v.Facts)
-		if vd.Rule == "quarantine" {
-			held[v.Version] = v.Published
-		}
 		if vd.OK && v.DistURL == "" {
 			vd = verdict{Rule: "no-dist", Reason: "this release has no downloadable archive, and installing from Git isn't allowed"}
 		}
@@ -396,7 +392,6 @@ func (s *Server) composerMetadata(w http.ResponseWriter, r *http.Request, name s
 			newestOffered = v.Published
 		}
 	}
-	s.enqueueHeld(ctx, "composer", name, held)
 	if withheld > 0 && worthLogging(newestVerdict, newestAt, newestOffered) {
 		s.logEventOnce(ctx, event{
 			Actor: actorOf(r), IP: s.clientIP(r), Eco: "composer", Name: name, Version: newest,

@@ -5,8 +5,8 @@ import (
 	"crypto/sha256"
 	"database/sql"
 	"encoding/hex"
-	"encoding/json"
 	"errors"
+	"fmt"
 	"io"
 	"net/http"
 	"sort"
@@ -97,7 +97,6 @@ type fileDiff struct {
 	Note             string
 	Lines            []diffLine
 	Added, Removed   int
-	Findings         []finding
 }
 
 type diffOp struct {
@@ -224,7 +223,7 @@ func reviewFirst(p string) int {
 	return 1
 }
 
-func diffTrees(from, to map[string]treeEntry, findings map[string][]finding) []fileDiff {
+func diffTrees(from, to map[string]treeEntry) []fileDiff {
 	seen := map[string]bool{}
 	var paths []string
 	for p := range from {
@@ -237,13 +236,6 @@ func diffTrees(from, to map[string]treeEntry, findings map[string][]finding) []f
 		}
 	}
 	sort.Slice(paths, func(i, j int) bool {
-		fi, fj := len(findings[paths[i]]) > 0, len(findings[paths[j]]) > 0
-		if fi != fj {
-			return fi
-		}
-		if a, b := reviewFirst(paths[i]), reviewFirst(paths[j]); a != b {
-			return a < b
-		}
 		return paths[i] < paths[j]
 	})
 	var out []fileDiff
@@ -254,7 +246,7 @@ func diffTrees(from, to map[string]treeEntry, findings map[string][]finding) []f
 		if hadOld && hadCur && old.SHA == cur.SHA {
 			continue
 		}
-		d := fileDiff{Path: p, SizeFrom: old.Size, SizeTo: cur.Size, Findings: findings[p]}
+		d := fileDiff{Path: p, SizeFrom: old.Size, SizeTo: cur.Size}
 		switch {
 		case !hadOld:
 			d.Status = "added"
@@ -287,14 +279,30 @@ func diffTrees(from, to map[string]treeEntry, findings map[string][]finding) []f
 	return out
 }
 
-type comparison struct {
-	From, To  map[string]treeEntry
-	Preparing bool   // waiting for files to be fetched in the background
-	Blocked   string // why they won't be fetched
+// versionCheck is the decision a client would get for this version right now.
+func (s *Server) versionCheck(ctx context.Context, eco, name, version string) (verdict, error) {
+	versions, err := s.packageVersions(ctx, eco, name)
+	if err != nil {
+		return verdict{}, err
+	}
+	info, ok := versions[version]
+	if !ok {
+		return verdict{}, fmt.Errorf("%s has no version %q", name, version)
+	}
+	pol, err := s.policyFor(ctx, eco, name)
+	if err != nil {
+		return verdict{}, err
+	}
+	return pol.check(version, info.Published, info.Facts), nil
 }
 
-// compareReleases loads both releases if they're stored. Fetching is slow, so it happens in the
-// background. A version reported as malware is never fetched.
+type comparison struct {
+	From, To map[string]treeEntry
+	Blocked  string // why they can't be compared
+}
+
+// compareReleases loads both releases, fetching one that isn't stored only if clients could have it.
+// A version that's held, refused or reported as malware is never fetched.
 func (s *Server) compareReleases(ctx context.Context, eco, name, from, to string) (comparison, error) {
 	var out comparison
 	reported, err := s.reportedMalware(ctx, eco, name)
@@ -302,7 +310,9 @@ func (s *Server) compareReleases(ctx context.Context, eco, name, from, to string
 		return out, err
 	}
 	var trees [2]map[string]treeEntry
-	for i, v := range []string{from, to} {
+	// The newer release first: if it can't be read, the older one needn't be fetched for nothing.
+	for _, i := range []int{1, 0} {
+		v := []string{from, to}[i]
 		if v == "" {
 			trees[i] = map[string]treeEntry{}
 			continue
@@ -318,9 +328,19 @@ func (s *Server) compareReleases(ctx context.Context, eco, name, from, to string
 				out.Blocked = v + " is reported as malware (" + id + "), so Pratique won't download it to compare."
 				return out, nil
 			}
-			s.enqueueUrgent(ctx, eco, name, []string{v}) // someone is waiting on this
-			out.Preparing = true
-			continue
+			// Only what a client could install anyway. A held or refused release is never fetched.
+			check, checkErr := s.versionCheck(ctx, eco, name, v)
+			if checkErr != nil {
+				return out, checkErr
+			}
+			if !check.OK {
+				out.Blocked = v + " isn't cleared (" + check.Reason + "), so Pratique hasn't downloaded it and can't show what changed."
+				return out, nil
+			}
+			if sum, err = s.fetchForCompare(ctx, a); errors.Is(err, errArchiveSkipped) {
+				out.Blocked = v + " is too large to compare."
+				return out, nil
+			}
 		}
 		if err != nil {
 			return out, err
@@ -331,26 +351,6 @@ func (s *Server) compareReleases(ctx context.Context, eco, name, from, to string
 	}
 	out.From, out.To = trees[0], trees[1]
 	return out, nil
-}
-
-// findingsByPath returns a release's new findings per file.
-func (s *Server) findingsByPath(ctx context.Context, eco, name, version string) (map[string][]finding, error) {
-	byPath := map[string][]finding{}
-	var body string
-	err := s.db.QueryRowContext(ctx, `SELECT new_findings FROM inspections WHERE eco=? AND name=? AND version=?`, eco, name, version).Scan(&body)
-	if errors.Is(err, sql.ErrNoRows) {
-		return byPath, nil
-	}
-	if err != nil {
-		return nil, err
-	}
-	var list []finding
-	if json.Unmarshal([]byte(body), &list) == nil {
-		for _, f := range list {
-			byPath[f.Path] = append(byPath[f.Path], f)
-		}
-	}
-	return byPath, nil
 }
 
 // diffSlots limits comparisons in progress, since each can hold a lot of memory and any signed-in
@@ -433,11 +433,6 @@ func (s *Server) uiDiff(w http.ResponseWriter, r *http.Request) {
 		s.render(w, r, http.StatusOK, "diff", name+" "+to, page)
 		return
 	}
-	if cmp.Preparing {
-		page["Preparing"] = true
-		s.render(w, r, http.StatusOK, "diff", name+" "+to, page)
-		return
-	}
 	assessments, err := s.assessmentsFor(ctx, eco, name)
 	if err != nil {
 		s.serverError(w, r, err)
@@ -445,24 +440,7 @@ func (s *Server) uiDiff(w http.ResponseWriter, r *http.Request) {
 	}
 	page["Assessments"] = assessments[to]
 
-	byPath := map[string][]finding{}
-	var status, body, errText string
-	err = s.db.QueryRowContext(ctx, `SELECT status, new_findings, error FROM inspections WHERE eco=? AND name=? AND version=?`, eco, name, to).Scan(&status, &body, &errText)
-	if err != nil && !errors.Is(err, sql.ErrNoRows) {
-		s.serverError(w, r, err)
-		return
-	}
-	if errors.Is(err, sql.ErrNoRows) {
-		s.enqueueInspections(ctx, eco, name, []string{to})
-		status = "queued"
-	}
-	var flat []finding
-	if json.Unmarshal([]byte(body), &flat) == nil {
-		for _, f := range flat {
-			byPath[f.Path] = append(byPath[f.Path], f)
-		}
-	}
-	files := diffTrees(cmp.From, cmp.To, byPath)
+	files := diffTrees(cmp.From, cmp.To)
 	added, removed, changed := 0, 0, 0
 	for _, f := range files {
 		switch f.Status {
@@ -474,7 +452,7 @@ func (s *Server) uiDiff(w http.ResponseWriter, r *http.Request) {
 			changed++
 		}
 	}
-	page["Files"], page["Findings"], page["InspectStatus"] = files, flat, status
+	page["Files"] = files
 	page["Added"], page["Removed"], page["Changed"] = added, removed, changed
 	s.render(w, r, http.StatusOK, "diff", name+" "+to, page)
 }

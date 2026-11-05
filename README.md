@@ -13,15 +13,12 @@ with a web UI, and needs no external services to get started.
 - **Risk rules:** warn on or block CVEs, install scripts, Composer plugins, licenses, typosquats, new
   publishers and dropped provenance. Everything starts on warn.
 - **Hard stop at download:** lockfiles and direct URLs are checked too, not just metadata.
-- **Release inspection:** Pratique reads inside held releases, without running them, and flags
-  suspicious new code, so it can catch attacks nobody has reported yet.
 - **Release diff:** see exactly what changed between two versions before you allow one.
 - **Policy preview:** see what a rule would have done to your last 30 days of downloads before you
   turn it on.
 - **Know who pulled what:** search every download by person, bot, package and version, and export it.
 - **Bring your own threat feeds:** add your own blocklist or a vendor's OSV feed alongside OSV.
-- **Review queue:** every flagged release in one place, until a person has looked at it.
-- **AI triage:** turn it on to have Claude read what changed in each flagged release, or connect any AI over MCP. It records an opinion, and can never let a package in.
+- **AI triage:** connect Claude or another AI over MCP to look at what needs attention and record its opinion. It can never let a package in.
   It can raise concern, but it can never let a package in.
 - **Configuration as code:** keep every setting in `pratique.yaml`, and check it in CI.
 - **Integrity:** Pratique verifies each file's hash and pins it the first time it sees it, so it

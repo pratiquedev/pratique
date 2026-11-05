@@ -73,17 +73,10 @@ type fileConfig struct {
 		Composer string            `yaml:"composer,omitempty"`
 		Packages []quarantineEntry `yaml:"packages,omitempty"`
 	} `yaml:"quarantine,omitempty"`
-	MetadataCache string `yaml:"metadata_cache,omitempty"`
-	AITriage      struct {
-		Enabled    *bool  `yaml:"enabled,omitempty"`
-		APIKey     string `yaml:"api_key,omitempty"`
-		Model      string `yaml:"model,omitempty"`
-		BaseURL    string `yaml:"base_url,omitempty"`
-		DailyLimit string `yaml:"daily_limit,omitempty"`
-	} `yaml:"ai_triage,omitempty"`
-	Rules       map[string]ruleEntry `yaml:"rules,omitempty"`
-	Exceptions  []exceptionEntry     `yaml:"exceptions,omitempty"`
-	ThreatFeeds struct {
+	MetadataCache string               `yaml:"metadata_cache,omitempty"`
+	Rules         map[string]ruleEntry `yaml:"rules,omitempty"`
+	Exceptions    []exceptionEntry     `yaml:"exceptions,omitempty"`
+	ThreatFeeds   struct {
 		OSV struct {
 			Enabled *bool  `yaml:"enabled,omitempty"`
 			URL     string `yaml:"url,omitempty"`
@@ -101,7 +94,7 @@ type quarantineEntry struct {
 
 type ruleEntry struct {
 	Action   string   `yaml:"action"`
-	Severity string   `yaml:"severity,omitempty"` // cve and suspicious-code
+	Severity string   `yaml:"severity,omitempty"` // cve
 	Deny     []string `yaml:"deny,omitempty"`     // license
 }
 
@@ -236,6 +229,9 @@ func parseConfigFile(path string) (*fileConfig, *managedSettings, error) {
 	for code, r := range f.Rules {
 		def, ok := ruleDefByCode(code)
 		if !ok {
+			if code == "suspicious-code" {
+				return nil, nil, errors.New("rules: suspicious-code has been removed, because Pratique no longer reads inside releases. Delete this rule")
+			}
 			return nil, nil, fmt.Errorf("rules: unknown rule %q. Known rules: %s", code, strings.Join(ruleCodes(), ", "))
 		}
 		if r.Action != modeOff && r.Action != modeWarn && r.Action != modeBlock {
@@ -243,7 +239,7 @@ func parseConfigFile(path string) (*fileConfig, *managedSettings, error) {
 		}
 		param := def.DefaultParam
 		switch {
-		case code == "cve" || code == "suspicious-code":
+		case code == "cve":
 			if r.Severity != "" {
 				param = strings.ToLower(r.Severity)
 			}
@@ -350,11 +346,6 @@ func applyConfigToEnv(f *fileConfig) error {
 		"PRATIQUE_AUDIT_KEY":          f.Server.AuditKey,
 		"PRATIQUE_METRICS_TOKEN":      f.Server.MetricsToken,
 		"PRATIQUE_WEBHOOK_URL":        f.Server.WebhookURL,
-		"PRATIQUE_AI_TRIAGE":          boolText(f.AITriage.Enabled),
-		"PRATIQUE_AI_API_KEY":         f.AITriage.APIKey,
-		"PRATIQUE_AI_MODEL":           f.AITriage.Model,
-		"PRATIQUE_AI_BASE_URL":        f.AITriage.BaseURL,
-		"PRATIQUE_AI_DAILY_LIMIT":     f.AITriage.DailyLimit,
 		"PRATIQUE_OIDC_ISSUER":        f.SSO.Issuer,
 		"PRATIQUE_OIDC_CLIENT_ID":     f.SSO.ClientID,
 		"PRATIQUE_OIDC_CLIENT_SECRET": f.SSO.ClientSecret,

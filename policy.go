@@ -168,8 +168,6 @@ type pkgPolicy struct {
 	rules       map[string]rule
 	typosquatOf string
 	overrides   map[string]override
-	findings    map[string][]finding
-	uninspected map[string]bool
 }
 
 // aiHold reports whether an override is a hold placed by an AI agent, and not a person's decision.
@@ -222,11 +220,7 @@ func (s *Server) policyFor(ctx context.Context, eco, name string) (*pkgPolicy, e
 		return nil, err
 	}
 	data.Malware = append(slices.Clip(data.Malware), custom...)
-	findings, uninspected, err := s.inspectionsFor(ctx, eco, name)
-	if err != nil {
-		return nil, err
-	}
-	p := &pkgPolicy{s: s, quarantine: q, mal: data.Malware, vulns: data.Vulns, rules: rules, overrides: m, findings: findings, uninspected: uninspected}
+	p := &pkgPolicy{s: s, quarantine: q, mal: data.Malware, vulns: data.Vulns, rules: rules, overrides: m}
 	if rules["typosquat"].Mode != modeOff {
 		p.typosquatOf = typosquatTarget(eco, name)
 	}

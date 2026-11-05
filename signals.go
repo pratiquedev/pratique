@@ -72,8 +72,6 @@ type ruleDef struct {
 }
 
 var ruleDefs = []ruleDef{
-	{Code: "suspicious-code", Label: "Suspicious code", Help: "Pratique reads inside held and downloaded releases, without running them, and found something at or above this severity that the previous release didn't have. These are clues to review, and can be false alarms.",
-		Applies: "npm, Python, Composer", ParamLabel: "Minimum severity", DefaultParam: "high"},
 	{Code: "remote-dependency", Label: "Remote dependencies", Help: "The package depends on a URL or Git repository. npm fetches those directly, skipping every check here, which is why this rule starts on block.",
 		Applies: "npm", DefaultMode: modeBlock},
 	{Code: "cve", Label: "Known vulnerabilities", Help: "The version is affected by a published vulnerability at or above this severity. Blocking steers installs to a patched version, but refuses lockfiles pinned to an affected one.",
@@ -169,21 +167,6 @@ func (p *pkgPolicy) signalsFor(version string, facts versionFacts) []riskSignal 
 				detail += fmt.Sprintf(", and %d more", len(hits)-1)
 			}
 			all = append(all, riskSignal{Code: "cve", Detail: detail})
-		}
-	}
-	if r := p.rules["suspicious-code"]; r.Mode != modeOff {
-		min := severityRank[r.Param]
-		var hits []string
-		for _, f := range p.findings[version] {
-			if severityRank[f.Severity] >= min {
-				hits = append(hits, inspectRuleLabel(f.Rule)+" ("+f.Path+")")
-			}
-		}
-		if r.Mode == modeBlock && p.uninspected[version] {
-			hits = append(hits, "this release couldn't be inspected, and this rule withholds what it can't check")
-		}
-		if len(hits) > 0 {
-			all = append(all, riskSignal{Code: "suspicious-code", Detail: strings.Join(hits, "; ")})
 		}
 	}
 	if r := p.rules["license"]; r.Param != "" && licenseDenied(facts.License, r.Param) {
@@ -546,7 +529,7 @@ func (s *Server) uiSetRule(w http.ResponseWriter, r *http.Request) {
 	if def.ParamLabel == "" {
 		param = ""
 	}
-	if code == "cve" || code == "suspicious-code" {
+	if code == "cve" {
 		param = strings.ToLower(param)
 		if _, ok := severityRank[param]; !ok || param == "medium" {
 			s.message(w, r, http.StatusBadRequest, "That rule wasn't saved", "Choose a severity of low, moderate, high or critical.")

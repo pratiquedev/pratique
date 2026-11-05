@@ -289,15 +289,11 @@ func (s *Server) npmMetadata(w http.ResponseWriter, r *http.Request, name string
 	var newestVerdict verdict
 	abbreviated := strings.Contains(r.Header.Get("Accept"), "application/vnd.npm.install-v1+json")
 	facts := doc.factsFor(s.now())
-	held := map[string]time.Time{}
 	var newestOffered time.Time
 	for ver, raw := range doc.versions {
 		pub := doc.published(ver)
 		v := pol.check(ver, pub, facts[ver])
 		if !v.OK {
-			if v.Rule == "quarantine" {
-				held[ver] = pub
-			}
 			withheld = append(withheld, ver)
 			if newestBlocked == "" || pub.After(newestBlockedAt) {
 				newestBlocked, newestBlockedAt, newestVerdict = ver, pub, v
@@ -316,7 +312,6 @@ func (s *Server) npmMetadata(w http.ResponseWriter, r *http.Request, name string
 		allowed = append(allowed, ver)
 	}
 
-	s.enqueueHeld(ctx, "npm", name, held)
 	if len(withheld) > 0 && worthLogging(newestVerdict, newestBlockedAt, newestOffered) {
 		s.logEventOnce(ctx, event{
 			Actor: actorOf(r), IP: s.clientIP(r), Eco: "npm", Name: name, Version: newestBlocked,

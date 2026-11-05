@@ -38,7 +38,7 @@
         <div class="muted small rule-help">{{.Help}}</div>
       </div>
       {{if .ParamLabel}}<div class="field"><label for="param-{{.Code}}">{{.ParamLabel}}</label>
-        {{if or (eq .Code "cve") (eq .Code "suspicious-code")}}<select id="param-{{.Code}}" name="param" {{if or (not $admin) .Managed}}disabled{{end}}>
+        {{if eq .Code "cve"}}<select id="param-{{.Code}}" name="param" {{if or (not $admin) .Managed}}disabled{{end}}>
           <option value="low" {{if eq .Param "low"}}selected{{end}}>Low</option>
           <option value="moderate" {{if eq .Param "moderate"}}selected{{end}}>Moderate</option>
           <option value="high" {{if eq .Param "high"}}selected{{end}}>High</option>
