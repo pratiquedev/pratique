@@ -241,6 +241,7 @@ func (s *Server) uiRoutes() http.Handler {
 	mux.HandleFunc("POST /overrides", admin(s.uiSetOverride))
 	mux.HandleFunc("POST /overrides/delete", admin(s.uiDeleteOverride))
 	mux.HandleFunc("POST /overrides/renew", admin(s.uiRenewOverride))
+	mux.HandleFunc("POST /packages/required-repo", admin(s.uiPinRepo))
 	mux.HandleFunc("POST /incidents/{id}/resolve", admin(s.uiResolveIncident))
 	mux.HandleFunc("POST /requests/{id}/approve", admin(s.uiApproveRequest))
 	mux.HandleFunc("POST /requests/{id}/deny", admin(s.uiDenyRequest))
@@ -268,6 +269,8 @@ var notices = map[string]string{
 	"request-denied":     "Request denied.",
 	"quarantine-saved":   "Quarantine setting saved. It applies to the next request.",
 	"project-saved":      "Project saved.",
+	"repo-saved":         "Required repository saved. It applies to releases published from now on.",
+	"repo-removed":       "Required repository removed.",
 	"team-created":       "Team created. Change what it needs below, then give it some tokens.",
 	"team-saved":         "Team saved. It applies to its tokens' next request.",
 	"team-deleted":       "Team deleted. Its tokens went back to the default policy.",
@@ -707,6 +710,7 @@ type release struct {
 	PulledBy    []string
 	Pending     bool
 	Assessments []assessment
+	Provenance  *provenanceRow
 }
 
 // releases evaluates every version of a package using the same check as the proxy paths. A
@@ -858,6 +862,28 @@ func (s *Server) uiPackage(w http.ResponseWriter, r *http.Request) {
 		s.serverError(w, r, err)
 		return
 	}
+	prov, err := s.provenanceFor(ctx, eco, name)
+	if err != nil {
+		s.serverError(w, r, err)
+		return
+	}
+	var latestVerified *provenanceRow
+	for i := range rels {
+		if p, ok := prov[rels[i].Version]; ok {
+			rels[i].Provenance = &p
+		}
+	}
+	for _, p := range prov {
+		if p.Status == "verified" && (latestVerified == nil || p.Published.After(latestVerified.Published)) {
+			c := p
+			latestVerified = &c
+		}
+	}
+	var requiredRepo string
+	if err := s.db.QueryRowContext(ctx, `SELECT repo FROM package_repos WHERE eco=? AND name=?`, eco, name).Scan(&requiredRepo); err != nil && !errors.Is(err, sql.ErrNoRows) {
+		s.serverError(w, r, err)
+		return
+	}
 	qValue, qHours := windowInputs(q)
 	var usedBy []projectUse
 	if all, err := s.projectsUsing(ctx, name, ""); err == nil {
@@ -870,6 +896,7 @@ func (s *Server) uiPackage(w http.ResponseWriter, r *http.Request) {
 	s.render(w, r, http.StatusOK, "package", name, map[string]any{
 		"UsedBy": usedBy,
 		"Teams":  teams, "ViewTeam": viewTeam,
+		"LatestVerified": latestVerified, "RequiredRepo": requiredRepo, "CanRequireRepo": eco == "npm" || eco == "pypi",
 		"Eco": eco, "Name": name, "Private": private, "Releases": rels, "Total": total, "Shown": len(rels),
 		"Cleared": counts["cleared"], "Held": counts["held"], "Refused": counts["refused"],
 		"Overrides": ovs, "Events": events, "Quarantine": q, "QuarantineSource": source, "QuarantineValue": qValue, "QuarantineHours": qHours, "QuarantineManaged": s.managedQuarantine(eco, name),
@@ -930,6 +957,10 @@ func incidentTitle(kind string) string {
 		return "A project uses a package reported as malware"
 	case manifestMismatch:
 		return "A file doesn't match what the registry lists"
+	case provenanceInvalid:
+		return "A release's build provenance doesn't verify"
+	case provenanceRepo:
+		return "A release was built from an unexpected repository"
 	}
 	return kind
 }

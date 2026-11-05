@@ -166,6 +166,16 @@ ALTER TABLE overrides ADD COLUMN reminded_at INTEGER NOT NULL DEFAULT 0;
 CREATE TABLE manifest_checks (
   eco TEXT NOT NULL, name TEXT NOT NULL, version TEXT NOT NULL, status TEXT NOT NULL,
   detail TEXT NOT NULL, checked_at INTEGER NOT NULL, PRIMARY KEY (eco, name, version));
+`, `
+CREATE TABLE provenance (
+  eco TEXT NOT NULL, name TEXT NOT NULL, version TEXT NOT NULL, status TEXT NOT NULL,
+  repo TEXT NOT NULL, workflow TEXT NOT NULL, commit_sha TEXT NOT NULL, detail TEXT NOT NULL,
+  attempts INTEGER NOT NULL, published INTEGER NOT NULL, checked_at INTEGER NOT NULL,
+  PRIMARY KEY (eco, name, version));
+CREATE INDEX provenance_pending ON provenance (status, attempts);
+CREATE TABLE package_repos (
+  eco TEXT NOT NULL, name TEXT NOT NULL, repo TEXT NOT NULL, actor TEXT NOT NULL,
+  created_at INTEGER NOT NULL, PRIMARY KEY (eco, name));
 `}
 
 type event struct {

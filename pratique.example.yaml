@@ -77,6 +77,8 @@ rules:                                  # action is off, warn or block
   dormant-release: { action: warn, value: 12 }                  # months of silence
   deprecated: { action: warn }
   manifest-mismatch: { action: warn }
+  provenance-invalid: { action: warn }
+  provenance-repo: { action: warn }
   unmaintained: { action: off, value: 2 }                       # years without a release
   remote-dependency: { action: block }
   cve: { action: warn, severity: critical }

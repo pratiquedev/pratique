@@ -70,18 +70,21 @@ type Config struct {
 }
 
 type Server struct {
-	cfg        Config
-	db         *dbT
-	store      blobStore
-	scratch    string // local temp files, on the same filesystem as a local store
-	http       *http.Client
-	plain      *http.Client // webhooks and the identity provider, which pick their own hosts
-	metaFlight singleflight.Group
-	npmDocs    npmDocCache
-	now        func() time.Time
-	ui         *uiT
-	limiter    loginLimiter
-	holder     string // identifies this instance for leases
+	cfg               Config
+	db                *dbT
+	store             blobStore
+	scratch           string // local temp files, on the same filesystem as a local store
+	http              *http.Client
+	plain             *http.Client // webhooks and the identity provider, which pick their own hosts
+	metaFlight        singleflight.Group
+	provenanceQueued  sync.Map // releases already asked about, to spare the database
+	sigstore          sigstoreVerifier
+	verifyAttestation func(bundle []byte, algorithm string, digest []byte) (buildIdentity, error) // replaced in tests
+	npmDocs           npmDocCache
+	now               func() time.Time
+	ui                *uiT
+	limiter           loginLimiter
+	holder            string // identifies this instance for leases
 
 	oidcMu       sync.Mutex
 	oidcProvider *oidc.Provider
@@ -467,6 +470,7 @@ func run(configPath string) error {
 	go s.runJob(ctx, "recheck", recheckEvery, s.recheck)
 	go s.runJob(ctx, "exception-reminders", time.Hour, s.remindExpiringExceptions)
 	go s.runJob(ctx, "manifest-checks", manifestEvery, s.runManifestChecks)
+	go s.runJob(ctx, "provenance-checks", provenanceEvery, s.runProvenanceChecks)
 	go s.runJob(ctx, "daily", 24*time.Hour, func(ctx context.Context) error {
 		_, err := s.gc(ctx)
 		return errors.Join(err, s.publishAnchor(ctx))

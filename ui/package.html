@@ -81,6 +81,29 @@
 </div>
 {{end}}
 
+{{if and .CanRequireRepo (not .Private)}}
+<section class="panel section">
+  <div class="panel-head"><h2>Build provenance</h2></div>
+  {{with .LatestVerified}}
+  <p>Version <span class="code">{{.Version}}</span> is signed as built from <a href="{{.Repo}}" rel="noreferrer noopener">{{.RepoName}}</a>{{if .CommitShort}} at commit <span class="code">{{.CommitShort}}</span>{{end}}. Pratique checked the signature and that it covers this exact file.</p>
+  {{else}}
+  <p class="muted">No release here has a verified build yet. Pratique checks a package's newest releases when clients request it. Many packages don't publish provenance, which isn't a problem in itself.</p>
+  {{end}}
+  {{if .RequiredRepo}}<p class="muted small">Releases published from now on must be built from <a href="{{.RequiredRepo}}" rel="noreferrer noopener">{{.RequiredRepo}}</a>.</p>{{end}}
+  {{if $admin}}
+  <details class="disclosure">
+    <summary>{{if .RequiredRepo}}Change the required repository{{else}}Require a repository{{end}}</summary>
+    <p class="muted small">A stolen publish token can upload anything, but it can't sign as your project's CI. New releases from anywhere else are flagged by the <a href="/settings">Built from another repository</a> rule. Set that rule to block to stop them. Leave this empty to remove the requirement.</p>
+    <form action="/packages/required-repo" method="post" class="inline-form">
+      <input type="hidden" name="eco" value="{{.Eco}}"><input type="hidden" name="name" value="{{.Name}}">
+      <div class="field field-grow"><label for="repo">Repository</label><input id="repo" name="repo" value="{{.RequiredRepo}}" spellcheck="false" placeholder="https://github.com/acme/widget"></div>
+      <button type="submit" class="button">Save</button>
+    </form>
+  </details>
+  {{end}}
+</section>
+{{end}}
+
 {{if .UsedBy}}
 <section class="section">
   <div class="section-head"><h2>Used by {{plural (len .UsedBy) "project lockfile"}}</h2><a class="small" href="/projects?q={{.Name}}">Search projects</a></div>
@@ -97,7 +120,7 @@
     {{range .Releases}}
       <tr>
         <td class="nowrap">{{template "status" .Status}}</td>
-        <td class="code nowrap">{{if .Version}}{{.Version}}{{else}}<span class="muted">Unreadable filename</span>{{end}}</td>
+        <td class="code nowrap">{{if .Version}}{{.Version}}{{else}}<span class="muted">Unreadable filename</span>{{end}}{{with .Provenance}}{{if eq .Status "verified"}}<div class="prov prov-ok" title="Signed by {{.RepoName}}{{if .Commit}} at commit {{.Commit}}{{end}}">{{template "icon" "check"}}Verified build</div>{{else if eq .Status "invalid"}}<div class="prov prov-bad">{{template "icon" "alert"}}Doesn't verify</div>{{end}}{{end}}</td>
         <td class="cell-why">{{title .Verdict.Reason}}{{if .Verdict.Signals}}<ul class="signals">{{range .Verdict.Signals}}<li title="{{.Detail}}"><strong>{{ruleLabel .Code}}:</strong> {{.Detail}}</li>{{end}}</ul>{{end}}{{range .Assessments}}{{template "assessment" .}}{{end}}</td>
         <td class="nowrap muted">{{if .Published.IsZero}}Unknown{{else}}<span title="{{absolute .Published}}">{{ago .Published}}</span>{{end}}</td>
         <td class="cell-who">{{if .PulledBy}}{{join .PulledBy ", "}}{{else}}<span class="muted">Not pulled</span>{{end}}</td>

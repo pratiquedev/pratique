@@ -204,6 +204,7 @@ func (s *Server) pypiProject(w http.ResponseWriter, r *http.Request, rawName str
 	kept := []pypiFile{}
 	versions := map[string]bool{}
 	withheld := 0
+	published := map[string]time.Time{}
 	var newest string
 	var newestAt time.Time
 	var newestVerdict verdict
@@ -215,6 +216,9 @@ func (s *Server) pypiProject(w http.ResponseWriter, r *http.Request, rawName str
 		ver := pypiVersion(f.Filename)
 		// Evaluated per file: a new wheel added to an old release gets its own quarantine.
 		v := pol.check(ver, f.uploaded(), facts[ver])
+		if ver != "" && f.uploaded().After(published[ver]) {
+			published[ver] = f.uploaded()
+		}
 		if !v.OK || f.Hashes["sha256"] == "" {
 			if v.OK {
 				v = verdict{Rule: "no-hash", Reason: "the registry declares no sha256 for this file"}
@@ -233,6 +237,7 @@ func (s *Server) pypiProject(w http.ResponseWriter, r *http.Request, rawName str
 		}
 	}
 
+	s.queueProvenance(ctx, "pypi", name, published)
 	if withheld > 0 && worthLogging(newestVerdict, newestAt, newestOffered) {
 		s.logEventOnce(ctx, event{
 			Actor: actorOf(r), IP: s.clientIP(r), Eco: "pypi", Name: name, Version: newest,

@@ -297,6 +297,8 @@ was affected, and 0.58% of all versions were, mostly old `pm2` releases.
 | Sudden release after silence | All | A recent version after a long gap, 12 months by default |
 | Deprecated or abandoned | All | Versions marked deprecated or yanked, or packages marked abandoned |
 | Unmaintained (starts off) | All | Packages with no release for a long time, 2 years by default |
+| Provenance doesn't verify | npm, Python | A release's signed build record fails, or doesn't cover its file |
+| Built from another repository | npm, Python | A verified build from a different repository than the last, or than you require |
 | Manifest mismatch | npm | A downloaded file has an install script or dependency the listing hides |
 | Install scripts | npm | Versions that run code during install |
 | Install script newly added | npm | A recent version with a script when the one before had none |
@@ -305,6 +307,16 @@ was affected, and 0.58% of all versions were, mostly old `pm2` releases.
 | Provenance dropped | npm, Python | A recent version without provenance when the one before had it |
 | Possible typosquat | All | Names one edit from a popular package |
 | License deny list | All | Licenses on your list |
+
+**Provenance** is a signed record of where a release was built. A stolen publish token can upload anything,
+but it can't sign as your project's CI. For the three newest releases of each package clients request,
+Pratique fetches that record from the registry, then verifies its signature against Sigstore's public trust
+root and transparency log, and that it covers the exact file listed. It never fetches the package, so this
+also works in quarantine. A failure opens an incident, and so does a change of repository. Rules start on
+warn, so watch them before you block, and to hold a package to one repository, use **Require a repository**
+on its page. It needs outbound access to `tuf-repo-cdn.sigstore.dev`, and if that's unavailable, releases
+stay unchecked rather than flagged. Many packages don't publish provenance, and that isn't flagged, unless
+you've required a repository. Composer has no equivalent.
 
 **Manifest mismatch** catches manifest confusion. npm's registry lists what a version's manifest says, but
 clients run what's in the tarball, and nothing makes the two agree. So each stored file's `package.json` is

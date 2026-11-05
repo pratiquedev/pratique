@@ -128,6 +128,10 @@ var ruleDefs = []ruleDef{
 		Applies: "npm, Python, Composer", ParamLabel: "No release for", DefaultParam: "2", ParamKind: "number", ParamUnit: "years", DefaultMode: modeOff},
 	{Code: fastTrackRule, Label: "Fast-track security fixes", Help: "A held release skips the rest of its quarantine if a vulnerability report names it as the fix, at or above this severity, and you already use an affected version. It doesn't skip anything else, and a release that looks like an account takeover still waits.",
 		Applies: "npm, Python, Composer", ParamLabel: "Minimum severity", DefaultParam: "high", ParamKind: "severity", DefaultMode: modeOff, Modes: []string{modeOff, modeFastTrack}, Quarantine: true},
+	{Code: provenanceInvalid, Label: "Provenance doesn't verify", Help: "A release claims a signed record of where it was built, and the signature fails or doesn't cover this file. Honest releases should never do this, so consider blocking.",
+		Applies: "npm, Python"},
+	{Code: provenanceRepo, Label: "Built from another repository", Help: "A verified release was built from a different repository than the one before it, or than the one you've required on the package's page.",
+		Applies: "npm, Python"},
 	{Code: manifestMismatch, Label: "Manifest mismatch", Help: "A downloaded file has something the registry's listing hides, such as an install script or a dependency. Pratique checks after a client's first download, so blocking stops later downloads, not the first.",
 		Applies: "npm"},
 	{Code: "install-script", Label: "Install scripts", Help: "The package runs code during install. Many legitimate packages do this, and so does most npm malware.",
@@ -213,6 +217,9 @@ func (p *pkgPolicy) signalsFor(version string, facts versionFacts) []riskSignal 
 		if years := r.paramNumber(); facts.Idle >= time.Duration(years)*365*24*time.Hour {
 			all = append(all, riskSignal{Code: "unmaintained", Detail: fmt.Sprintf("no release for %d years", int(facts.Idle/(365*24*time.Hour)))})
 		}
+	}
+	if row, ok := p.provenance[version]; ok {
+		all = append(all, provenanceSignals(row, p.rules)...)
 	}
 	if detail := p.manifest[version]; detail != "" && p.rules[manifestMismatch].Mode != modeOff {
 		all = append(all, riskSignal{Code: manifestMismatch, Detail: detail})
