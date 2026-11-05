@@ -33,9 +33,11 @@ type verdict struct {
 	Signals []riskSignal
 }
 
-// versionsInUse lists the versions clients have already pulled through Pratique.
+// versionsInUse lists the versions clients have received, or that a project's lockfile uses. A stored
+// file doesn't count, because one can be stored just to compare it, and nobody has installed that.
 func (s *Server) versionsInUse(ctx context.Context, eco, name string) (map[string]bool, error) {
-	rows, err := s.db.QueryContext(ctx, `SELECT DISTINCT version FROM artifacts WHERE eco=? AND name=?`, eco, name)
+	rows, err := s.db.QueryContext(ctx, `SELECT DISTINCT version FROM events WHERE eco=? AND name=? AND action='cleared'
+		UNION SELECT version FROM project_packages WHERE eco=? AND name=?`, eco, name, eco, name)
 	if err != nil {
 		return nil, err
 	}

@@ -251,7 +251,8 @@ on under **Settings**, or with `security-fast-track: { action: fast-track, sever
 release then skips the rest of its quarantine only if all of these are true:
 
 - A vulnerability report at or above that severity names this exact version as the fix.
-- You already use a version the report affects, meaning clients have pulled it through Pratique.
+- You already use a version the report affects: a client received it through Pratique, or a project's
+  lockfile lists it.
 - Nothing suggests an account takeover: no new publisher, newly added install script, dropped provenance,
   sudden release after silence, or remote dependency.
 

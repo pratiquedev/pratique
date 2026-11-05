@@ -67,7 +67,7 @@ type complianceReport struct {
 	Cleared        int `json:"files_cleared"`
 	Held           int `json:"held"`
 	Refused        int `json:"refused"`
-	Packages       int `json:"packages_seen"`
+	Packages       int `json:"packages_requested"`
 	Approved       int `json:"requests_approved"`
 	Denied         int `json:"requests_denied"`
 	Pending        int `json:"requests_pending"`

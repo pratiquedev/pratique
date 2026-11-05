@@ -67,6 +67,24 @@ func TestFastTrackOnlyAppliesWhenItShould(t *testing.T) {
 			t.Fatal("nothing makes this urgent for you")
 		}
 	})
+	t.Run("a stored file nobody received doesn't count", func(t *testing.T) {
+		w := fixWorld(t, "merelystored", false)
+		if _, err := w.s.db.Exec(`INSERT INTO artifacts (eco, name, version, file, sha256, declared, size, first_seen, sha1) VALUES ('npm','merelystored','1.0.0','merelystored-1.0.0.tgz','abc','x',1,1,'')`); err != nil {
+			t.Fatal(err)
+		}
+		w.setRule(fastTrackRule, modeFastTrack, "high")
+		if w.offered("merelystored", "1.0.1") {
+			t.Fatal("a file stored only to compare it isn't in use")
+		}
+	})
+	t.Run("a project's lockfile counts", func(t *testing.T) {
+		w := fixWorld(t, "lockedin", false)
+		w.report("", "acme/api", projectPackage{"npm", "lockedin", "1.0.0"})
+		w.setRule(fastTrackRule, modeFastTrack, "high")
+		if !w.offered("lockedin", "1.0.1") {
+			t.Fatal("a lockfile using an affected version makes the fix urgent")
+		}
+	})
 	t.Run("the report is below the severity", func(t *testing.T) {
 		w := fixWorld(t, "minor", true)
 		w.setRule(fastTrackRule, modeFastTrack, "critical")
