@@ -15,7 +15,7 @@
 <form action="/storage/policy" method="post">
 <section class="panel section">
   <div class="panel-head"><h2>Cleanup policy</h2>{{if .Saved.Managed}}<span class="tag">In code</span>{{end}}</div>
-  <div class="setting-rows">
+  <div class="setting-rows setting-rows-aligned">
     <div class="setting-row">
       <div class="setting-name"><strong>Files no client ever received</strong><div class="muted small">Such as a release stored only to compare it, or fetched while it was held. They're the safest to remove.</div></div>
       <div class="field"><label for="undelivered_days">Remove after</label><span class="input-unit"><input id="undelivered_days" name="undelivered_days" type="number" min="0" max="3650" value="{{$p.UndeliveredDays}}" {{if $locked}}disabled{{end}}><span class="muted small">days</span></span></div>

@@ -125,6 +125,16 @@ browser ─────────▶ UI ───overrides───┘◀─�
 **The rule:** an AI can raise concern, but it can never let a package in. Adding a tool is a security
 decision, and a test fails if the tool list changes.
 
+### Later: one command for builds and projects
+Both read the same lockfiles today, and project reports overwrite each other across branches.
+- [ ] `build record` also records the default branch; `inventory` stays for a while as an alias
+- [ ] Projects page shows each project's latest default-branch build
+- [ ] That build is always rechecked, protected from cleanup and kept, whatever its age or `build_days`
+      (deleting Projects outright would stop malware alerts after 90 days for a service not rebuilt)
+- [ ] Package page, reports, incidents and MCP read the new view
+- [ ] Migrate existing project reports, so they keep their protection until the next CI run
+- [ ] Browser lockfile upload creates a build with no CI details
+
 ## Known limits
 
 - Registries often delete malware before Pratique sees it, so the quarantine does most of the

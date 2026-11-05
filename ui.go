@@ -760,6 +760,45 @@ type release struct {
 	Provenance  *provenanceRow
 	Unique      []riskSignal // warnings explained on this row
 	Repeated    []riskSignal // warnings explained once, above the table
+	Vulns       []malEntry   // the reports behind this version's vulnerability warning
+}
+
+// vulnSummary is one report and how many of a package's versions it affects.
+type vulnSummary struct {
+	malEntry
+	Affected int
+}
+
+// groupVulns lists each report once, worst and widest first, with how many versions have any.
+func groupVulns(rels []release) ([]vulnSummary, int) {
+	byID := map[string]*vulnSummary{}
+	versions := 0
+	for _, r := range rels {
+		if len(r.Vulns) > 0 {
+			versions++
+		}
+		for _, v := range r.Vulns {
+			if byID[v.ID] == nil {
+				byID[v.ID] = &vulnSummary{malEntry: v}
+			}
+			byID[v.ID].Affected++
+		}
+	}
+	out := make([]vulnSummary, 0, len(byID))
+	for _, v := range byID {
+		out = append(out, *v)
+	}
+	sort.Slice(out, func(i, j int) bool {
+		a, b := out[i], out[j]
+		if ra, rb := severityRank[a.Sev()], severityRank[b.Sev()]; ra != rb {
+			return ra > rb
+		}
+		if a.Affected != b.Affected {
+			return a.Affected > b.Affected
+		}
+		return a.ID < b.ID
+	})
+	return out, versions
 }
 
 // repeatedSignal is a warning several versions share, word for word.
@@ -770,11 +809,15 @@ type repeatedSignal struct {
 
 // groupRepeatedSignals finds the warnings shared by several versions, so the same sentence isn't
 // repeated down the table, and leaves anything that differs between versions on its own row.
+// Vulnerabilities are left to groupVulns, because their one-line text hides most of the reports.
 func groupRepeatedSignals(rels []release) []repeatedSignal {
 	counts := map[riskSignal]int{}
 	var order []riskSignal
 	for _, r := range rels {
 		for _, sig := range r.Verdict.Signals {
+			if sig.Code == "cve" {
+				continue
+			}
 			if counts[sig] == 0 {
 				order = append(order, sig)
 			}
@@ -783,6 +826,9 @@ func groupRepeatedSignals(rels []release) []repeatedSignal {
 	}
 	for i := range rels {
 		for _, sig := range rels[i].Verdict.Signals {
+			if sig.Code == "cve" {
+				continue
+			}
 			if counts[sig] > 1 {
 				rels[i].Repeated = append(rels[i].Repeated, sig)
 			} else {
@@ -814,7 +860,11 @@ func (s *Server) releases(ctx context.Context, eco, name string) ([]release, err
 	out := make([]release, 0, len(versions))
 	for v, info := range versions {
 		vd := pol.check(v, info.Published, info.Facts)
-		out = append(out, release{Version: v, Published: info.Published, Verdict: vd, Status: vd.Status()})
+		rel := release{Version: v, Published: info.Published, Verdict: vd, Status: vd.Status()}
+		if slices.ContainsFunc(vd.Signals, func(sig riskSignal) bool { return sig.Code == "cve" }) {
+			rel.Vulns = pol.vulnHits(v)
+		}
+		out = append(out, rel)
 	}
 	sort.Slice(out, func(i, j int) bool {
 		if !out[i].Published.Equal(out[j].Published) {
@@ -889,6 +939,7 @@ func (s *Server) uiPackage(w http.ResponseWriter, r *http.Request) {
 	}
 
 	repeated := groupRepeatedSignals(rels)
+	vulns, vulnVersions := groupVulns(rels)
 
 	pullers := map[string][]string{}
 	rows, err := s.db.QueryContext(ctx, `SELECT DISTINCT version, actor FROM events WHERE eco=? AND name=? AND action='cleared'`, eco, name)
@@ -988,7 +1039,7 @@ func (s *Server) uiPackage(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	s.render(w, r, http.StatusOK, "package", name, map[string]any{
-		"UsedBy": usedBy, "Builds": builds, "RepeatedSignals": repeated,
+		"UsedBy": usedBy, "Builds": builds, "RepeatedSignals": repeated, "Vulns": vulns, "VulnVersions": vulnVersions,
 		"Teams": teams, "ViewTeam": viewTeam,
 		"LatestVerified": latestVerified, "RequiredRepo": requiredRepo, "CanRequireRepo": eco == "npm" || eco == "pypi",
 		"Eco": eco, "Name": name, "Private": private, "Releases": rels, "Total": total, "Shown": len(rels),

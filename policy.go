@@ -68,7 +68,8 @@ func (v verdict) Status() string {
 type malEntry struct {
 	ID       string
 	Summary  string
-	Severity string `json:",omitempty"`
+	Severity string   `json:",omitempty"`
+	CVEs     []string `json:",omitempty"` // CVE ids OSV lists as the same issue
 	Versions []string
 	Ranges   []malRange
 	All      bool // the record names no versions at all, so it covers the whole package
@@ -618,8 +619,18 @@ func malwareEntry(v osvVuln, name, ecosystem string) (malEntry, bool) {
 	return e, found
 }
 
+var cveIDRe = regexp.MustCompile(`^CVE-[0-9]{4}-[0-9]{4,}$`)
+
+// Sev is the severity as people read it, or nothing if the report doesn't give one.
+func (e malEntry) Sev() string { return strings.ToLower(e.Severity) }
+
 func affectedEntry(v osvVuln, name, ecosystem string) (malEntry, bool) {
 	e := malEntry{ID: v.ID, Summary: v.Summary}
+	for _, a := range v.Aliases {
+		if a != v.ID && cveIDRe.MatchString(a) {
+			e.CVEs = append(e.CVEs, a)
+		}
+	}
 	found := false
 	eco := ecoFromOSV[ecosystem]
 	want := normalizeForEco(eco, name)

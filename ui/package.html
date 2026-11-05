@@ -1,3 +1,4 @@
+{{define "vuln"}}<a href="https://osv.dev/vulnerability/{{.ID}}" target="_blank" rel="noopener noreferrer">{{.ID}}</a>{{range .CVEs}} · <a href="https://nvd.nist.gov/vuln/detail/{{.}}" target="_blank" rel="noopener noreferrer">{{.}}</a>{{end}}{{with .Sev}} <span class="tag">{{.}}</span>{{end}}{{with .Summary}}<div class="muted small">{{.}}</div>{{end}}{{end}}
 {{define "content"}}{{with .Data}}
 {{$eco := .Eco}}{{$name := .Name}}{{$admin := $.User.Admin}}{{$expiries := .Expiries}}{{$private := .Private}}
 <nav class="crumbs" aria-label="Breadcrumb"><a href="/packages">Packages</a><span aria-hidden="true">/</span><span>{{ecoLabel .Eco}}</span></nav>
@@ -121,6 +122,13 @@
 <section class="section">
   <div class="section-head"><h2>Versions</h2></div>
   {{if .Releases}}
+  {{if .Vulns}}
+  <details class="vuln-summary signal-summary panel">
+    <summary><strong>Known vulnerabilities:</strong> {{len .Vulns}} {{if eq (len .Vulns) 1}}advisory affects{{else}}advisories affect{{end}} {{plural .VulnVersions "version"}}</summary>
+    <p class="muted small">Published security flaws in this package, reported by OSV. Each version below lists the ones that affect it.</p>
+    <ul class="vuln-list">{{range .Vulns}}<li>{{template "vuln" .}}<div class="muted small">On {{plural .Affected "version"}}</div></li>{{end}}</ul>
+  </details>
+  {{end}}
   {{if .RepeatedSignals}}
   <ul class="signals signal-summary panel">
     {{range .RepeatedSignals}}<li><strong>{{ruleLabel .Code}}:</strong> {{.Detail}} <span class="muted small">On {{.Versions}} versions</span></li>{{end}}
@@ -133,7 +141,7 @@
       <tr>
         <td class="nowrap">{{template "status" .Status}}</td>
         <td class="code nowrap" data-label="Version">{{if .Version}}{{.Version}}{{else}}<span class="muted">Unreadable filename</span>{{end}}{{with .Provenance}}{{if eq .Status "verified"}}<div class="prov prov-ok" title="Signed by {{.RepoName}}{{if .Commit}} at commit {{.Commit}}{{end}}">{{template "icon" "check"}}Verified build</div>{{else if eq .Status "invalid"}}<div class="prov prov-bad">{{template "icon" "alert"}}Doesn't verify</div>{{end}}{{end}}</td>
-        <td class="cell-why" data-label="Reason">{{if eq .Verdict.Rule "age"}}{{if not .Verdict.Signals}}<span class="muted" title="{{title .Verdict.Reason}}">Nothing reported</span>{{end}}{{else}}{{title .Verdict.Reason}}{{end}}{{if .Verdict.Signals}}<ul class="signals">{{range .Unique}}<li title="{{.Detail}}"><strong>{{ruleLabel .Code}}:</strong> {{.Detail}}</li>{{end}}{{range .Repeated}}<li title="{{.Detail}}"><strong>{{ruleLabel .Code}}</strong></li>{{end}}</ul>{{end}}{{range .Assessments}}{{template "assessment" .}}{{end}}</td>
+        <td class="cell-why" data-label="Reason">{{if eq .Verdict.Rule "age"}}{{if not .Verdict.Signals}}<span class="muted" title="{{title .Verdict.Reason}}">Nothing reported</span>{{end}}{{else}}{{title .Verdict.Reason}}{{end}}{{if .Verdict.Signals}}<ul class="signals">{{range .Unique}}<li title="{{.Detail}}"><strong>{{ruleLabel .Code}}:</strong> {{.Detail}}</li>{{end}}{{range .Repeated}}<li title="{{.Detail}}"><strong>{{ruleLabel .Code}}</strong></li>{{end}}{{if .Vulns}}<li><details class="vuln-summary"><summary><strong>Known vulnerabilities:</strong> {{len .Vulns}}{{with (index .Vulns 0).Sev}}, worst {{.}}{{end}}</summary><ul class="vuln-list">{{range .Vulns}}<li>{{template "vuln" .}}</li>{{end}}</ul></details></li>{{end}}</ul>{{end}}{{range .Assessments}}{{template "assessment" .}}{{end}}</td>
         <td class="nowrap muted" data-label="Published">{{if .Published.IsZero}}Unknown{{else}}<span title="{{absolute .Published}}">{{ago .Published}}</span>{{end}}</td>
         <td class="cell-who" data-label="Pulled">{{if .PulledBy}}{{join .PulledBy ", "}}{{else}}<span class="muted">Not pulled</span>{{end}}</td>
         {{if not $private}}

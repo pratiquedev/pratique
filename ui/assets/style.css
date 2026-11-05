@@ -592,4 +592,11 @@ select { background-color: var(--surface); color: var(--text); }
 .form-footer-row { gap: 0.5rem; }
 .panel-note { margin-top: 0.85rem; }
 .setting-row .field input[type="number"] { width: 6rem; }
+.setting-rows-aligned .field { flex: none; width: 9rem; }
 .signal-summary { margin: 0 0 0.85rem; padding: 0.75rem 1rem; }
+.vuln-summary > summary { cursor: pointer; }
+.vuln-summary > summary strong { font-weight: 600; color: var(--held); }
+.vuln-summary > p { margin-top: 0.5rem; }
+.vuln-list { margin-top: 0.5rem; overflow-wrap: anywhere; }
+.vuln-list li { padding: 0.4rem 0 0; }
+.vuln-list li::before { content: none; }

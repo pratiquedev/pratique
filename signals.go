@@ -209,6 +209,23 @@ func (s *Server) rules(ctx context.Context) (map[string]rule, error) {
 
 var severityRank = map[string]int{"low": 1, "moderate": 2, "medium": 2, "high": 3, "critical": 4}
 
+// vulnHits lists the reports that affect a version at or above the rule's severity, worst first.
+func (p *pkgPolicy) vulnHits(version string) []malEntry {
+	r := p.rules["cve"]
+	if r.Mode == modeOff {
+		return nil
+	}
+	min := severityRank[r.Param]
+	var hits []malEntry
+	for _, v := range p.vulns {
+		if severityRank[v.Sev()] >= min && v.matches(version) {
+			hits = append(hits, v)
+		}
+	}
+	sort.SliceStable(hits, func(i, j int) bool { return severityRank[hits[i].Sev()] > severityRank[hits[j].Sev()] })
+	return hits
+}
+
 // signalsFor adds the signals that depend on policy, and drops those whose rule is off.
 func (p *pkgPolicy) signalsFor(version string, facts versionFacts) []riskSignal {
 	all := slices.Clone(facts.Signals)
@@ -231,24 +248,12 @@ func (p *pkgPolicy) signalsFor(version string, facts versionFacts) []riskSignal 
 	if p.rules["deprecated"].Mode != modeOff && facts.Deprecated != "" {
 		all = append(all, riskSignal{Code: "deprecated", Detail: facts.Deprecated})
 	}
-	if r := p.rules["cve"]; r.Mode != modeOff {
-		min := severityRank[r.Param]
-		var hits []malEntry
-		for _, v := range p.vulns {
-			if severityRank[strings.ToLower(v.Severity)] >= min && v.matches(version) {
-				hits = append(hits, v)
-			}
+	if hits := p.vulnHits(version); len(hits) > 0 {
+		detail := fmt.Sprintf("%s (%s): %s", hits[0].ID, hits[0].Sev(), hits[0].Summary)
+		if len(hits) > 1 {
+			detail += fmt.Sprintf(", and %d more", len(hits)-1)
 		}
-		if len(hits) > 0 {
-			sort.Slice(hits, func(i, j int) bool {
-				return severityRank[strings.ToLower(hits[i].Severity)] > severityRank[strings.ToLower(hits[j].Severity)]
-			})
-			detail := fmt.Sprintf("%s (%s): %s", hits[0].ID, strings.ToLower(hits[0].Severity), hits[0].Summary)
-			if len(hits) > 1 {
-				detail += fmt.Sprintf(", and %d more", len(hits)-1)
-			}
-			all = append(all, riskSignal{Code: "cve", Detail: detail})
-		}
+		all = append(all, riskSignal{Code: "cve", Detail: detail})
 	}
 	if r := p.rules["license"]; r.Param != "" && licenseDenied(facts.License, r.Param) {
 		license := facts.License

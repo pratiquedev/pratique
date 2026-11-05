@@ -160,3 +160,33 @@ func TestRepeatedWarningsAreGrouped(t *testing.T) {
 		t.Fatalf("different details must stay on their rows: %+v", rels[0])
 	}
 }
+
+func TestVulnerabilitiesAreListedAndLinked(t *testing.T) {
+	w := newWorld(t)
+	w.addNPMSpec("vulnmany", []npmSpec{
+		{Version: "1.0.0", Time: days(50), Publisher: "a", License: "MIT"},
+		{Version: "1.0.1", Time: days(40), Publisher: "a", License: "MIT"},
+		{Version: "1.0.2", Time: days(30), Publisher: "a", License: "MIT"},
+	})
+	w.osv["vulnmany"] = `{"vulns":[
+		{"id":"GHSA-wide","aliases":["CVE-2026-1111","not-a-cve"],"summary":"Wide flaw","database_specific":{"severity":"CRITICAL"},"affected":[{"package":{"name":"vulnmany","ecosystem":"npm"},"ranges":[{"type":"SEMVER","events":[{"introduced":"0"},{"fixed":"1.0.2"}]}]}]},
+		{"id":"GHSA-narrow","summary":"Narrow flaw","database_specific":{"severity":"HIGH"},"affected":[{"package":{"name":"vulnmany","ecosystem":"npm"},"ranges":[{"type":"SEMVER","events":[{"introduced":"0"},{"fixed":"1.0.1"}]}]}]}
+	]}`
+	w.packument("vulnmany")
+	_, page := w.page(w.adminBrowser(), "/packages/npm/vulnmany")
+	for _, want := range []string{
+		"2 advisories affect 2 versions", "On 2 versions", "On 1 version",
+		`href="https://osv.dev/vulnerability/GHSA-narrow"`,
+		`href="https://nvd.nist.gov/vuln/detail/CVE-2026-1111"`,
+		"</strong> 2, worst critical", "</strong> 1, worst critical",
+	} {
+		if !strings.Contains(page, want) {
+			t.Fatalf("missing %q: %s", want, page)
+		}
+	}
+	for _, bad := range []string{"and 1 more", "not-a-cve"} {
+		if strings.Contains(page, bad) {
+			t.Fatalf("should not show %q", bad)
+		}
+	}
+}
