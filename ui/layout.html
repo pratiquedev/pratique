@@ -5,6 +5,8 @@
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>{{.Title}} | Pratique</title>
 <link rel="icon" href="/assets/icon.svg" type="image/svg+xml">
+<meta name="theme-color" content="#101c2c" media="(prefers-color-scheme: light)">
+<meta name="theme-color" content="#0a0f15" media="(prefers-color-scheme: dark)">
 <link rel="stylesheet" href="/assets/style.css">
 </head>
 <body class="app">
@@ -65,14 +67,14 @@
 
 {{define "eventrows"}}
 <div class="table-wrap"><table>
-  <thead><tr><th scope="col">Decision</th><th scope="col">Package</th><th scope="col">Reason</th><th scope="col">Who</th><th scope="col">When</th></tr></thead>
+  <thead><tr><th scope="col">Event</th><th scope="col">Package</th><th scope="col">Details</th><th scope="col">Who</th><th scope="col">When</th></tr></thead>
   <tbody>
   {{range .}}
     <tr>
-      <td class="nowrap"><span class="pill pill-{{eventClass .Action}}"><span class="dot" aria-hidden="true"></span>{{eventLabel .}}</span></td>
-      <td class="cell-pkg" data-label="Package">{{if .Name}}<a class="code" href="{{pkgpath .Eco .Name}}">{{.Name}}</a>{{if .Version}} <span class="code muted">{{.Version}}</span>{{end}}<div class="muted small">{{ecoLabel .Eco}}</div>{{else}}<span class="muted">System</span>{{end}}</td>
-      <td class="cell-why" data-label="Reason">{{if eq .Action "cleared"}}<span title="{{.Detail}}">Hash verified</span>{{else}}{{.Detail}}{{end}}</td>
-      <td class="cell-who" data-label="Who">{{.Actor}}{{if .IP}}<div class="muted small code">{{.IP}}</div>{{end}}</td>
+      <td class="nowrap">{{if eq (eventClass .Action) "neutral"}}<span class="event-plain">{{eventLabel .}}</span>{{else}}<span class="pill pill-{{eventClass .Action}}"><span class="dot" aria-hidden="true"></span>{{eventLabel .}}</span>{{end}}</td>
+      <td class="cell-pkg" data-label="Package">{{if .Name}}<a class="code" href="{{pkgpath .Eco .Name}}">{{.Name}}</a>{{if .Version}} <span class="code muted">{{.Version}}</span>{{end}}<div class="muted small">{{ecoLabel .Eco}}</div>{{else}}<span class="muted" aria-label="Not about a package">–</span>{{end}}</td>
+      <td class="cell-why" data-label="Details">{{if eq .Action "cleared"}}<span class="muted" title="{{.Detail}}">Hash verified</span>{{else}}{{title .Detail}}{{end}}</td>
+      <td class="cell-who" data-label="Who">{{.Actor}}{{if .IP}}<div class="muted small">{{.IP}}</div>{{end}}</td>
       <td class="nowrap muted" title="{{absolute .TS}}" data-label="When">{{ago .TS}}</td>
     </tr>
   {{end}}

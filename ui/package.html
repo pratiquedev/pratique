@@ -121,7 +121,7 @@
       <tr>
         <td class="nowrap">{{template "status" .Status}}</td>
         <td class="code nowrap" data-label="Version">{{if .Version}}{{.Version}}{{else}}<span class="muted">Unreadable filename</span>{{end}}{{with .Provenance}}{{if eq .Status "verified"}}<div class="prov prov-ok" title="Signed by {{.RepoName}}{{if .Commit}} at commit {{.Commit}}{{end}}">{{template "icon" "check"}}Verified build</div>{{else if eq .Status "invalid"}}<div class="prov prov-bad">{{template "icon" "alert"}}Doesn't verify</div>{{end}}{{end}}</td>
-        <td class="cell-why" data-label="Reason">{{title .Verdict.Reason}}{{if .Verdict.Signals}}<ul class="signals">{{range .Verdict.Signals}}<li title="{{.Detail}}"><strong>{{ruleLabel .Code}}:</strong> {{.Detail}}</li>{{end}}</ul>{{end}}{{range .Assessments}}{{template "assessment" .}}{{end}}</td>
+        <td class="cell-why" data-label="Reason">{{if eq .Verdict.Rule "age"}}{{if not .Verdict.Signals}}<span class="muted" title="{{title .Verdict.Reason}}">Nothing reported</span>{{end}}{{else}}{{title .Verdict.Reason}}{{end}}{{if .Verdict.Signals}}<ul class="signals">{{range .Verdict.Signals}}<li title="{{.Detail}}"><strong>{{ruleLabel .Code}}:</strong> {{.Detail}}</li>{{end}}</ul>{{end}}{{range .Assessments}}{{template "assessment" .}}{{end}}</td>
         <td class="nowrap muted" data-label="Published">{{if .Published.IsZero}}Unknown{{else}}<span title="{{absolute .Published}}">{{ago .Published}}</span>{{end}}</td>
         <td class="cell-who" data-label="Pulled">{{if .PulledBy}}{{join .PulledBy ", "}}{{else}}<span class="muted">Not pulled</span>{{end}}</td>
         {{if not $private}}

@@ -86,7 +86,7 @@ h1 { font-size: 1.5rem; font-weight: 600; letter-spacing: -0.015em; line-height:
 h2 { font-size: 1rem; font-weight: 600; }
 h3 { font-size: 0.875rem; font-weight: 600; margin: 1rem 0 0.25rem; }
 
-code, pre, .code { font-family: var(--mono); font-size: 0.875em; }
+code, pre, .code { font-family: var(--mono); font-size: 0.9em; font-variant-numeric: tabular-nums; }
 .muted { color: var(--muted); }
 .small { font-size: 0.8125rem; }
 .nowrap { white-space: nowrap; }
@@ -379,13 +379,14 @@ input::placeholder { color: var(--muted); opacity: 0.7; }
 .setting-row:last-child { padding-bottom: 0; }
 .setting-name { flex: 1 1 14rem; align-self: center; }
 .rule-help { max-width: 62ch; margin-top: 0.1rem; }
-.signals { margin-top: 0.3rem; color: var(--held); font-size: 0.8125rem; }
+.signals { margin-top: 0.3rem; font-size: 0.875rem; }
+td > .signals:first-child { margin-top: 0; }
 .signals li + li { margin-top: 0.15rem; }
-.signals strong { font-weight: 600; }
+.signals strong { font-weight: 600; color: var(--held); }
 
 .cards { display: flex; flex-direction: column; gap: 0.75rem; }
 .card { background: var(--surface); border: 1px solid var(--border); border-radius: 8px; padding: 1rem 1.1rem; }
-.card-alert { border-left: 3px solid var(--refused); }
+.card-alert { border-color: color-mix(in srgb, var(--refused) 50%, var(--border)); }
 .card-resolved { opacity: 0.85; }
 .card-head { display: flex; align-items: flex-start; justify-content: space-between; flex-wrap: wrap; gap: 0.5rem 1rem; }
 .card-body { margin: 0.5rem 0; max-width: 75ch; overflow-wrap: anywhere; }
@@ -410,12 +411,12 @@ pre code { font-size: 0.8125rem; }
 .decision-key > div { display: grid; grid-template-columns: 7rem minmax(0, 1fr); gap: 0.75rem; padding: 0.4rem 0; align-items: start; }
 .decision-key { margin: 0.5rem 0 0.75rem; }
 
-.assessment { margin-top: 0.5rem; padding: 0.5rem 0.65rem; background: var(--surface-2); border-left: 3px solid var(--border-strong); border-radius: 0 6px 6px 0; }
+.assessment { margin-top: 0.5rem; padding: 0.5rem 0.65rem; background: var(--surface-2); border-radius: 6px; border-radius: 0 6px 6px 0; }
 .assessment-head { display: flex; flex-wrap: wrap; align-items: center; gap: 0.25rem 0.5rem; }
 .assessment-text { margin-top: 0.3rem; font-size: 0.875rem; white-space: pre-wrap; overflow-wrap: anywhere; }
 
 /* Release comparison */
-.row-link { display: block; font-size: 0.8125rem; font-weight: 500; }
+.row-link { display: inline-block; font-size: 0.8125rem; font-weight: 500; }
 .cell-actions .disclosure-row { margin-top: 0.15rem; }
 .snippet { margin: 0.35rem 0 0; max-width: 100%; white-space: pre-wrap; overflow-wrap: anywhere; }
 .metrics-3 { grid-template-columns: repeat(3, minmax(0, 1fr)); }
@@ -516,9 +517,9 @@ pre code { font-size: 0.8125rem; }
 .form-footer { display: flex; justify-content: flex-end; margin-top: 0.85rem; }
 .row-form { display: inline-flex; gap: 0.35rem; align-items: center; }
 .view-as { display: flex; flex-wrap: wrap; align-items: center; gap: 0.5rem; margin-bottom: 0.85rem; font-size: 0.875rem; }
-.card-attention { border-left: 3px solid var(--chart-held); }
+.card-attention { border-color: color-mix(in srgb, var(--chart-held) 50%, var(--border)); }
 .section-note { margin: -0.25rem 0 0.65rem; }
-.prov { display: flex; align-items: center; gap: 0.25rem; margin-top: 0.2rem; font-family: var(--sans); font-size: 0.75rem; font-weight: 500; }
+.prov { display: flex; align-items: center; gap: 0.25rem; margin-top: 0.2rem; font-family: var(--sans); font-size: 0.8125rem; font-weight: 500; }
 .prov .icon { width: 13px; height: 13px; margin: 0; }
 .prov-ok { color: var(--cleared); }
 .prov-bad { color: var(--refused); }
@@ -534,7 +535,7 @@ pre code { font-size: 0.8125rem; }
 }
 .view-as select { width: auto; max-width: 100%; }
 .panel-note + .callout, .callout + .callout { margin-top: 0.6rem; }
-.nav-label { padding: 1rem 0.65rem 0.3rem; font-size: 0.75rem; color: var(--sidebar-text); opacity: 0.65; }
+.nav-label { padding: 1rem 0.65rem 0.3rem; font-size: 0.8125rem; color: var(--sidebar-text); opacity: 0.75; }
 .rule-group + .rule-group { margin-top: 1.25rem; }
 .rule-group > h3 { margin: 0 0 0.25rem; font-size: 0.875rem; font-weight: 600; color: var(--muted); }
 .team-more { margin-top: 1rem; }
@@ -548,3 +549,41 @@ pre code { font-size: 0.8125rem; }
   .report-controls { align-items: flex-start; }
 }
 .section-head .count { margin-left: 0.35rem; font-size: 0.8125rem; font-weight: 500; color: var(--muted); }
+
+/* Reading: names in the text face, version numbers in the code face, and tables at body size. */
+a.code { font-family: var(--sans); font-size: 1em; font-weight: 500; }
+table { font-size: 0.9375rem; line-height: 1.45; font-variant-numeric: tabular-nums; }
+td { vertical-align: baseline; }
+td .pill { vertical-align: baseline; }
+.event-plain { color: var(--muted); }
+h1, h2, h3 { text-wrap: balance; }
+p, .cell-why, .signals li { text-wrap: pretty; }
+a { text-underline-offset: 0.15em; }
+a, button, summary, select, label { touch-action: manipulation; }
+::selection { background: color-mix(in srgb, var(--accent) 30%, transparent); }
+select { background-color: var(--surface); color: var(--text); }
+.signals li { padding-left: 0.85rem; position: relative; }
+.signals li::before { content: ""; position: absolute; left: 0; top: 0.5em; width: 0.4rem; height: 0.4rem; border-radius: 50%; background: var(--chart-held); }
+
+/* A list where every row repeats its actions: they stay quiet until the row is being looked at. */
+.cell-actions { display: table-cell; }
+.cell-actions > * { margin-left: 0.75rem; }
+.cell-actions > :first-child { margin-left: 0; }
+.cell-actions .disclosure-row { display: inline-block; }
+@media (hover: hover) {
+  tbody tr { transition: background-color 120ms ease-out; }
+  tbody tr:hover { background: var(--surface-2); }
+  .cell-actions a, .cell-actions summary { color: var(--muted); }
+  tr:hover .cell-actions a, tr:hover .cell-actions summary, tr:focus-within .cell-actions a, tr:focus-within .cell-actions summary { color: var(--accent); }
+}
+.button { transition: background-color 120ms ease-out, border-color 120ms ease-out; }
+.button:hover { border-color: var(--muted); }
+.button:active { transform: translateY(1px); }
+@media (prefers-reduced-motion: reduce) {
+  tbody tr, .button { transition: none; }
+  .button:active { transform: none; }
+}
+@media (max-width: 48rem) {
+  .cell-actions { display: block; }
+  td[data-label]::before { display: inline; font-family: var(--sans); font-size: 0.875rem; }
+}

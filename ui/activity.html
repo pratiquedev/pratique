@@ -13,9 +13,9 @@
 
 <form class="toolbar toolbar-wide" action="/activity" method="get" role="search">
   {{if $s.Status}}<input type="hidden" name="status" value="{{$s.Status}}">{{end}}
-  <div class="field field-grow"><label for="package">Package</label><input id="package" name="package" value="{{$s.Package}}" autocomplete="off" spellcheck="false"></div>
-  <div class="field"><label for="version">Version</label><input id="version" name="version" value="{{$s.Version}}" autocomplete="off" spellcheck="false" class="input-mid"></div>
-  <div class="field"><label for="actor">Who</label><input id="actor" name="actor" value="{{$s.Actor}}" autocomplete="off" spellcheck="false"></div>
+  <div class="field field-grow"><label for="package">Package</label><input id="package" name="package" value="{{$s.Package}}" autocomplete="off" spellcheck="false" placeholder="Any package"></div>
+  <div class="field"><label for="version">Version</label><input id="version" name="version" value="{{$s.Version}}" autocomplete="off" spellcheck="false" class="input-mid" placeholder="Any version"></div>
+  <div class="field"><label for="actor">Who</label><input id="actor" name="actor" value="{{$s.Actor}}" autocomplete="off" spellcheck="false" placeholder="Anyone"></div>
   <div class="field"><label for="days">Period</label>
     <select id="days" name="days">{{range .Windows}}<option value="{{.}}" {{if eq . $s.Days}}selected{{end}}>{{if eq . 0}}Any time{{else if eq . 1}}Last day{{else}}Last {{.}} days{{end}}</option>{{end}}</select></div>
   <button type="submit" class="button">Search</button>
