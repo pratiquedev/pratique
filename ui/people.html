@@ -1,0 +1,52 @@
+{{define "content"}}{{with .Data}}
+<header class="page-head">
+  <div><h1>People</h1><p class="page-sub">Who your identity provider says should have access. When it switches someone off, their sessions and personal tokens stop working straight away.</p></div>
+</header>
+
+{{if .List}}
+<form class="toolbar" action="/people" method="get" role="search">
+  <div class="field field-grow"><label for="q">Find a person</label><input id="q" name="q" value="{{.Q}}" autocomplete="off" spellcheck="false" placeholder="Name or email"></div>
+  <button type="submit" class="button">Find</button>
+</form>
+<div class="table-wrap"><table>
+  <thead><tr><th scope="col">Person</th><th scope="col">Status</th><th scope="col">Groups</th><th scope="col" class="num">Tokens</th><th scope="col">Last changed</th></tr></thead>
+  <tbody>
+  {{range .List}}
+    <tr>
+      <td class="cell-who">{{.Email}}{{if .Name}}<div class="muted small">{{.Name}}</div>{{end}}</td>
+      <td class="nowrap" data-label="Status">{{if .Active}}<span class="pill pill-cleared"><span class="dot" aria-hidden="true"></span>Active</span>{{else}}<span class="pill pill-refused"><span class="dot" aria-hidden="true"></span>Access ended</span>{{end}}</td>
+      <td data-label="Groups">{{if .Groups}}{{.Groups}}{{else}}<span class="muted">None</span>{{end}}</td>
+      <td class="num" data-label="Tokens">{{.Tokens}}</td>
+      <td class="nowrap muted" data-label="Last changed"><span title="{{absolute .Updated}}">{{ago .Updated}}</span></td>
+    </tr>
+  {{end}}
+  </tbody>
+</table></div>
+{{template "pager" .Pager}}
+{{else if .Q}}
+<p class="empty panel">Nobody matches “{{.Q}}”.</p>
+{{else if .SCIM}}
+<p class="empty panel">SCIM is on, and your identity provider hasn't sent anyone yet.</p>
+{{else}}
+<p class="empty panel">Without SCIM, anyone your sign-in settings allow can use Pratique, and nobody appears here. Connect SCIM below to end access automatically when someone leaves.</p>
+{{end}}
+
+<section class="panel section">
+  <div class="panel-head"><h2>How people sign in</h2></div>
+  <dl class="facts">
+    <div><dt>Sign-in methods</dt><dd>{{if .Methods}}{{join .Methods ", "}}{{else}}None configured{{end}}</dd></div>
+    <div><dt>SCIM provisioning</dt><dd>{{if .SCIM}}On{{if .SCIMRequired}}, and required to sign in{{end}}{{else}}Off{{end}}</dd></div>
+    <div><dt>Groups that make someone an admin</dt><dd>{{if .AdminGroups}}{{join .AdminGroups ", "}}{{else}}None{{end}}</dd></div>
+  </dl>
+</section>
+
+<section class="panel section">
+  <div class="panel-head"><h2>Connect your identity provider</h2></div>
+  <p class="muted panel-intro">These are the addresses it will ask for. The settings themselves go in the config file, which <a href="https://github.com/justpolidor/pratique/blob/main/docs/OPERATIONS.md#single-sign-on" rel="noreferrer noopener">the operations guide</a> covers.</p>
+  <dl class="facts">
+    {{if .SAML}}<div><dt>SAML sign-on address (ACS)</dt><dd class="code">{{.ACS}}</dd></div>
+    <div><dt>SAML metadata and entity ID</dt><dd class="code">{{.SAMLMeta}}</dd></div>{{end}}
+    <div><dt>SCIM base address</dt><dd class="code">{{.SCIMURL}}</dd></div>
+  </dl>
+</section>
+{{end}}{{end}}

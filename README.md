@@ -14,6 +14,7 @@ with a web UI, and needs no external services to get started.
   publishers, dropped provenance, sudden releases after silence, and deprecated or unmaintained packages.
 - **Fast-track security fixes:** a release named as the fix for a vulnerability you're exposed to can skip
   quarantine, unless it looks like an account takeover.
+- **Enterprise sign-in:** OIDC, SAML and LDAP, with SCIM to end someone's access as soon as they leave.
 - **Teams:** give a group of tokens its own quarantine and rules, such as strict for production CI.
 - **Real provenance checks:** verifies each release's signed build record with Sigstore, and can hold a
   package to one repository, so a stolen publish token isn't enough.

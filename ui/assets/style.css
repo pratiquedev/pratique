@@ -587,3 +587,4 @@ select { background-color: var(--surface); color: var(--text); }
   .cell-actions { display: block; }
   td[data-label]::before { display: inline; font-family: var(--sans); font-size: 0.875rem; }
 }
+.login-directory { margin-top: 0.85rem; }

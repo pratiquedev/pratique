@@ -15,8 +15,19 @@
   {{if .SSO}}
     <a class="button button-primary button-block" href="/auth/sso?next={{.Next}}">Sign in with single sign-on</a>
   {{end}}
+  {{if .SAML}}
+    <a class="button button-primary button-block" href="/auth/saml/start?next={{.Next}}">Sign in with {{if .SSO}}SAML{{else}}single sign-on{{end}}</a>
+  {{end}}
+  {{if .LDAP}}
+    <form action="/login/ldap" method="post" class="stack login-directory">
+      <input type="hidden" name="next" value="{{.Next}}">
+      <div class="field"><label for="username">Username or email</label><input id="username" name="username" autocomplete="username" required spellcheck="false" {{if not (or .SSO .SAML)}}autofocus{{end}}></div>
+      <div class="field"><label for="password">Password</label><input id="password" name="password" type="password" autocomplete="current-password" required></div>
+      <button type="submit" class="button {{if not (or .SSO .SAML)}}button-primary {{end}}button-block">Sign in with your directory</button>
+    </form>
+  {{end}}
   {{if .Token}}
-    {{if .SSO}}
+    {{if or .SSO .SAML .LDAP}}
     <details class="login-token">
       <summary>Use the admin token</summary>
     {{end}}
@@ -24,14 +35,14 @@
       <input type="hidden" name="next" value="{{.Next}}">
       <div class="field">
         <label for="token">Admin token</label>
-        <input id="token" name="token" type="password" autocomplete="current-password" required autofocus>
+        <input id="token" name="token" type="password" autocomplete="current-password" required {{if not (or .SSO .SAML .LDAP)}}autofocus{{end}}>
       </div>
-      <button type="submit" class="button {{if not .SSO}}button-primary {{end}}button-block">Sign in</button>
+      <button type="submit" class="button {{if not (or .SSO .SAML .LDAP)}}button-primary {{end}}button-block">Sign in</button>
     </form>
-    {{if .SSO}}</details>{{end}}
+    {{if or .SSO .SAML .LDAP}}</details>{{end}}
   {{end}}
-  {{if and (not .SSO) (not .Token)}}
-    <p>No sign-in method is configured. Set <code>PRATIQUE_OIDC_ISSUER</code> or <code>PRATIQUE_ADMIN_TOKEN</code> and restart.</p>
+  {{if and (not .SSO) (not .SAML) (not .LDAP) (not .Token)}}
+    <p>No sign-in method is configured. Set one in the config file, or set <code>PRATIQUE_ADMIN_TOKEN</code>, and restart.</p>
   {{end}}
 </main>
 </body>

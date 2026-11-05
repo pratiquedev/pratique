@@ -38,12 +38,18 @@ type Config struct {
 	AdminToken     string            // break-glass and automation; empty disables it
 	TrustProxy     bool
 
-	OIDCIssuer       string
-	OIDCClientID     string
-	OIDCClientSecret string
-	OIDCTrustEmail   bool     // for providers such as Entra ID that omit email_verified
-	Admins           []string // emails with the admin role
-	Allowed          []string // emails or @domains that may sign in
+	OIDCIssuer                                                                                     string
+	OIDCClientID                                                                                   string
+	OIDCClientSecret                                                                               string
+	OIDCTrustEmail                                                                                 bool   // for providers such as Entra ID that omit email_verified
+	SAMLMetadata                                                                                   string // a URL or file holding the identity provider's metadata
+	SAMLEntityID                                                                                   string
+	LDAPURL, LDAPBindDN, LDAPBindPassword, LDAPUserBase, LDAPUserFilter, LDAPEmailAttr, LDAPCAFile string
+	SCIMToken                                                                                      string
+	SCIMRequired                                                                                   bool     // sign-in needs someone SCIM has provisioned
+	AdminGroups                                                                                    []string // groups from SAML, LDAP or SCIM that make someone an admin
+	Admins                                                                                         []string // emails with the admin role
+	Allowed                                                                                        []string // emails or @domains that may sign in
 
 	WebhookURL   string
 	MetricsToken string
@@ -80,6 +86,7 @@ type Server struct {
 	http              *http.Client
 	plain             *http.Client // webhooks and the identity provider, which pick their own hosts
 	metaFlight        singleflight.Group
+	samlSP            samlState
 	goSumOnce         sync.Once
 	goSum             *goSumDB
 	goSumLookup       func(path, version string) (string, string, error) // replaced in tests
@@ -124,6 +131,18 @@ func configFromEnv() (Config, error) {
 		Admins:            csvList(strings.ToLower(os.Getenv("PRATIQUE_ADMINS"))),
 		Allowed:           csvList(strings.ToLower(os.Getenv("PRATIQUE_OIDC_ALLOWED"))),
 		WebhookURL:        os.Getenv("PRATIQUE_WEBHOOK_URL"),
+		SAMLMetadata:      os.Getenv("PRATIQUE_SAML_METADATA"),
+		SAMLEntityID:      os.Getenv("PRATIQUE_SAML_ENTITY_ID"),
+		LDAPURL:           os.Getenv("PRATIQUE_LDAP_URL"),
+		LDAPBindDN:        os.Getenv("PRATIQUE_LDAP_BIND_DN"),
+		LDAPBindPassword:  os.Getenv("PRATIQUE_LDAP_BIND_PASSWORD"),
+		LDAPUserBase:      os.Getenv("PRATIQUE_LDAP_USER_BASE"),
+		LDAPUserFilter:    env("PRATIQUE_LDAP_USER_FILTER", "(|(mail={login})(uid={login}))"),
+		LDAPEmailAttr:     env("PRATIQUE_LDAP_EMAIL_ATTR", "mail"),
+		LDAPCAFile:        os.Getenv("PRATIQUE_LDAP_CA"),
+		SCIMToken:         os.Getenv("PRATIQUE_SCIM_TOKEN"),
+		SCIMRequired:      os.Getenv("PRATIQUE_SCIM_REQUIRED") == "true",
+		AdminGroups:       csvList(os.Getenv("PRATIQUE_ADMIN_GROUPS")),
 		MetricsToken:      os.Getenv("PRATIQUE_METRICS_TOKEN"),
 		DatabaseURL:       os.Getenv("PRATIQUE_DATABASE_URL"),
 		S3Bucket:          os.Getenv("PRATIQUE_S3_BUCKET"),
@@ -166,6 +185,24 @@ func configFromEnv() (Config, error) {
 	}
 	if c.AdminToken != "" && len(c.AdminToken) < 16 {
 		return c, errors.New("PRATIQUE_ADMIN_TOKEN must be at least 16 characters")
+	}
+	if c.LDAPURL != "" {
+		u, err := url.Parse(c.LDAPURL)
+		if err != nil || (u.Scheme != "ldap" && u.Scheme != "ldaps") || u.Host == "" {
+			return c, errors.New("PRATIQUE_LDAP_URL must be an address such as ldaps://ldap.example.com")
+		}
+		if c.LDAPUserBase == "" {
+			return c, errors.New("PRATIQUE_LDAP_URL also needs PRATIQUE_LDAP_USER_BASE, such as ou=people,dc=example,dc=com")
+		}
+		if !strings.Contains(c.LDAPUserFilter, "{login}") {
+			return c, errors.New("PRATIQUE_LDAP_USER_FILTER must contain {login}")
+		}
+	}
+	if c.SCIMToken != "" && len(c.SCIMToken) < 32 {
+		return c, errors.New("PRATIQUE_SCIM_TOKEN must be at least 32 characters")
+	}
+	if c.SCIMRequired && c.SCIMToken == "" {
+		return c, errors.New("PRATIQUE_SCIM_REQUIRED also needs PRATIQUE_SCIM_TOKEN, or nobody could ever sign in")
 	}
 	if c.OIDCIssuer != "" {
 		if c.OIDCClientID == "" || c.OIDCClientSecret == "" {
@@ -270,6 +307,9 @@ func (s *Server) routes() http.Handler {
 	mux.Handle("/go/", s.clientAuth(http.HandlerFunc(s.handleGo)))
 	mux.Handle("/mcp", s.mcpEndpoint())
 	mux.Handle("/api/inventory", s.clientAuth(http.HandlerFunc(s.handleInventory)))
+	mux.HandleFunc("/scim/v2/", s.handleSCIM)
+	// The identity provider's answer is a cross-site POST by design, so it's outside the origin check.
+	mux.HandleFunc("POST /auth/saml/acs", s.uiSAMLACS)
 	cop := http.NewCrossOriginProtection()
 	if s.cfg.PublicURL != "" {
 		if err := cop.AddTrustedOrigin(s.cfg.PublicURL); err != nil {

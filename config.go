@@ -40,6 +40,24 @@ type fileConfig struct {
 		Allowed      []string `yaml:"allowed,omitempty"`
 		Admins       []string `yaml:"admins,omitempty"`
 		TrustEmail   *bool    `yaml:"trust_email,omitempty"`
+		AdminGroups  []string `yaml:"admin_groups,omitempty"`
+		SAML         struct {
+			Metadata string `yaml:"metadata,omitempty"`
+			EntityID string `yaml:"entity_id,omitempty"`
+		} `yaml:"saml,omitempty"`
+		LDAP struct {
+			URL          string `yaml:"url,omitempty"`
+			BindDN       string `yaml:"bind_dn,omitempty"`
+			BindPassword string `yaml:"bind_password,omitempty"`
+			UserBase     string `yaml:"user_base,omitempty"`
+			UserFilter   string `yaml:"user_filter,omitempty"`
+			EmailAttr    string `yaml:"email_attr,omitempty"`
+			CA           string `yaml:"ca,omitempty"`
+		} `yaml:"ldap,omitempty"`
+		SCIM struct {
+			Token    string `yaml:"token,omitempty"`
+			Required *bool  `yaml:"required,omitempty"`
+		} `yaml:"scim,omitempty"`
 	} `yaml:"sso,omitempty"`
 	Storage struct {
 		DatabaseURL string `yaml:"database_url,omitempty"`
@@ -426,6 +444,17 @@ func applyConfigToEnv(f *fileConfig) error {
 		"PRATIQUE_OIDC_CLIENT_ID":     f.SSO.ClientID,
 		"PRATIQUE_OIDC_CLIENT_SECRET": f.SSO.ClientSecret,
 		"PRATIQUE_OIDC_TRUST_EMAIL":   boolText(f.SSO.TrustEmail),
+		"PRATIQUE_SAML_METADATA":      f.SSO.SAML.Metadata,
+		"PRATIQUE_SAML_ENTITY_ID":     f.SSO.SAML.EntityID,
+		"PRATIQUE_LDAP_URL":           f.SSO.LDAP.URL,
+		"PRATIQUE_LDAP_BIND_DN":       f.SSO.LDAP.BindDN,
+		"PRATIQUE_LDAP_BIND_PASSWORD": f.SSO.LDAP.BindPassword,
+		"PRATIQUE_LDAP_USER_BASE":     f.SSO.LDAP.UserBase,
+		"PRATIQUE_LDAP_USER_FILTER":   f.SSO.LDAP.UserFilter,
+		"PRATIQUE_LDAP_EMAIL_ATTR":    f.SSO.LDAP.EmailAttr,
+		"PRATIQUE_LDAP_CA":            f.SSO.LDAP.CA,
+		"PRATIQUE_SCIM_TOKEN":         f.SSO.SCIM.Token,
+		"PRATIQUE_SCIM_REQUIRED":      boolText(f.SSO.SCIM.Required),
 		"PRATIQUE_DATABASE_URL":       f.Storage.DatabaseURL,
 		"PRATIQUE_S3_BUCKET":          f.Storage.S3.Bucket,
 		"PRATIQUE_S3_ENDPOINT":        f.Storage.S3.Endpoint,
@@ -460,6 +489,7 @@ func applyConfigToEnv(f *fileConfig) error {
 	for key, value := range map[string]string{
 		"PRATIQUE_OIDC_ALLOWED":        list("PRATIQUE_OIDC_ALLOWED", f.SSO.Allowed),
 		"PRATIQUE_ADMINS":              list("PRATIQUE_ADMINS", f.SSO.Admins),
+		"PRATIQUE_ADMIN_GROUPS":        list("PRATIQUE_ADMIN_GROUPS", f.SSO.AdminGroups),
 		"PRATIQUE_COMPOSER_DIST_HOSTS": list("PRATIQUE_COMPOSER_DIST_HOSTS", f.Upstreams.ComposerDistHosts),
 		"PRATIQUE_RESERVED":            list("PRATIQUE_RESERVED", f.Access.Reserved),
 		"PRATIQUE_CLIENT_TOKENS":       list("PRATIQUE_CLIENT_TOKENS", tokens),

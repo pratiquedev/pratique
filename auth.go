@@ -194,6 +194,12 @@ type tokenOptions struct {
 func (s *Server) secureCookies() bool { return strings.HasPrefix(s.cfg.PublicURL, "https://") }
 
 func (s *Server) startSession(ctx context.Context, w http.ResponseWriter, email string) error {
+	return s.startSessionAs(ctx, w, email, false)
+}
+
+// startSessionAs records whether a group from the sign-in made this person an admin. It lasts as long as
+// the session, because SAML and LDAP only say so when someone signs in.
+func (s *Server) startSessionAs(ctx context.Context, w http.ResponseWriter, email string, admin bool) error {
 	secret, err := randomHex(32)
 	if err != nil {
 		return err
@@ -201,8 +207,8 @@ func (s *Server) startSession(ctx context.Context, w http.ResponseWriter, email 
 	if _, err := s.db.ExecContext(ctx, `DELETE FROM sessions WHERE expires_at<?`, s.now().Unix()); err != nil {
 		return err
 	}
-	if _, err := s.db.ExecContext(ctx, `INSERT INTO sessions (hash, email, expires_at) VALUES (?,?,?)`,
-		hashSecret(secret), email, s.now().Add(sessionTTL).Unix()); err != nil {
+	if _, err := s.db.ExecContext(ctx, `INSERT INTO sessions (hash, email, expires_at, admin) VALUES (?,?,?,?)`,
+		hashSecret(secret), email, s.now().Add(sessionTTL).Unix(), boolInt(admin)); err != nil {
 		return err
 	}
 	http.SetCookie(w, &http.Cookie{
@@ -214,14 +220,17 @@ func (s *Server) startSession(ctx context.Context, w http.ResponseWriter, email 
 
 // userFor builds a principal from an email, re-evaluating access on every request so that removing
 // someone from the allow or admin list takes effect without waiting for the session to expire.
-func (s *Server) userFor(email string) (principal, bool) {
+func (s *Server) userFor(ctx context.Context, email string, sessionAdmin bool) (principal, bool) {
 	if email == adminActor {
 		return principal{Actor: adminActor, Admin: true, Publish: true}, s.cfg.AdminToken != ""
 	}
 	if !s.emailAllowed(email) {
 		return principal{}, false
 	}
-	admin := slices.Contains(s.cfg.Admins, email)
+	if ok, err := s.provisionedOK(ctx, email); err != nil || !ok {
+		return principal{}, false
+	}
+	admin := sessionAdmin || slices.Contains(s.cfg.Admins, email) || s.scimAdmin(ctx, email)
 	return principal{Actor: email, Email: email, Admin: admin, Publish: admin}, true
 }
 
@@ -229,6 +238,11 @@ func (s *Server) emailAllowed(email string) bool {
 	_, domain, ok := strings.Cut(email, "@")
 	if !ok || domain == "" {
 		return false
+	}
+	// A company's own SAML or LDAP only knows its own people, so an empty list means all of them. OIDC
+	// can be a public provider, which is why it refuses to start without one.
+	if len(s.cfg.Allowed) == 0 && (s.cfg.SAMLMetadata != "" || s.cfg.LDAPURL != "") {
+		return true
 	}
 	return slices.Contains(s.cfg.Allowed, email) || slices.Contains(s.cfg.Allowed, "@"+domain)
 }
@@ -239,7 +253,7 @@ func (s *Server) currentUser(r *http.Request) (principal, bool) {
 	// Guesses here share the login form's limit, or they'd be a way around it.
 	tok, ip := requestToken(r), s.clientIP(r)
 	if tok != "" && !s.limiter.blocked(ip, s.now()) && tokenEqual(tok, s.cfg.AdminToken) {
-		return s.userFor(adminActor)
+		return s.userFor(r.Context(), adminActor, false)
 	}
 	failed := func() (principal, bool) {
 		if tok != "" {
@@ -252,15 +266,16 @@ func (s *Server) currentUser(r *http.Request) (principal, bool) {
 		return failed()
 	}
 	var email string
-	err = s.db.QueryRowContext(r.Context(), `SELECT email FROM sessions WHERE hash=? AND expires_at>?`,
-		hashSecret(c.Value), s.now().Unix()).Scan(&email)
+	var sessionAdmin bool
+	err = s.db.QueryRowContext(r.Context(), `SELECT email, admin FROM sessions WHERE hash=? AND expires_at>?`,
+		hashSecret(c.Value), s.now().Unix()).Scan(&email, &sessionAdmin)
 	if err != nil {
 		if !errors.Is(err, sql.ErrNoRows) {
 			slog.Error("session lookup failed", "err", err)
 		}
 		return failed()
 	}
-	return s.userFor(email)
+	return s.userFor(r.Context(), email, sessionAdmin)
 }
 
 // requireUser sends browsers to the login page and scripts a plain 401.
@@ -356,8 +371,14 @@ func (s *Server) renderLogin(w http.ResponseWriter, r *http.Request, code int, n
 	if errCode == "limit" {
 		msg = "Too many failed attempts. Wait a minute and try again."
 	}
+	if errCode == "ldap" {
+		msg = "That username or password isn't right."
+	}
+	if errCode == "ldap-down" {
+		msg = "Pratique can't reach your directory right now. Try again, or contact your admin if it keeps failing."
+	}
 	s.renderBare(w, code, "login", "Sign in", map[string]any{
-		"Next": next, "Error": msg, "SSO": s.cfg.OIDCIssuer != "", "Token": s.cfg.AdminToken != "",
+		"Next": next, "Error": msg, "SSO": s.cfg.OIDCIssuer != "", "SAML": s.cfg.SAMLMetadata != "", "LDAP": s.cfg.LDAPURL != "", "Token": s.cfg.AdminToken != "",
 	})
 }
 
@@ -480,7 +501,12 @@ func (s *Server) uiSSOCallback(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	ip := s.clientIP(r)
-	if !s.emailAllowed(email) {
+	allowed, err := s.loginAllowed(r.Context(), email)
+	if err != nil {
+		s.serverError(w, r, err)
+		return
+	}
+	if !allowed {
 		s.logEvent(r.Context(), event{Actor: email, IP: ip, Action: "login", Rule: "failed", Detail: "account not on the allow list"})
 		s.ssoFailed(w, r, "denied", nil)
 		return

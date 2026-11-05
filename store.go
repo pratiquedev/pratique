@@ -181,6 +181,15 @@ CREATE TABLE go_versions (
   module TEXT NOT NULL, version TEXT NOT NULL, published INTEGER NOT NULL,
   h1_zip TEXT NOT NULL, h1_mod TEXT NOT NULL, PRIMARY KEY (module, version));
 CREATE TABLE go_sum_state (name TEXT PRIMARY KEY, value BLOB NOT NULL);
+`, `
+CREATE TABLE people (
+  id TEXT PRIMARY KEY, email TEXT NOT NULL UNIQUE, external_id TEXT NOT NULL, name TEXT NOT NULL,
+  active INTEGER NOT NULL, deleted INTEGER NOT NULL DEFAULT 0, created_at INTEGER NOT NULL, updated_at INTEGER NOT NULL);
+CREATE TABLE people_groups (id TEXT PRIMARY KEY, name TEXT NOT NULL UNIQUE, external_id TEXT NOT NULL);
+CREATE TABLE people_group_members (group_id TEXT NOT NULL, person_id TEXT NOT NULL, PRIMARY KEY (group_id, person_id));
+CREATE TABLE saml_requests (relay TEXT PRIMARY KEY, request_id TEXT NOT NULL, next TEXT NOT NULL, expires_at INTEGER NOT NULL);
+CREATE TABLE saml_assertions (id TEXT PRIMARY KEY, expires_at INTEGER NOT NULL);
+ALTER TABLE sessions ADD COLUMN admin INTEGER NOT NULL DEFAULT 0;
 `}
 
 type event struct {

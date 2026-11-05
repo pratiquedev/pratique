@@ -26,6 +26,12 @@ server:
   metrics_token: ${PRATIQUE_METRICS_TOKEN}
   webhook_url: ${PRATIQUE_WEBHOOK_URL}
 
+# Pick the sign-in methods you use, and remove the rest. SAML, LDAP and SCIM are covered in the
+# operations guide.
+#   saml: { metadata: https://idp.example.com/metadata.xml }
+#   ldap: { url: ldaps://ldap.example.com, user_base: "ou=people,dc=example,dc=com", bind_dn: "cn=pratique,dc=example,dc=com", bind_password: "${LDAP_PASSWORD}" }
+#   scim: { token: "${SCIM_TOKEN}", required: true }
+#   admin_groups: [pratique-admins]
 sso:
   issuer: https://idp.example.com
   client_id: pratique

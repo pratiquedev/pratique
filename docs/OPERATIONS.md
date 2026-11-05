@@ -230,6 +230,64 @@ PRATIQUE_ADMINS=alice@example.com,bob@example.com
 - Leave `PRATIQUE_ADMIN_TOKEN` set as a break-glass login for identity provider outages, or unset it
   to allow single sign-on only.
 
+## SAML, LDAP and SCIM
+
+These sit beside OIDC under `sso:` in the config file. Anyone allowed in still has to pass the same checks,
+and `allowed` is optional here, because a company's own directory only knows its own people.
+
+**SAML.** Give your identity provider the sign-on address and entity ID shown under **People**, then point
+Pratique at its metadata, a URL or a file:
+
+```yaml
+sso:
+  saml:
+    metadata: https://idp.example.com/metadata.xml
+```
+
+It reads an email from the usual attributes, then from the name ID. A login must start at Pratique, because
+accepting one started at the provider would let a stolen response be replayed. Each response works once. Pratique
+doesn't sign its requests or accept encrypted assertions yet, so turn those requirements off in your provider.
+
+**LDAP.** People type their directory username and password on the sign-in page:
+
+```yaml
+sso:
+  ldap:
+    url: ldaps://ldap.example.com
+    bind_dn: cn=pratique,ou=services,dc=example,dc=com
+    bind_password: ${LDAP_PASSWORD}
+    user_base: ou=people,dc=example,dc=com
+```
+
+`ldap://` uses StartTLS, unless it's on this machine, so a password can't cross the network in the clear. Set
+`ca` to trust a private certificate authority. It finds someone with `(|(mail={login})(uid={login}))` by
+default, which `user_filter` changes, and reads their email from `mail`, which `email_attr` changes. Failed
+attempts share the sign-in limit.
+
+**SCIM.** Your identity provider tells Pratique who works there, at the base address shown under **People**:
+
+```yaml
+sso:
+  scim:
+    token: ${SCIM_TOKEN}   # at least 32 characters
+    required: true         # only people it has provisioned can sign in
+```
+
+**When it switches someone off or deletes them, their sessions and personal tokens stop working straight
+away**, by whichever route they signed in. Tokens they made for bots keep working, because revoking them could
+stop a production build. The audit log says how many remain, so an admin can review them under **Access tokens**.
+
+**Admins from groups.** List the groups that make someone an admin. They can come from SCIM, a SAML attribute
+such as `groups`, or LDAP's `memberOf`, where either the full name or the CN works:
+
+```yaml
+sso:
+  admin_groups: [pratique-admins]
+```
+
+A change through SCIM applies at once. SAML and LDAP only say so at sign-in, so it lasts until the session ends,
+up to 12 hours. Removing someone through SCIM ends their session, which covers the urgent case.
+
 ## Roles
 
 | Action | Viewer | Admin |

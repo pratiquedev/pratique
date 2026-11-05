@@ -56,7 +56,7 @@ func newUI() (*uiT, error) {
 		return nil, err
 	}
 	u := &uiT{pages: map[string]*template.Template{}, bare: map[string]*template.Template{}}
-	for _, p := range []string{"overview", "packages", "package", "projects", "project", "teams", "team", "reports", "activity", "requests", "incidents", "tokens", "settings", "connect", "message", "diff", "simulate", "feeds", "exceptions"} {
+	for _, p := range []string{"overview", "packages", "package", "projects", "project", "teams", "team", "reports", "people", "activity", "requests", "incidents", "tokens", "settings", "connect", "message", "diff", "simulate", "feeds", "exceptions"} {
 		t, err := base.Clone()
 		if err != nil {
 			return nil, err
@@ -104,6 +104,8 @@ func eventLabel(e event) string {
 		return titleCase(e.Action)
 	case "inventory":
 		return "Project"
+	case "person":
+		return "Person " + e.Rule
 	case "assessment":
 		return "AI assessment"
 	case "hold":
@@ -209,6 +211,9 @@ func (s *Server) uiRoutes() http.Handler {
 	mux.HandleFunc("POST /login", s.uiLoginPost)
 	mux.HandleFunc("POST /logout", s.uiLogout)
 	mux.HandleFunc("GET /auth/sso", s.uiSSOStart)
+	mux.HandleFunc("GET /auth/saml/start", s.uiSAMLStart)
+	mux.HandleFunc("GET /auth/saml/metadata", s.uiSAMLMetadata)
+	mux.HandleFunc("POST /login/ldap", s.uiLDAPLogin)
 	mux.HandleFunc("GET /auth/callback", s.uiSSOCallback)
 
 	mux.HandleFunc("GET /{$}", user(s.uiOverview))
@@ -226,6 +231,7 @@ func (s *Server) uiRoutes() http.Handler {
 	mux.HandleFunc("POST /tokens/{id}/team", admin(s.uiSetTokenTeam))
 	mux.HandleFunc("GET /reports", admin(s.uiReport))
 	mux.HandleFunc("GET /reports/compliance.json", admin(s.uiReportJSON))
+	mux.HandleFunc("GET /people", admin(s.uiPeople))
 	mux.HandleFunc("GET /activity", user(s.uiActivity))
 	mux.HandleFunc("GET /incidents", user(s.uiIncidents))
 	mux.HandleFunc("GET /requests", user(s.uiRequests))
@@ -948,7 +954,7 @@ var activityFilters = []activityFilter{
 	{"incident", "Incidents", "'incident'"},
 	{"exceptions", "Exceptions", "'override','request'"},
 	{"ai", "AI", "'assessment','hold','ai-access'"},
-	{"admin", "Admin", "'setting','token','login','published','inventory'"},
+	{"admin", "Admin", "'setting','token','login','published','inventory','person'"},
 }
 
 // --- Incidents
