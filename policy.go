@@ -389,7 +389,7 @@ func (s *Server) intel(ctx context.Context, eco, name string, force bool) (intel
 			cached = false
 		}
 	}
-	if cached && !force && s.now().Sub(time.Unix(fetched, 0)) < intelTTL {
+	if cached && !force && (s.now().Sub(time.Unix(fetched, 0)) < intelTTL || cachedIsEnough(ctx)) {
 		return data, nil
 	}
 

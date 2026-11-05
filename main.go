@@ -25,6 +25,7 @@ import (
 	"time"
 
 	"github.com/coreos/go-oidc/v3/oidc"
+	"golang.org/x/sync/singleflight"
 )
 
 type Config struct {
@@ -82,7 +83,9 @@ type Server struct {
 	store       blobStore
 	scratch     string // local temp files, on the same filesystem as a local store
 	http        *http.Client
-	plain       *http.Client           // webhooks and the identity provider, which pick their own hosts
+	plain       *http.Client // webhooks and the identity provider, which pick their own hosts
+	metaFlight  singleflight.Group
+	npmDocs     npmDocCache
 	aiLastError atomic.Pointer[string] // shown on the Review page until a request succeeds
 	now         func() time.Time
 	ui          *uiT

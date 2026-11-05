@@ -384,7 +384,9 @@ func (s *Server) uiExceptions(w http.ResponseWriter, r *http.Request) {
 		s.serverError(w, r, err)
 		return
 	}
-	current, truncated := s.currentlyBlocked(ctx, logged)
+	// Describing dozens of packages shouldn't mean waiting on upstream for each one in turn. The hourly
+	// recheck keeps threat data current, and the proxy's own decisions always use fresh data.
+	current, truncated := s.currentlyBlocked(preferCached(ctx), logged)
 	var held, refused []blockedRow
 	for _, b := range current {
 		if b.Status == "held" {

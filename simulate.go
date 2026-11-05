@@ -41,7 +41,7 @@ func (s *Server) packageVersions(ctx context.Context, eco, name string) (map[str
 		if err != nil {
 			return nil, err
 		}
-		facts := npmFacts(doc, s.now())
+		facts := doc.factsFor(s.now())
 		for v := range doc.versions {
 			out[v] = versionInfo{doc.published(v), facts[v]}
 		}

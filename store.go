@@ -26,9 +26,10 @@ import (
 )
 
 const (
-	metaTTL      = 5 * time.Minute
-	maxMetaBytes = 512 << 20
-	maxBlobBytes = 8 << 30
+	metaTTL            = 5 * time.Minute
+	metaRefreshTimeout = 5 * time.Minute
+	maxMetaBytes       = 512 << 20
+	maxBlobBytes       = 8 << 30
 )
 
 const schema = `
@@ -133,6 +134,8 @@ CREATE TABLE reviews (
   eco TEXT NOT NULL, name TEXT NOT NULL, version TEXT NOT NULL, actor TEXT NOT NULL,
   created_at INTEGER NOT NULL, PRIMARY KEY (eco, name, version));
 CREATE INDEX inspections_scanned ON inspections (scanned_at);
+`, `
+CREATE INDEX meta_seen ON meta (eco, name, fetched_at);
 `}
 
 type event struct {
@@ -211,10 +214,40 @@ func (s *Server) fetchMeta(ctx context.Context, eco, name string) ([]byte, error
 	if err != nil && !errors.Is(err, sql.ErrNoRows) {
 		return nil, err
 	}
-	if cached && s.now().Sub(time.Unix(fetched, 0)) < metaTTL {
+	if cached && (s.now().Sub(time.Unix(fetched, 0)) < metaTTL || cachedIsEnough(ctx)) {
 		return body, nil
 	}
+	// Clients asking at once share one request upstream. It's detached from whoever started it, so
+	// one client hanging up doesn't fail the others.
+	done := s.metaFlight.DoChan(eco+"\x00"+name, func() (any, error) {
+		ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), metaRefreshTimeout)
+		defer cancel()
+		return s.refreshMeta(ctx, eco, name, body, etag, cached)
+	})
+	select {
+	case <-ctx.Done():
+		return nil, ctx.Err()
+	case r := <-done:
+		if r.Err != nil {
+			return nil, r.Err
+		}
+		return r.Val.([]byte), nil
+	}
+}
 
+type cachedIsEnoughKey struct{}
+
+// preferCached is for pages that only describe things, which can live with what's cached rather than
+// wait on upstream for every package. A proxy decision must never use it.
+func preferCached(ctx context.Context) context.Context {
+	return context.WithValue(ctx, cachedIsEnoughKey{}, true)
+}
+
+func cachedIsEnough(ctx context.Context) bool {
+	return ctx.Value(cachedIsEnoughKey{}) != nil
+}
+
+func (s *Server) refreshMeta(ctx context.Context, eco, name string, body []byte, etag string, cached bool) ([]byte, error) {
 	u, accept := s.metaURL(eco, name)
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet, u, nil)
 	if err != nil {
@@ -267,8 +300,8 @@ func (s *Server) fetchMeta(ctx context.Context, eco, name string) ([]byte, error
 // metaMemory limits how much metadata is being parsed at once. A popular package's document can be
 // tens of megabytes and takes several times that to parse, so concurrent reads could otherwise exhaust
 // memory. It's weighted by size, so ordinary packages don't wait for each other.
-// ponytail: bounds memory, but readers of one big package still each parse it. Share the parsed
-// result between them if that ever shows up as CPU.
+// Together with npmDocCache, which shares parsed npm documents, this also keeps reads of a big
+// package from crowding out everything else.
 var metaMemory = semaphore.NewWeighted(maxMetaBytes)
 
 // metaGate reserves room for a package's metadata and returns the function that gives it back, which

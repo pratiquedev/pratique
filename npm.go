@@ -10,6 +10,7 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
+	"maps"
 	"net/http"
 	"net/url"
 	"path"
@@ -17,6 +18,7 @@ import (
 	"sort"
 	"strconv"
 	"strings"
+	"sync"
 	"time"
 
 	"golang.org/x/mod/semver"
@@ -79,6 +81,120 @@ type npmDoc struct {
 	versions map[string]json.RawMessage
 	times    map[string]string
 	tags     map[string]string
+	cached   *npmEntry // set when this document is shared, which makes it read-only
+	moved    bool      // a release's date differs from the document's
+}
+
+// Parsing a popular package's document, and rewriting every version in it, takes hundreds of
+// milliseconds and hundreds of megabytes per request. Nothing kept here depends on policy, which is
+// checked on every request, or on a person's settings. The key covers the name and the whole body, so
+// a change upstream is a new entry.
+const (
+	npmCacheMinBody = 1 << 20 // smaller documents are quick to parse
+	npmCacheBudget  = 512 << 20
+	npmCacheFactor  = 4 // a parsed document and its rewrites, against the size of its body
+	npmFactsTTL     = time.Minute
+)
+
+type npmEntry struct {
+	doc      *npmDoc
+	cost     int64
+	used     time.Time
+	rewrites sync.Map // abbreviated or full, then version, to the rewritten JSON
+
+	mu      sync.Mutex
+	facts   map[string]versionFacts
+	factsAt time.Time
+}
+
+type npmDocCache struct {
+	mu      sync.Mutex
+	entries map[[sha256.Size]byte]*npmEntry
+	total   int64
+}
+
+func (c *npmDocCache) parse(name string, body []byte, now time.Time) (*npmDoc, error) {
+	if len(body) < npmCacheMinBody {
+		return parseNPM(body)
+	}
+	h := sha256.New()
+	h.Write([]byte(name))
+	h.Write([]byte{0})
+	h.Write(body)
+	key := [sha256.Size]byte(h.Sum(nil))
+	c.mu.Lock()
+	if e, ok := c.entries[key]; ok {
+		e.used = now
+		c.mu.Unlock()
+		return e.doc, nil
+	}
+	c.mu.Unlock()
+	doc, err := parseNPM(body)
+	if err != nil {
+		return nil, err
+	}
+	cost := int64(len(body)) * npmCacheFactor
+	if cost > npmCacheBudget {
+		return doc, nil
+	}
+	e := &npmEntry{doc: doc, cost: cost, used: now}
+	doc.cached = e
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	if have, ok := c.entries[key]; ok {
+		return have.doc, nil
+	}
+	if c.entries == nil {
+		c.entries = map[[sha256.Size]byte]*npmEntry{}
+	}
+	// ponytail: a linear scan for the oldest, which is fine for the few documents this budget holds.
+	for c.total+cost > npmCacheBudget {
+		var oldest [sha256.Size]byte
+		var at time.Time
+		for k, v := range c.entries {
+			if at.IsZero() || v.used.Before(at) {
+				oldest, at = k, v.used
+			}
+		}
+		c.total -= c.entries[oldest].cost
+		delete(c.entries, oldest)
+	}
+	c.entries[key] = e
+	c.total += cost
+	return doc, nil
+}
+
+// factsFor reuses a shared document's facts for a short while, because signals depend on the time.
+// A document with a moved date works them out afresh, because their order depends on those dates.
+func (d *npmDoc) factsFor(now time.Time) map[string]versionFacts {
+	e := d.cached
+	if e == nil || d.moved {
+		return npmFacts(d, now)
+	}
+	e.mu.Lock()
+	defer e.mu.Unlock()
+	if e.facts == nil || now.Sub(e.factsAt) >= npmFactsTTL || now.Before(e.factsAt) {
+		e.facts, e.factsAt = npmFacts(d, now), now
+	}
+	return e.facts
+}
+
+func (s *Server) rewriteVersion(doc *npmDoc, ver string, raw json.RawMessage, name string, abbreviated bool) (json.RawMessage, error) {
+	if doc.cached == nil {
+		return s.rewriteNPMVersion(raw, name, abbreviated)
+	}
+	key := "full\x00" + ver
+	if abbreviated {
+		key = "short\x00" + ver
+	}
+	if out, ok := doc.cached.rewrites.Load(key); ok {
+		return out.(json.RawMessage), nil
+	}
+	out, err := s.rewriteNPMVersion(raw, name, abbreviated)
+	if err == nil {
+		doc.cached.rewrites.Store(key, out)
+	}
+	return out, err
 }
 
 func parseNPM(body []byte) (*npmDoc, error) {
@@ -103,7 +219,7 @@ func (s *Server) npmLoad(ctx context.Context, name string) (*npmDoc, error) {
 	if err != nil {
 		return nil, err
 	}
-	doc, err := parseNPM(body)
+	doc, err := s.npmDocs.parse(name, body, s.now())
 	if err != nil {
 		return nil, err
 	}
@@ -115,8 +231,15 @@ func (s *Server) npmLoad(ctx context.Context, name string) (*npmDoc, error) {
 	if err != nil {
 		return nil, err
 	}
-	for v, t := range moved {
-		doc.times[v] = t.UTC().Format(time.RFC3339)
+	if len(moved) > 0 {
+		// A shared document is read-only, so this request gets its own dates.
+		own := *doc
+		own.times = maps.Clone(doc.times)
+		own.moved = true
+		doc = &own
+		for v, t := range moved {
+			doc.times[v] = t.UTC().Format(time.RFC3339)
+		}
 	}
 	return doc, nil
 }
@@ -165,7 +288,7 @@ func (s *Server) npmMetadata(w http.ResponseWriter, r *http.Request, name string
 	var newestBlockedAt time.Time
 	var newestVerdict verdict
 	abbreviated := strings.Contains(r.Header.Get("Accept"), "application/vnd.npm.install-v1+json")
-	facts := npmFacts(doc, s.now())
+	facts := doc.factsFor(s.now())
 	held := map[string]time.Time{}
 	var newestOffered time.Time
 	for ver, raw := range doc.versions {
@@ -181,7 +304,7 @@ func (s *Server) npmMetadata(w http.ResponseWriter, r *http.Request, name string
 			}
 			continue
 		}
-		out, err := s.rewriteNPMVersion(raw, name, abbreviated)
+		out, err := s.rewriteVersion(doc, ver, raw, name, abbreviated)
 		if err != nil {
 			slog.Warn("dropping unparseable npm version", "name", name, "version", ver, "err", err)
 			continue
@@ -373,7 +496,7 @@ func (s *Server) npmTarball(w http.ResponseWriter, r *http.Request, name, file s
 		s.metaError(w, err)
 		return
 	}
-	facts := npmFacts(doc, s.now())
+	facts := doc.factsFor(s.now())
 	for ver, raw := range doc.versions {
 		var v struct {
 			Dist struct {

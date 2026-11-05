@@ -1,14 +1,19 @@
 package main
 
 import (
+	"context"
 	"encoding/json"
+	"errors"
 	"io"
 	"net/http"
 	"net/http/httptest"
 	"net/url"
+	"strconv"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
+	"time"
 )
 
 // fakeClaude stands in for the Anthropic API and records what it was sent.
@@ -393,5 +398,209 @@ func TestAITriageNeverSendsPrivatePackages(t *testing.T) {
 	_, page := w.page(w.adminBrowser(), "/review")
 	if !strings.Contains(page, "private package") {
 		t.Fatal("the list should say why it won't get an AI review")
+	}
+}
+
+// bigNPM adds a package whose document is big enough to be cached.
+func (w *world) bigNPM(name string) {
+	w.t.Helper()
+	w.addNPMSpec(name, []npmSpec{{Version: "1.0.0", Time: days(60)}, {Version: "1.1.0", Time: days(30)}, {Version: "2.0.0", Time: days(1)}})
+	var d map[string]any
+	json.Unmarshal([]byte(w.docs["/"+name]), &d)
+	d["readme"] = strings.Repeat("x", npmCacheMinBody)
+	b, _ := json.Marshal(d)
+	w.docs["/"+name] = string(b)
+}
+
+// Sharing parsed documents must save work without freezing a decision.
+func TestNPMCacheKeepsPolicyLive(t *testing.T) {
+	w := newWorld(t)
+	w.bigNPM("hefty")
+	has := func(version string) bool {
+		t.Helper()
+		_, ok := w.packument("hefty")["versions"].(map[string]any)[version]
+		return ok
+	}
+	if !has("1.1.0") || has("2.0.0") {
+		t.Fatal("quarantine should hold only the newest version")
+	}
+	if len(w.s.npmDocs.entries) != 1 {
+		t.Fatalf("a big document should be cached: %d", len(w.s.npmDocs.entries))
+	}
+	// A person's decision applies to the very next request, in both directions.
+	admin := w.adminBrowser()
+	block := url.Values{"eco": {"npm"}, "name": {"hefty"}, "version": {"1.1.0"}, "action": {"block"}, "reason": {"no"}}
+	w.form(admin, "/overrides", block)
+	if has("1.1.0") {
+		t.Fatal("a block must apply even though the document is cached")
+	}
+	allow := url.Values{"eco": {"npm"}, "name": {"hefty"}, "version": {"2.0.0"}, "action": {"allow"}, "reason": {"yes"}, "expires_days": {"1"}}
+	w.form(admin, "/overrides", allow)
+	if !has("2.0.0") {
+		t.Fatal("an allow must apply even though the document is cached")
+	}
+	// A threat report does too.
+	w.form(admin, "/overrides/delete", url.Values{"eco": {"npm"}, "name": {"hefty"}, "version": {"1.1.0"}})
+	w.osv["hefty"] = `{"vulns":[{"id":"MAL-1","summary":"bad","affected":[{"package":{"name":"hefty","ecosystem":"npm"},"versions":["1.0.0"]}]}]}`
+	if _, err := w.s.intel(t.Context(), "npm", "hefty", true); err != nil {
+		t.Fatal(err)
+	}
+	if has("1.0.0") {
+		t.Fatal("a malware report must apply even though the document is cached")
+	}
+	// A change upstream is a new document, once the metadata expires.
+	w.advance(metaTTL + time.Second)
+	var d map[string]any
+	json.Unmarshal([]byte(w.docs["/hefty"]), &d)
+	d["time"].(map[string]any)["modified"] = "2026-06-06T00:00:00.000Z"
+	b, _ := json.Marshal(d)
+	w.docs["/hefty"] = string(b)
+	if got := w.packument("hefty")["modified"]; got != "2026-06-06T00:00:00.000Z" {
+		t.Fatalf("a changed document must not be served from the cache: %v", got)
+	}
+}
+
+// A backdated release's corrected date stays with that request's view of the package, and never
+// changes the shared document. Its facts are worked out from the corrected dates.
+func TestNPMCacheKeepsMovedDatesPrivate(t *testing.T) {
+	w := newWorld(t)
+	w.bigNPM("shifty")
+	w.packument("shifty")
+	w.advance(backdateGrace + metaTTL + time.Second)
+	// A release appears that claims to be older than the listing it wasn't in.
+	w.addNPMSpec("shifty", []npmSpec{{Version: "1.0.0", Time: days(60)}, {Version: "1.1.0", Time: days(30)}, {Version: "1.5.0", Time: days(20)}, {Version: "2.0.0", Time: days(1)}})
+	var d map[string]any
+	json.Unmarshal([]byte(w.docs["/shifty"]), &d)
+	d["readme"] = strings.Repeat("x", npmCacheMinBody)
+	b, _ := json.Marshal(d)
+	w.docs["/shifty"] = string(b)
+
+	for range 2 { // the second time, the document comes from the cache
+		if _, ok := w.packument("shifty")["versions"].(map[string]any)["1.5.0"]; ok {
+			t.Fatal("a backdated release must still be held")
+		}
+	}
+	doc, err := w.s.npmLoad(t.Context(), "shifty")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if doc.cached == nil || !doc.moved {
+		t.Fatalf("expected a private copy of a shared document: moved=%v", doc.moved)
+	}
+	if !doc.published("1.5.0").After(w.s.now().Add(-time.Hour)) {
+		t.Fatalf("this view should carry the corrected date: %v", doc.published("1.5.0"))
+	}
+	if !doc.cached.doc.published("1.5.0").Before(w.s.now().Add(-24 * time.Hour)) {
+		t.Fatal("the shared document mustn't change")
+	}
+	// Moved dates don't use the shared facts, and shared facts expire because signals depend on time.
+	shared := doc.cached.doc
+	now := w.s.now()
+	first := shared.factsFor(now)
+	first["sentinel"] = versionFacts{}
+	if _, ok := doc.factsFor(now)["sentinel"]; ok {
+		t.Fatal("a document with moved dates mustn't use the shared facts")
+	}
+	if _, ok := shared.factsFor(now)["sentinel"]; !ok {
+		t.Fatal("facts should be shared within their short life")
+	}
+	if _, ok := shared.factsFor(now.Add(npmFactsTTL))["sentinel"]; ok {
+		t.Fatal("facts must expire")
+	}
+}
+
+func TestNPMCacheStaysWithinItsBudget(t *testing.T) {
+	var c npmDocCache
+	body := []byte(`{"name":"x","readme":"` + strings.Repeat("z", npmCacheBudget/npmCacheFactor/3) + `"}`)
+	start := time.Unix(1000, 0)
+	for i := range 8 {
+		name := "pkg" + strconv.Itoa(i)
+		if _, err := c.parse(name, body, start.Add(time.Duration(i)*time.Second)); err != nil {
+			t.Fatal(err)
+		}
+		if c.total > npmCacheBudget {
+			t.Fatalf("over budget: %d", c.total)
+		}
+	}
+	if len(c.entries) != 2 {
+		t.Fatalf("entries: %d", len(c.entries))
+	}
+}
+
+// Clients asking at the moment metadata expires share one upstream request, and one of them hanging
+// up doesn't fail the rest.
+func TestMetadataRefreshIsShared(t *testing.T) {
+	w := newWorld(t)
+	w.addNPM("popular", "1.0.0", map[string]string{"1.0.0": days(60)})
+	if _, err := w.s.fetchMeta(t.Context(), "npm", "popular"); err != nil {
+		t.Fatal(err)
+	}
+	w.advance(metaTTL + time.Second)
+	var calls atomic.Int32
+	release := make(chan struct{})
+	up := httptest.NewServer(http.HandlerFunc(func(rw http.ResponseWriter, r *http.Request) {
+		calls.Add(1)
+		<-release
+		io.WriteString(rw, `{"name":"popular"}`)
+	}))
+	defer up.Close()
+	w.s.cfg.NPMUpstream = up.URL
+
+	gone, hangUp := context.WithCancel(t.Context())
+	errs := make(chan error, 16)
+	got := make(chan string, 16)
+	for i := range 16 {
+		ctx := t.Context()
+		if i == 0 {
+			ctx = gone
+		}
+		go func() {
+			b, err := w.s.fetchMeta(ctx, "npm", "popular")
+			errs <- err
+			got <- string(b)
+		}()
+	}
+	for calls.Load() == 0 {
+		time.Sleep(time.Millisecond)
+	}
+	time.Sleep(50 * time.Millisecond) // let the others join
+	hangUp()
+	if err := <-errs; !errors.Is(err, context.Canceled) {
+		t.Fatalf("the client that hung up: %v", err)
+	}
+	<-got
+	close(release)
+	for range 15 {
+		if err := <-errs; err != nil {
+			t.Fatalf("one client hanging up failed another: %v", err)
+		}
+		if b := <-got; b != `{"name":"popular"}` {
+			t.Fatalf("body: %q", b)
+		}
+	}
+	if n := calls.Load(); n != 1 {
+		t.Fatalf("%d upstream requests", n)
+	}
+}
+
+// Only pages that describe things may use expired data. A proxy decision never does.
+func TestOnlyDescriptivePagesPreferTheCache(t *testing.T) {
+	w := newWorld(t)
+	w.addNPM("listed", "2.0.0", map[string]string{"1.0.0": days(60), "2.0.0": days(1)})
+	w.packument("listed")
+	if w.events("held") == 0 {
+		t.Fatal("the page should have something to look up")
+	}
+	w.advance(metaTTL + time.Second)
+	before := w.upstream.Load()
+	if code, _ := w.page(w.adminBrowser(), "/exceptions"); code != http.StatusOK {
+		t.Fatal(code)
+	}
+	if got := w.upstream.Load(); got != before {
+		t.Fatalf("the page made %d upstream requests", got-before)
+	}
+	w.packument("listed")
+	if w.upstream.Load() == before {
+		t.Fatal("a proxy request must refresh expired metadata")
 	}
 }
