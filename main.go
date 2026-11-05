@@ -254,6 +254,7 @@ func (s *Server) routes() http.Handler {
 	mux.Handle("/pypi/", s.clientAuth(http.HandlerFunc(s.handlePyPI)))
 	mux.Handle("/composer/", s.clientAuth(http.HandlerFunc(s.handleComposer)))
 	mux.Handle("/mcp", s.mcpEndpoint())
+	mux.Handle("/api/inventory", s.clientAuth(http.HandlerFunc(s.handleInventory)))
 	cop := http.NewCrossOriginProtection()
 	if s.cfg.PublicURL != "" {
 		if err := cop.AddTrustedOrigin(s.cfg.PublicURL); err != nil {
@@ -278,7 +279,7 @@ var bodyTimeout = time.Minute
 func limitBodies(next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		timeout := uploadTimeout
-		if p := r.URL.Path; !strings.HasPrefix(p, "/npm/") && !strings.HasPrefix(p, "/pypi/") && !strings.HasPrefix(p, "/composer/") {
+		if p := r.URL.Path; !strings.HasPrefix(p, "/npm/") && !strings.HasPrefix(p, "/pypi/") && !strings.HasPrefix(p, "/composer/") && p != "/api/inventory" && p != "/projects/upload" {
 			timeout = bodyTimeout
 			r.Body = http.MaxBytesReader(w, r.Body, maxFormBytes)
 		}
@@ -400,6 +401,8 @@ func main() {
 		err = run(configPath)
 	case "lockcheck":
 		err = runLockcheck(args)
+	case "inventory":
+		err = runInventory(args)
 	case "backup":
 		err = runBackup(args)
 	case "healthcheck":
@@ -421,7 +424,7 @@ func main() {
 		}
 		err = runConfig(args)
 	default:
-		fmt.Fprintln(os.Stderr, "usage: pratique [--config FILE] [serve | config check FILE | config export | lockcheck --registry URL [path...] | backup DIR | gc | audit-keygen | verify-log | healthcheck]")
+		fmt.Fprintln(os.Stderr, "usage: pratique [--config FILE] [serve | config check FILE | config export | lockcheck --registry URL [path...] | inventory --registry URL --project NAME [path...] | backup DIR | gc | audit-keygen | verify-log | healthcheck]")
 		os.Exit(2)
 	}
 	if err != nil {

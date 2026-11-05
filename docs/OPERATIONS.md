@@ -392,6 +392,25 @@ Composer differs from npm and Python in ways worth knowing:
 - **Hosts:** archives may only come from `codeload.github.com`, `api.github.com`, `gitlab.com` and
   `bitbucket.org`. Set `PRATIQUE_COMPOSER_DIST_HOSTS` to change that.
 
+## Know who has a package
+
+**Projects** lists what each project's lockfiles say it uses, including anything installed before
+Pratique saw it. Add this to CI, with `PRATIQUE_TOKEN` set to an access token:
+
+```sh
+pratique inventory --registry https://pratique.example.com --project acme/api .
+```
+
+It finds `package-lock.json`, `npm-shrinkwrap.json`, `yarn.lock`, `pnpm-lock.yaml`, `composer.lock`,
+`uv.lock`, `poetry.lock` and `requirements*.txt`, and sends names and versions, not code. Each report
+replaces that project's last one. The command fails if the project uses something already known to be
+malware, so a build can stop on it. To try it without CI, upload a lockfile on the page.
+
+When a package is reported as malware, the hourly recheck opens an incident naming every project with
+that version, and **Who uses this package?** answers the same question at any time. Reported packages are
+added to what the hourly recheck looks up, one query each, and private names are never sent. A project that
+doesn't report isn't covered, and one that hasn't reported for 30 days is marked out of date.
+
 ## Check lockfiles in CI
 
 `pratique lockcheck` fails when a lockfile would fetch from anywhere but Pratique, including Git

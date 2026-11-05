@@ -1,0 +1,75 @@
+{{define "content"}}{{with .Data}}
+{{$admin := $.User.Admin}}
+<header class="page-head">
+  <div><h1>Projects</h1><p class="page-sub">What each project's lockfiles say it uses, so that when a package goes bad you can see who has it. This includes anything installed before Pratique saw it.</p></div>
+</header>
+
+<form class="toolbar" action="/projects" method="get" role="search">
+  <div class="field field-grow">
+    <label for="q">Who uses this package?</label>
+    <input id="q" name="q" value="{{.Q}}" autocomplete="off" spellcheck="false" placeholder="lodash or lodash@4.17.20">
+  </div>
+  <button type="submit" class="button">Find projects</button>
+</form>
+
+{{if .Q}}
+<section class="section" aria-live="polite">
+  <div class="section-head"><h2>{{if .Uses}}{{plural (len .Uses) "use"}} of {{.QName}}{{if .QVersion}} {{.QVersion}}{{end}}{{else}}No project uses {{.QName}}{{if .QVersion}} {{.QVersion}}{{end}}{{end}}</h2><a class="small" href="/projects">Clear search</a></div>
+  {{if .Uses}}
+  <div class="table-wrap"><table>
+    <thead><tr><th scope="col">Project</th><th scope="col">Package</th><th scope="col">Version</th><th scope="col">Lockfile reported</th></tr></thead>
+    <tbody>
+    {{range .Uses}}
+      <tr>
+        <td class="cell-pkg"><a href="/projects/{{.ProjectID}}">{{.Project}}</a></td>
+        <td class="cell-pkg"><a class="code" href="{{pkgpath .Eco .Name}}">{{.Name}}</a> <span class="muted small">{{ecoLabel .Eco}}</span></td>
+        <td class="code nowrap">{{.Version}}</td>
+        <td class="nowrap muted"><span title="{{absolute .Updated}}">{{ago .Updated}}</span></td>
+      </tr>
+    {{end}}
+    </tbody>
+  </table></div>
+  {{else}}
+  <p class="muted small">This only covers projects that report here{{if .Total}}, which is {{plural .Total "project"}} so far{{end}}. A project that doesn't report could still use it.</p>
+  {{end}}
+</section>
+{{end}}
+
+{{if .List}}
+<section class="section">
+  <div class="section-head"><h2>{{plural .Total "project"}}</h2></div>
+  <div class="table-wrap"><table>
+    <thead><tr><th scope="col">Project</th><th scope="col">Status</th><th scope="col" class="num">Packages</th><th scope="col">Lockfile reported</th><th scope="col">By</th></tr></thead>
+    <tbody>
+    {{range .List}}
+      <tr>
+        <td class="cell-pkg"><a href="/projects/{{.ID}}">{{.Name}}</a></td>
+        <td class="nowrap">{{if .Affected}}<span class="pill pill-refused"><span class="dot" aria-hidden="true"></span>{{plural .Affected "package"}} reported as malware</span>{{else if .Stale}}<span class="pill pill-held"><span class="dot" aria-hidden="true"></span>Out of date</span>{{else}}<span class="pill pill-cleared"><span class="dot" aria-hidden="true"></span>Nothing reported</span>{{end}}</td>
+        <td class="num">{{.Packages}}</td>
+        <td class="nowrap muted"><span title="{{absolute .Updated}}">{{ago .Updated}}</span></td>
+        <td class="cell-who">{{.By}}</td>
+      </tr>
+    {{end}}
+    </tbody>
+  </table></div>
+  {{template "pager" .Pager}}
+</section>
+{{else}}
+<p class="empty panel section">No project reports here yet. Add one below, and it takes a minute.</p>
+{{end}}
+
+<section class="panel section">
+  <div class="panel-head"><h2>Add a project</h2></div>
+  <p class="muted panel-intro">Report from CI so the list stays current. Each report replaces that project's last one, and the command fails if the project uses a package known to be malware. It sends names and versions, not your code.</p>
+<pre><code>pratique inventory --registry {{.PublicURL}} --project acme/api .</code></pre>
+  <p class="muted small">Set <code>PRATIQUE_TOKEN</code> to an <a href="/tokens">access token</a>. It reads package-lock.json, yarn.lock, pnpm-lock.yaml, composer.lock, uv.lock, poetry.lock and requirements.txt.</p>
+  <details class="disclosure">
+    <summary>Or upload a lockfile to try it</summary>
+    <form action="/projects/upload" method="post" enctype="multipart/form-data" class="inline-form">
+      <div class="field field-grow"><label for="project">Project name</label><input id="project" name="project" required maxlength="200" spellcheck="false" placeholder="acme/api"></div>
+      <div class="field"><label for="lockfile">Lockfile</label><input id="lockfile" name="lockfile" type="file" required></div>
+      <button type="submit" class="button">Add project</button>
+    </form>
+  </details>
+</section>
+{{end}}{{end}}

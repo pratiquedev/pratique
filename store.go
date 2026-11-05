@@ -145,6 +145,14 @@ CREATE TABLE settings (
 DROP TABLE reviews;
 DROP TABLE inspections;
 DELETE FROM rules WHERE code='suspicious-code';
+`, `
+CREATE TABLE projects (
+  id INTEGER PRIMARY KEY, name TEXT NOT NULL UNIQUE, source TEXT NOT NULL,
+  updated_by TEXT NOT NULL, updated_at INTEGER NOT NULL);
+CREATE TABLE project_packages (
+  project_id INTEGER NOT NULL, eco TEXT NOT NULL, name TEXT NOT NULL, version TEXT NOT NULL,
+  PRIMARY KEY (project_id, eco, name, version));
+CREATE INDEX project_packages_pkg ON project_packages (eco, name, version);
 `}
 
 type event struct {

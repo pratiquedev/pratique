@@ -633,7 +633,7 @@ func eventsToRanges(events []map[string]string) []malRange {
 // recheck reviews what has already been pulled, because a package can be reported as malware long
 // after it cleared quarantine.
 func (s *Server) recheck(ctx context.Context) error {
-	rows, err := s.db.QueryContext(ctx, `SELECT DISTINCT eco, name, version FROM artifacts ORDER BY eco, name`)
+	rows, err := s.db.QueryContext(ctx, `SELECT eco, name, version FROM artifacts UNION SELECT eco, name, version FROM project_packages ORDER BY eco, name`)
 	if err != nil {
 		return err
 	}
@@ -667,6 +667,38 @@ func (s *Server) recheck(ctx context.Context) error {
 	return nil
 }
 
+// flagProjects opens an incident for any version a project's lockfile uses that's reported as malware.
+func (s *Server) flagProjects(ctx context.Context, eco, name string, mal []malEntry) error {
+	if len(mal) == 0 {
+		return nil
+	}
+	rows, err := s.db.QueryContext(ctx, `SELECT DISTINCT version FROM project_packages WHERE eco=? AND name=?`, eco, name)
+	if err != nil {
+		return err
+	}
+	defer rows.Close()
+	var versions []string
+	for rows.Next() {
+		var v string
+		if err := rows.Scan(&v); err != nil {
+			return err
+		}
+		versions = append(versions, v)
+	}
+	if err := rows.Err(); err != nil {
+		return err
+	}
+	for _, v := range versions {
+		for _, m := range mal {
+			if m.matches(v) {
+				s.openIncident(ctx, "malware-in-project", eco, name, v, m.ID+": a project's lockfile uses this version")
+				break
+			}
+		}
+	}
+	return nil
+}
+
 // recheckPackage refreshes a package's threat data, which also updates what clients are offered,
 // and opens an incident for any version already pulled that's now reported as malware.
 func (s *Server) recheckPackage(ctx context.Context, eco, name string) error {
@@ -679,7 +711,7 @@ func (s *Server) recheckPackage(ctx context.Context, eco, name string) error {
 		return err
 	}
 	mal = append(slices.Clip(mal), custom...)
-	// Only what a client actually received counts, since held releases are also fetched for inspection.
+	// Only what a client actually received counts, because a file can be stored just to compare it.
 	rows, err := s.db.QueryContext(ctx, `SELECT DISTINCT version FROM events WHERE eco=? AND name=? AND action='cleared'`, eco, name)
 	if err != nil {
 		return err
@@ -705,5 +737,6 @@ func (s *Server) recheckPackage(ctx context.Context, eco, name string) error {
 			}
 		}
 	}
-	return nil
+	return s.flagProjects(ctx, eco, name, mal)
+
 }

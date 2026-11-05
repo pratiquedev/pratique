@@ -499,3 +499,7 @@ pre code { font-size: 0.8125rem; }
 .pager-links { display: flex; gap: 0.5rem; }
 .input-unit { display: inline-flex; align-items: center; gap: 0.5rem; }
 .input-unit input { width: 5rem; }
+.back-link { margin-bottom: 0.5rem; font-size: 0.875rem; }
+.used-by { display: flex; flex-wrap: wrap; gap: 0.5rem; }
+.used-by-item { display: inline-flex; gap: 0.5rem; align-items: baseline; padding: 0.3rem 0.65rem; background: var(--surface); border: 1px solid var(--border); border-radius: 6px; font-size: 0.875rem; overflow-wrap: anywhere; }
+.used-by-item:hover { border-color: var(--border-strong); }

@@ -17,6 +17,10 @@
       {{end}}
     </div>
     <p class="card-body">{{.Detail}}</p>
+    {{if .Projects}}
+    <h3>Projects that use this version</h3>
+    <ul class="rows rows-tight">{{range .Projects}}<li><a href="/projects/{{.ProjectID}}">{{.Project}}</a><span class="muted small">lockfile reported {{ago .Updated}}</span></li>{{end}}</ul>
+    {{end}}
     {{if .Pulled}}
     <h3>Who pulled this version</h3>
     <ul class="rows rows-tight">{{range .Pulled}}<li><span>{{.Actor}}</span><span class="muted small">{{plural .Count "download"}}, most recent {{ago .Last}}</span></li>{{end}}</ul>

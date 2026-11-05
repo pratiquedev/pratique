@@ -1,0 +1,58 @@
+{{define "content"}}{{with .Data}}
+{{$admin := $.User.Admin}}{{$p := .Project}}
+<p class="back-link"><a href="/projects">All projects</a></p>
+<header class="page-head">
+  <div><h1>{{$p.Name}}</h1><p class="page-sub">{{plural .Total "package"}}{{if .Q}} matching “{{.Q}}”{{end}}. Reported <span title="{{absolute $p.Updated}}">{{ago $p.Updated}}</span> by {{$p.By}}{{if $p.Source}}, from {{$p.Source}}{{end}}.</p></div>
+</header>
+
+{{if $p.Stale}}<p class="callout callout-warn">This project hasn't reported in over 30 days, so it may have changed since. Check that its CI job still runs <code>pratique inventory</code>.</p>{{end}}
+
+{{if .Affected}}
+<section class="section">
+  <div class="section-head"><h2>Reported as malware</h2><a class="small" href="/incidents">See incidents</a></div>
+  <ul class="cards">
+    {{range .Affected}}
+    <li class="card card-alert">
+      <div class="card-head"><div><h2><a class="code" href="{{pkgpath .Eco .Name}}">{{.Name}}</a> <span class="code">{{.Version}}</span></h2><p class="muted small">{{ecoLabel .Eco}}</p></div></div>
+      <p class="card-body">{{.Detail}}</p>
+      <p class="muted small">Update or remove it, then rotate any credentials on machines that installed it.</p>
+    </li>
+    {{end}}
+  </ul>
+</section>
+{{end}}
+
+<section class="section">
+  <form class="toolbar" action="/projects/{{$p.ID}}" method="get" role="search">
+    <div class="field field-grow"><label for="q">Search this project</label><input id="q" name="q" value="{{.Q}}" autocomplete="off" spellcheck="false" placeholder="Package name"></div>
+    <button type="submit" class="button">Search</button>
+  </form>
+  {{if .Packages}}
+  <div class="table-wrap"><table>
+    <thead><tr><th scope="col">Package</th><th scope="col">Version</th><th scope="col">Registry</th></tr></thead>
+    <tbody>
+    {{range .Packages}}
+      <tr>
+        <td class="cell-pkg"><a class="code" href="{{pkgpath .Registry .Name}}">{{.Name}}</a></td>
+        <td class="code nowrap">{{.Version}}</td>
+        <td>{{ecoLabel .Registry}}</td>
+      </tr>
+    {{end}}
+    </tbody>
+  </table></div>
+  {{template "pager" .Pager}}
+  {{else if .Q}}
+  <p class="empty panel">No package in this project matches “{{.Q}}”.</p>
+  {{else}}
+  <p class="empty panel">This project's last report listed no packages.</p>
+  {{end}}
+</section>
+
+{{if $admin}}
+<details class="disclosure section">
+  <summary>Remove this project</summary>
+  <p class="muted small">This forgets what it uses, so it won't appear in searches or incidents. Its next report adds it back, unless its CI job is also stopped.</p>
+  <form action="/projects/{{$p.ID}}/delete" method="post"><button type="submit" class="button">Remove {{$p.Name}}</button></form>
+</details>
+{{end}}
+{{end}}{{end}}

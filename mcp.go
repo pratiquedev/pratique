@@ -393,6 +393,17 @@ func (s *Server) mcpRelease(ctx context.Context, p principal, in mcpReleaseArgs)
 	if list := assessments[in.Version]; len(list) > 0 {
 		out["assessments"] = list
 	}
+	uses, err := s.projectsUsing(ctx, name, in.Version)
+	if err != nil {
+		return nil, err
+	}
+	projects := []string{}
+	for _, u := range uses {
+		if u.Eco == eco {
+			projects = append(projects, u.Project)
+		}
+	}
+	out["projects_using"] = projects
 	return out, nil
 }
 

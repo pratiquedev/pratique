@@ -53,7 +53,7 @@ func newUI() (*uiT, error) {
 		return nil, err
 	}
 	u := &uiT{pages: map[string]*template.Template{}, bare: map[string]*template.Template{}}
-	for _, p := range []string{"overview", "packages", "package", "activity", "requests", "incidents", "tokens", "settings", "connect", "message", "diff", "simulate", "feeds", "exceptions"} {
+	for _, p := range []string{"overview", "packages", "package", "projects", "project", "activity", "requests", "incidents", "tokens", "settings", "connect", "message", "diff", "simulate", "feeds", "exceptions"} {
 		t, err := base.Clone()
 		if err != nil {
 			return nil, err
@@ -97,6 +97,8 @@ func eventLabel(e event) string {
 	switch e.Action {
 	case "cleared", "held", "refused", "incident", "published", "flagged":
 		return titleCase(e.Action)
+	case "inventory":
+		return "Project"
 	case "assessment":
 		return "AI assessment"
 	case "hold":
@@ -207,6 +209,10 @@ func (s *Server) uiRoutes() http.Handler {
 	mux.HandleFunc("GET /{$}", user(s.uiOverview))
 	mux.HandleFunc("GET /packages", user(s.uiPackages))
 	mux.HandleFunc("GET /packages/{eco}/{name...}", user(s.uiPackage))
+	mux.HandleFunc("GET /projects", user(s.uiProjects))
+	mux.HandleFunc("GET /projects/{id}", user(s.uiProject))
+	mux.HandleFunc("POST /projects/upload", user(s.uiUploadLockfile))
+	mux.HandleFunc("POST /projects/{id}/delete", admin(s.uiDeleteProject))
 	mux.HandleFunc("GET /activity", user(s.uiActivity))
 	mux.HandleFunc("GET /incidents", user(s.uiIncidents))
 	mux.HandleFunc("GET /requests", user(s.uiRequests))
@@ -252,6 +258,8 @@ var notices = map[string]string{
 	"request-approved":   "Request approved, and the exception is now active.",
 	"request-denied":     "Request denied.",
 	"quarantine-saved":   "Quarantine setting saved. It applies to the next request.",
+	"project-saved":      "Project saved.",
+	"project-removed":    "Project removed.",
 	"cache-saved":        "Metadata cache saved. It applies to the next request.",
 	"quarantine-removed": "Quarantine rule removed.",
 	"rule-saved":         "Rule saved. It applies to the next request.",
@@ -274,6 +282,8 @@ func (s *Server) render(w http.ResponseWriter, r *http.Request, code int, page, 
 	switch pd.Nav {
 	case "package", "diff":
 		pd.Nav = "packages"
+	case "project":
+		pd.Nav = "projects"
 	case "simulate":
 		pd.Nav = "settings"
 	case "requests":
@@ -817,8 +827,17 @@ func (s *Server) uiPackage(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	qValue, qHours := windowInputs(q)
+	var usedBy []projectUse
+	if all, err := s.projectsUsing(ctx, name, ""); err == nil {
+		for _, u := range all {
+			if u.Eco == eco && u.Name == name {
+				usedBy = append(usedBy, u)
+			}
+		}
+	}
 	s.render(w, r, http.StatusOK, "package", name, map[string]any{
-		"Eco": eco, "Name": name, "Private": private, "Releases": rels, "Total": total, "Shown": len(rels),
+		"UsedBy": usedBy,
+		"Eco":    eco, "Name": name, "Private": private, "Releases": rels, "Total": total, "Shown": len(rels),
 		"Cleared": counts["cleared"], "Held": counts["held"], "Refused": counts["refused"],
 		"Overrides": ovs, "Events": events, "Quarantine": q, "QuarantineSource": source, "QuarantineValue": qValue, "QuarantineHours": qHours, "QuarantineManaged": s.managedQuarantine(eco, name),
 		"Expiries": expiryOptions,
@@ -842,12 +861,13 @@ var activityFilters = []activityFilter{
 	{"incident", "Incidents", "'incident'"},
 	{"exceptions", "Exceptions", "'override','request'"},
 	{"ai", "AI", "'assessment','hold','ai-access'"},
-	{"admin", "Admin", "'setting','token','login','published'"},
+	{"admin", "Admin", "'setting','token','login','published','inventory'"},
 }
 
 // --- Incidents
 
 type incident struct {
+	Projects                         []projectUse
 	ID                               int64
 	TS                               time.Time
 	Kind, Eco, Name, Version, Detail string
@@ -873,6 +893,8 @@ func incidentTitle(kind string) string {
 		return "A download didn't match its declared hash"
 	case "backdated":
 		return "A new release claims to be older than it is"
+	case "malware-in-project":
+		return "A project uses a package reported as malware"
 	}
 	return kind
 }
@@ -929,6 +951,16 @@ func (s *Server) uiIncidents(w http.ResponseWriter, r *http.Request) {
 			in.Pulled = append(in.Pulled, p)
 		}
 		pr.Close()
+		uses, err := s.projectsUsing(ctx, in.Name, in.Version)
+		if err != nil {
+			s.serverError(w, r, err)
+			return
+		}
+		for _, u := range uses {
+			if u.Eco == in.Eco {
+				in.Projects = append(in.Projects, u)
+			}
+		}
 	}
 	s.render(w, r, http.StatusOK, "incidents", "Incidents", map[string]any{"List": list, "Pager": page})
 }

@@ -72,6 +72,13 @@
 </div>
 {{end}}
 
+{{if .UsedBy}}
+<section class="section">
+  <div class="section-head"><h2>Used by {{plural (len .UsedBy) "project lockfile"}}</h2><a class="small" href="/projects?q={{.Name}}">Search projects</a></div>
+  <div class="used-by">{{range .UsedBy}}<a class="used-by-item" href="/projects/{{.ProjectID}}">{{.Project}} <span class="code muted small">{{.Version}}</span></a>{{end}}</div>
+</section>
+{{end}}
+
 <section class="section">
   <div class="section-head"><h2>Versions</h2></div>
   {{if .Releases}}

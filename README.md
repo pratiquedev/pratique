@@ -19,6 +19,8 @@ with a web UI, and needs no external services to get started.
 - **Policy preview:** see what a rule would have done to your last 30 days of downloads before you
   turn it on.
 - **Know who pulled what:** search every download by person, bot, package and version, and export it.
+- **Know who has what:** CI reports each project's lockfiles, so a malware report names every project
+  affected, even for what was installed before Pratique saw it.
 - **Bring your own threat feeds:** add your own blocklist or a vendor's OSV feed alongside OSV.
 - **AI triage:** connect Claude or another AI over MCP to look at what needs attention and record its opinion. It can never let a package in.
   It can raise concern, but it can never let a package in.
