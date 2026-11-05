@@ -113,6 +113,18 @@ browser ─────────▶ UI ───overrides───┘◀─�
 - [x] Every setting in `pratique.yaml`, read-only in the UI when set there
 - [x] One page for what's blocked, why, and every exception
 
+### M6: AI triage (current)
+- [x] MCP endpoint with its own token type and no anonymous access
+- [x] Read tools: triage queue, release details, diff, policy preview, and who pulled (separate permission)
+- [x] Assessments, shown to people as an opinion and never read by policy
+- [x] Time-limited holds that can only tighten, and can't override a person
+- [x] A ready-made `triage` prompt
+- [ ] Scheduled triage, set up on the operator's side
+- [ ] Measure verdict accuracy on real traffic
+
+**The rule:** an AI can raise concern, but it can never let a package in. Adding a tool is a security
+decision, and a test fails if the tool list changes.
+
 ## Known limits
 
 - Registries often delete malware before Pratique sees it, so the quarantine does most of the
@@ -132,6 +144,8 @@ browser ─────────▶ UI ───overrides───┘◀─�
   the filtered result if that becomes a bottleneck.
 - Malware matching relies on OSV wording for older records, and version ranges compare only the
   numeric release. Anything ambiguous, such as a prerelease at a range boundary, gets blocked.
+- An AI assessment can be wrong or manipulated. The tool set limits the damage to a misleading opinion
+  or a temporary hold, but people still have to read assessments critically.
 - Inspection is a set of heuristics, not a verdict. It reads one file per release (a universal wheel
   or the source archive), so a malicious platform-specific wheel isn't examined, and neither are
   prereleases unless someone asks. A clean result doesn't mean a package is safe.

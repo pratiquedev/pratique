@@ -46,6 +46,7 @@ func newUI() (*uiT, error) {
 		"window":       quarantineLabel,
 		"ruleLabel":    ruleLabel,
 		"inspectLabel": inspectRuleLabel,
+		"isAIHold":     func(reason string) bool { return strings.HasPrefix(reason, aiHoldPrefix) },
 	}
 	base, err := template.New("layout.html").Funcs(funcs).ParseFS(uiFS, "ui/layout.html")
 	if err != nil {
@@ -96,6 +97,12 @@ func eventLabel(e event) string {
 	switch e.Action {
 	case "cleared", "held", "refused", "incident", "published", "flagged":
 		return titleCase(e.Action)
+	case "assessment":
+		return "AI assessment"
+	case "hold":
+		return "AI hold"
+	case "ai-access":
+		return "AI lookup"
 	case "override":
 		switch e.Rule {
 		case "allow":
@@ -128,7 +135,7 @@ func eventClass(action string) string {
 		return action
 	case "incident":
 		return "refused"
-	case "flagged":
+	case "flagged", "hold":
 		return "held"
 	}
 	return "neutral"
@@ -566,12 +573,13 @@ func validName(eco, name string) bool {
 
 // release is one version as the UI shows it, with the same verdict clients get.
 type release struct {
-	Version   string
-	Published time.Time
-	Verdict   verdict
-	Status    string
-	PulledBy  []string
-	Pending   bool
+	Version     string
+	Published   time.Time
+	Verdict     verdict
+	Status      string
+	PulledBy    []string
+	Pending     bool
+	Assessments []assessment
 }
 
 // releases evaluates every version of a package using the same check as the proxy paths. A
@@ -681,11 +689,17 @@ func (s *Server) uiPackage(w http.ResponseWriter, r *http.Request) {
 		}
 		pending[v] = true
 	}
+	assessments, err := s.assessmentsFor(ctx, eco, name)
+	if err != nil {
+		s.serverError(w, r, err)
+		return
+	}
 	counts := map[string]int{}
 	total := len(rels)
 	for i := range rels {
 		rels[i].PulledBy = pullers[rels[i].Version]
 		rels[i].Pending = pending[rels[i].Version]
+		rels[i].Assessments = assessments[rels[i].Version]
 		counts[rels[i].Status]++
 	}
 	if len(rels) > maxVersionsShown {
@@ -728,6 +742,7 @@ var activityFilters = []struct {
 	{"refused", "Refused", "'refused'"},
 	{"incident", "Incidents", "'incident'"},
 	{"exceptions", "Exceptions", "'override','request'"},
+	{"ai", "AI", "'assessment','hold','ai-access'"},
 	{"admin", "Admin", "'setting','token','login','published'"},
 }
 
@@ -983,6 +998,7 @@ type exceptionRequest struct {
 	Eco, Name, Version, Reason, Requester   string
 	Status, DecidedBy, Note, MalwareWarning string
 	CreatedAt, DecidedAt, ExpiresAt         time.Time
+	Assessments                             []assessment
 }
 
 func (s *Server) uiRequests(w http.ResponseWriter, r *http.Request) {
@@ -1032,6 +1048,9 @@ func (s *Server) uiRequests(w http.ResponseWriter, r *http.Request) {
 				e.MalwareWarning = "This version is reported as malware (" + m.ID + "). Approve only if you've confirmed the report is wrong."
 				break
 			}
+		}
+		if list, err := s.assessmentsFor(ctx, e.Eco, e.Name); err == nil {
+			e.Assessments = list[e.Version]
 		}
 		pending = append(pending, e)
 	}
@@ -1141,14 +1160,14 @@ func (s *Server) uiDenyRequest(w http.ResponseWriter, r *http.Request) {
 // --- Access tokens
 
 type tokenRow struct {
-	ID                             int64
-	Name, Owner                    string
-	Publish, Bot                   bool
-	CreatedAt, LastUsed, ExpiresAt time.Time
+	ID                              int64
+	Name, Owner                     string
+	Publish, Bot, Triage, WhoPulled bool
+	CreatedAt, LastUsed, ExpiresAt  time.Time
 }
 
 func (s *Server) tokenList(ctx context.Context, p principal) ([]tokenRow, error) {
-	q := `SELECT id, name, owner, publish, bot, created_at, coalesce(last_used,0), coalesce(expires_at,0) FROM tokens`
+	q := `SELECT id, name, owner, publish, bot, triage, who_pulled, created_at, coalesce(last_used,0), coalesce(expires_at,0) FROM tokens`
 	args := []any{}
 	if !p.Admin {
 		q += ` WHERE owner=?`
@@ -1163,7 +1182,7 @@ func (s *Server) tokenList(ctx context.Context, p principal) ([]tokenRow, error)
 	for rows.Next() {
 		var t tokenRow
 		var created, used, exp int64
-		if err := rows.Scan(&t.ID, &t.Name, &t.Owner, &t.Publish, &t.Bot, &created, &used, &exp); err != nil {
+		if err := rows.Scan(&t.ID, &t.Name, &t.Owner, &t.Publish, &t.Bot, &t.Triage, &t.WhoPulled, &created, &used, &exp); err != nil {
 			return nil, err
 		}
 		t.CreatedAt = time.Unix(created, 0)
@@ -1211,12 +1230,18 @@ func (s *Server) uiCreateToken(w http.ResponseWriter, r *http.Request) {
 		s.message(w, r, http.StatusBadRequest, "That token wasn't created", "Choose one of the offered expiry options.")
 		return
 	}
-	bot := r.PostFormValue("kind") == "bot"
-	if bot && !p.Admin {
-		s.message(w, r, http.StatusForbidden, "Admin access required", "Only admins can create tokens for bots. Ask an admin to create one.")
+	kind := r.PostFormValue("kind")
+	opts := tokenOptions{Publish: publish, Bot: kind == "bot" || kind == "agent", Triage: kind == "agent", WhoPulled: kind == "agent" && r.PostFormValue("who_pulled") == "on"}
+	if opts.Bot && !p.Admin {
+		s.message(w, r, http.StatusForbidden, "Admin access required", "Only admins can create tokens for bots and AI agents. Ask an admin to create one.")
 		return
 	}
-	plain, err := s.createToken(r.Context(), p.Actor, name, publish, bot, time.Duration(days)*24*time.Hour)
+	if opts.Triage && publish {
+		s.message(w, r, http.StatusBadRequest, "That token wasn't created", "An AI triage token can't publish packages. Clear that option and try again.")
+		return
+	}
+	bot := opts.Bot
+	plain, err := s.createToken(r.Context(), p.Actor, name, opts, time.Duration(days)*24*time.Hour)
 	if err != nil {
 		s.serverError(w, r, err)
 		return

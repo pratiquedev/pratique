@@ -47,6 +47,13 @@
   {{end}}
 </section>
 
+{{if .Assessments}}
+<section class="panel section">
+  <div class="panel-head"><h2>What AI thought</h2></div>
+  {{range .Assessments}}{{template "assessment" .}}{{end}}
+</section>
+{{end}}
+
 <section class="section">
   <div class="section-head"><h2>{{plural .Changed "file"}} changed, {{.Added}} added, {{.Removed}} removed</h2></div>
   {{if .Files}}

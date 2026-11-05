@@ -46,6 +46,13 @@
   <a href="/requests" {{if eq . "requests"}}aria-current="true"{{end}}>Requests</a>
 </nav>{{end}}
 
+{{define "assessment"}}<div class="assessment">
+  <div class="assessment-head"><span class="pill {{if eq .Verdict "malicious"}}pill-refused{{else if eq .Verdict "suspicious"}}pill-held{{else}}pill-neutral{{end}}"><span class="dot" aria-hidden="true"></span>{{title .Verdict}}</span>
+    <span class="muted small">AI assessment, not a decision. {{title .Confidence}} confidence, from {{.Actor}}, <span title="{{absolute .CreatedAt}}">{{ago .CreatedAt}}</span></span></div>
+  <p class="assessment-text">{{.Reasoning}}</p>
+  {{if .Files}}<p class="muted small">Files cited: <span class="code">{{join .Files ", "}}</span></p>{{end}}
+</div>{{end}}
+
 {{define "status"}}<span class="pill pill-{{.}}"><span class="dot" aria-hidden="true"></span>{{title .}}</span>{{end}}
 
 {{define "eventrows"}}

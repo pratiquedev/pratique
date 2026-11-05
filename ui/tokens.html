@@ -18,8 +18,9 @@
   <form action="/tokens" method="post" class="inline-form">
     <div class="field field-grow"><label for="name">Name</label><input id="name" name="name" required maxlength="60" placeholder="laptop"></div>
     <div class="field"><label for="exp">Expires</label><select id="exp" name="expires_days">{{range .Expiries}}<option value="{{.Days}}">{{.Label}}</option>{{end}}</select></div>
-    {{if $admin}}<div class="field"><label for="kind">For</label><select id="kind" name="kind"><option value="person">Me</option><option value="bot">A bot or CI system</option></select></div>
-    <label class="check"><input type="checkbox" name="publish"> Can publish private packages</label>{{end}}
+    {{if $admin}}<div class="field"><label for="kind">For</label><select id="kind" name="kind"><option value="person">Me</option><option value="bot">A bot or CI system</option><option value="agent">An AI triage agent</option></select></div>
+    <label class="check"><input type="checkbox" name="publish"> Can publish private packages</label>
+    <label class="check"><input type="checkbox" name="who_pulled"> AI agent can see who downloaded what</label>{{end}}
     <button type="submit" class="button button-primary">Create token</button>
   </form>
 </section>
@@ -32,9 +33,9 @@
     <tbody>
     {{range .List}}
       <tr>
-        <td>{{.Name}}{{if .Bot}} <span class="tag">Bot</span>{{end}}</td>
+        <td>{{.Name}}{{if .Triage}} <span class="tag">AI agent</span>{{else if .Bot}} <span class="tag">Bot</span>{{end}}</td>
         <td class="cell-who">{{.Owner}}</td>
-        <td>{{if .Publish}}<span class="tag">Read and publish</span>{{else}}Read{{end}}</td>
+        <td>{{if .Triage}}{{if .WhoPulled}}Triage, and who downloaded{{else}}Triage{{end}}{{else if .Publish}}<span class="tag">Read and publish</span>{{else}}Read{{end}}</td>
         <td class="nowrap muted">{{if .LastUsed.IsZero}}Never{{else}}<span title="{{absolute .LastUsed}}">{{ago .LastUsed}}</span>{{end}}</td>
         <td class="nowrap muted">{{if .ExpiresAt.IsZero}}Never{{else}}<span title="{{absolute .ExpiresAt}}">{{ago .ExpiresAt}}</span>{{end}}</td>
         <td class="cell-actions"><form action="/tokens/{{.ID}}/revoke" method="post"><button type="submit" class="button button-small">Revoke<span class="sr"> {{.Name}}</span></button></form></td>

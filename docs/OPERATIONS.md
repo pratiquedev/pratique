@@ -115,6 +115,59 @@ longer quarantine also tells you which pulled versions were later reported as ma
 **Blocked and allowed** is the one place to see what's being kept out and why, every exception in force,
 and the requests waiting for a decision.
 
+## AI triage
+
+An AI can connect to Pratique over MCP, the Model Context Protocol, to work through what needs
+attention and record its opinion for you. **It can raise concern, but it can never let a package in.**
+
+Package contents are written by whoever published them, and they can include text meant to manipulate
+an AI. So safety comes from what the tools can do, and not from trusting a model to resist:
+
+| An AI can | An AI can't |
+|---|---|
+| Read the queue, releases and what changed | Allow a version or approve a request |
+| Record an assessment, shown to people as an opinion | Change a rule or quarantine setting |
+| Hold a recent release for longer, within limits | Close an incident, or manage tokens |
+| Preview a policy change | Read private packages |
+
+**Set it up.** As an admin, create a token under **Access tokens**, choosing **An AI triage agent**. It
+only works at `/mcp`, so it can't download packages or sign in to the UI. Then connect it:
+
+```sh
+claude mcp add --transport http pratique https://pratique.example.com/mcp \
+  --header "Authorization: Bearer YOUR_TOKEN"
+```
+
+Any MCP-compatible AI can connect the same way. Ask it "what needs my attention in Pratique?", or use
+the `triage` prompt it provides.
+
+**Limit what else the agent can do.** This is the one risk Pratique can't control. Text in a malicious
+package could tell the agent to misuse any other tool it has, such as your email or source control, so
+give a triage agent as few other tools as possible.
+
+**Assessments** appear on the package page, the comparison page and exception requests, marked as an AI
+assessment and not a decision. A "benign" verdict clears nothing, and a "malicious" one blocks nothing.
+Suspicious and malicious verdicts alert your webhook, using fixed wording only, so a chat message never
+repeats text a package may have influenced. Each agent keeps one current opinion per release, and every
+one is recorded in the audit log.
+
+**Holds** keep a release out for longer, so a person can review it. A manipulated agent's worst case is a
+delay, so holds are limited:
+
+- One exact version, published in the last 30 days or still in quarantine.
+- Up to 14 days at a time, and 30 days in total.
+- At most 20 active holds per agent.
+- Never over a decision a person or the config file has made, including for a whole package.
+
+Holds alert your webhook and appear under **Blocked and allowed**. Lift one with **Remove** on the
+package's page, or allow the version, which replaces the hold.
+
+**Who downloaded what** needs its own permission, set when creating the token, because it exposes
+people's identities. Each lookup is recorded in the audit log.
+
+**Automate it** by running your agent on a schedule, such as a Claude Code routine that runs the `triage`
+prompt every hour. Pratique doesn't start agents itself, and it runs the same without one.
+
 ## Run more than one instance
 
 SQLite and local disk suit one instance. To run several, every replica needs the same database and

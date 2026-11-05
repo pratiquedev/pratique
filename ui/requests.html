@@ -18,6 +18,7 @@
       <p class="card-body">{{.Reason}}</p>
       <p class="muted small">Requested by {{.Requester}}. <a href="/diff/{{.Eco}}/{{.Name}}?to={{.Version}}">See what this release changes</a></p>
       {{with .MalwareWarning}}<p class="form-error">{{.}}</p>{{end}}
+      {{range .Assessments}}{{template "assessment" .}}{{end}}
       {{if $admin}}
       <div class="decide">
         <form action="/requests/{{.ID}}/approve" method="post" class="inline-form">

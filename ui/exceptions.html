@@ -33,8 +33,8 @@
 </section>
 
 <section class="section">
-  <div class="section-head"><h2>Blocked by hand</h2></div>
-  {{if .Blocks}}{{template "exception-table" .Blocks}}{{else}}<p class="empty panel">Nobody has blocked a package by hand. To do that, open the package and choose <strong>Set exception</strong>.</p>{{end}}
+  <div class="section-head"><h2>Blocked by a person or an AI</h2></div>
+  {{if .Blocks}}{{template "exception-table" .Blocks}}{{else}}<p class="empty panel">Nobody has blocked a package this way. To do that, open the package and choose <strong>Set exception</strong>.</p>{{end}}
 </section>
 {{end}}{{end}}
 
@@ -64,7 +64,7 @@
     <tr>
       <td class="cell-pkg"><a class="code" href="{{pkgpath .Eco .Name}}">{{.Name}}</a><div class="muted small">{{ecoLabel .Eco}}</div></td>
       <td class="code nowrap">{{if eq .Version "*"}}All versions{{else}}{{.Version}}{{end}}</td>
-      <td class="cell-why">{{.Reason}}</td>
+      <td class="cell-why">{{if isAIHold .Reason}}<span class="tag">AI hold</span> {{end}}{{.Reason}}</td>
       <td class="cell-who">{{.Actor}}{{if .Managed}} <span class="tag">In code</span>{{else}}<div class="muted small" title="{{absolute .CreatedAt}}">{{ago .CreatedAt}}</div>{{end}}</td>
       <td class="nowrap muted">{{if .ExpiresAt.IsZero}}Never{{else}}<span title="{{absolute .ExpiresAt}}">{{ago .ExpiresAt}}</span>{{end}}</td>
     </tr>

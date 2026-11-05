@@ -229,6 +229,7 @@ func (s *Server) routes() http.Handler {
 	mux.Handle("/npm/", s.clientAuth(http.HandlerFunc(s.handleNPM)))
 	mux.Handle("/pypi/", s.clientAuth(http.HandlerFunc(s.handlePyPI)))
 	mux.Handle("/composer/", s.clientAuth(http.HandlerFunc(s.handleComposer)))
+	mux.Handle("/mcp", s.mcpEndpoint())
 	cop := http.NewCrossOriginProtection()
 	if s.cfg.PublicURL != "" {
 		if err := cop.AddTrustedOrigin(s.cfg.PublicURL); err != nil {

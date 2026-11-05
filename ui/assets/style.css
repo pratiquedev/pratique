@@ -410,6 +410,10 @@ pre code { font-size: 0.8125rem; }
 .decision-key > div { display: grid; grid-template-columns: 7rem minmax(0, 1fr); gap: 0.75rem; padding: 0.4rem 0; align-items: start; }
 .decision-key { margin: 0.5rem 0 0.75rem; }
 
+.assessment { margin-top: 0.5rem; padding: 0.5rem 0.65rem; background: var(--surface-2); border-left: 3px solid var(--border-strong); border-radius: 0 6px 6px 0; }
+.assessment-head { display: flex; flex-wrap: wrap; align-items: center; gap: 0.25rem 0.5rem; }
+.assessment-text { margin-top: 0.3rem; font-size: 0.875rem; white-space: pre-wrap; overflow-wrap: anywhere; }
+
 /* Release comparison */
 .row-link { display: block; font-size: 0.8125rem; font-weight: 500; }
 .cell-actions .disclosure-row { margin-top: 0.15rem; }

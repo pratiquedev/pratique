@@ -34,6 +34,9 @@ type principal struct {
 	Email   string
 	Admin   bool
 	Publish bool
+	// Triage marks an AI agent, which only ever talks to /mcp. WhoPulled lets it see people's names.
+	Triage    bool
+	WhoPulled bool
 }
 
 func (p principal) Role() string {
@@ -105,6 +108,10 @@ func (s *Server) clientAuth(next http.Handler) http.Handler {
 			http.Error(w, "pratique: a valid client token is required. Create one under Access tokens at "+s.cfg.PublicURL+"/tokens", http.StatusUnauthorized)
 			return
 		}
+		if p.Triage {
+			http.Error(w, "pratique: an AI triage token can only be used at /mcp", http.StatusForbidden)
+			return
+		}
 		next.ServeHTTP(w, withPrincipal(r, p))
 	})
 }
@@ -120,12 +127,12 @@ func (s *Server) lookupClientToken(ctx context.Context, tok string) (principal, 
 	}
 	var id int64
 	var name, owner string
-	var publish, bot bool
+	var publish, bot, triage, whoPulled bool
 	var lastUsed int64
 	// The lookup is by hash, so timing reveals nothing useful about the token.
 	err := s.db.QueryRowContext(ctx,
-		`SELECT id, name, owner, publish, bot, coalesce(last_used, 0) FROM tokens
-		 WHERE hash=? AND (expires_at IS NULL OR expires_at>?)`, hashSecret(tok), s.now().Unix()).Scan(&id, &name, &owner, &publish, &bot, &lastUsed)
+		`SELECT id, name, owner, publish, bot, triage, who_pulled, coalesce(last_used, 0) FROM tokens
+		 WHERE hash=? AND (expires_at IS NULL OR expires_at>?)`, hashSecret(tok), s.now().Unix()).Scan(&id, &name, &owner, &publish, &bot, &triage, &whoPulled, &lastUsed)
 	if errors.Is(err, sql.ErrNoRows) {
 		return principal{}, false, nil
 	}
@@ -138,7 +145,7 @@ func (s *Server) lookupClientToken(ctx context.Context, tok string) (principal, 
 		}
 	}
 	if bot {
-		return principal{Actor: botPrefix + name, Email: owner, Publish: publish}, true, nil
+		return principal{Actor: botPrefix + name, Email: owner, Publish: publish, Triage: triage, WhoPulled: whoPulled}, true, nil
 	}
 	return principal{Actor: owner + " (" + name + ")", Email: owner, Publish: publish}, true, nil
 }
@@ -155,7 +162,7 @@ func boolInt(b bool) int {
 }
 
 // createToken returns the plaintext once; only its hash is stored.
-func (s *Server) createToken(ctx context.Context, owner, name string, publish, bot bool, ttl time.Duration) (string, error) {
+func (s *Server) createToken(ctx context.Context, owner, name string, o tokenOptions, ttl time.Duration) (string, error) {
 	secret, err := randomHex(24)
 	if err != nil {
 		return "", err
@@ -166,10 +173,12 @@ func (s *Server) createToken(ctx context.Context, owner, name string, publish, b
 		expires = s.now().Add(ttl).Unix()
 	}
 	_, err = s.db.ExecContext(ctx,
-		`INSERT INTO tokens (hash, name, owner, publish, bot, created_at, expires_at) VALUES (?,?,?,?,?,?,?)`,
-		hashSecret(plain), name, owner, publish, boolInt(bot), s.now().Unix(), expires)
+		`INSERT INTO tokens (hash, name, owner, publish, bot, triage, who_pulled, created_at, expires_at) VALUES (?,?,?,?,?,?,?,?,?)`,
+		hashSecret(plain), name, owner, o.Publish, boolInt(o.Bot), boolInt(o.Triage), boolInt(o.WhoPulled), s.now().Unix(), expires)
 	return plain, err
 }
+
+type tokenOptions struct{ Publish, Bot, Triage, WhoPulled bool }
 
 // --- Web sessions
 

@@ -61,6 +61,14 @@ curl -u token:YOUR_TOKEN --upload-file package.zip '{{.URL}}/composer/upload?ver
 </div>
 
 <section class="panel section">
+  <h2>Connect an AI for triage</h2>
+  <p class="muted">Claude or another MCP-compatible AI can read what needs attention, read what changed, and record its assessment for you to review. It can never let a package in. Have an admin create an <a href="/tokens">AI triage agent token</a>, then:</p>
+<pre><code>claude mcp add --transport http pratique {{.URL}}/mcp \
+  --header "Authorization: Bearer YOUR_TOKEN"</code></pre>
+  <p class="muted">Then ask it to run the <code>triage</code> prompt, or "what needs my attention in Pratique?". Packages can contain text written to manipulate an AI, so run the agent with as few other tools as possible.</p>
+</section>
+
+<section class="panel section">
   <h2>Enforce it</h2>
   <p class="muted">A proxy only protects clients that can't go around it. Block these hosts from CI and, where you can, from developer machines:</p>
 <pre><code>registry.npmjs.org

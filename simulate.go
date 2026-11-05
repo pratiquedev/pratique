@@ -275,6 +275,31 @@ func (s *Server) uiSimulate(w http.ResponseWriter, r *http.Request) {
 		page["Window"], page["RegistryLabel"] = window, ecoLabel(scopeEco)
 	}
 
+	result := s.runSimulation(ctx, pulls, code, proposed, window, scopeEco)
+	shown := result.Rows
+	if len(shown) > 200 {
+		shown = shown[:200]
+	}
+	actorList := result.Actors
+	rows, downloads, truncated, unreadable, caughtMalware := result.Rows, result.Downloads, result.Truncated, result.Unreadable, result.Caught
+	page["Rows"], page["Total"], page["Downloads"], page["Actors"] = shown, len(rows), downloads, actorList
+	page["Truncated"], page["Unreadable"], page["CaughtMalware"] = truncated, unreadable, caughtMalware
+	page["Limit"] = simulateMaxPackages
+	s.render(w, r, http.StatusOK, "simulate", "Preview", page)
+}
+
+type simOutcome struct {
+	Rows       []simRow
+	Actors     []string
+	Downloads  int
+	Unreadable int
+	Caught     int
+	Truncated  bool
+}
+
+// runSimulation judges recent downloads under a proposed rule, or a proposed quarantine window. It
+// changes nothing, and the UI and AI tools both use it, so they can't disagree.
+func (s *Server) runSimulation(ctx context.Context, pulls []*pulledVersion, code string, proposed rule, window time.Duration, scopeEco string) simOutcome {
 	byPackage := map[string][]*pulledVersion{}
 	var order []string
 	for _, p := range pulls {
@@ -369,17 +394,10 @@ func (s *Server) uiSimulate(w http.ResponseWriter, r *http.Request) {
 		slog.Info("policy preview skipped packages it couldn't read", "count", unreadable)
 	}
 	sort.Slice(rows, func(i, j int) bool { return rows[i].Downloads > rows[j].Downloads })
-	shown := rows
-	if len(shown) > 200 {
-		shown = shown[:200]
-	}
 	actorList := make([]string, 0, len(actors))
 	for a := range actors {
 		actorList = append(actorList, a)
 	}
 	sort.Strings(actorList)
-	page["Rows"], page["Total"], page["Downloads"], page["Actors"] = shown, len(rows), downloads, actorList
-	page["Truncated"], page["Unreadable"], page["CaughtMalware"] = truncated, unreadable, caughtMalware
-	page["Limit"] = simulateMaxPackages
-	s.render(w, r, http.StatusOK, "simulate", "Preview", page)
+	return simOutcome{Rows: rows, Actors: actorList, Downloads: downloads, Unreadable: unreadable, Caught: caughtMalware, Truncated: truncated}
 }

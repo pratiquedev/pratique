@@ -278,32 +278,34 @@ func (s *Server) activeExceptions(ctx context.Context) ([]override, error) {
 	return out, rows.Err()
 }
 
-func (s *Server) uiExceptions(w http.ResponseWriter, r *http.Request) {
-	ctx := r.Context()
-	since := s.now().Add(-30 * 24 * time.Hour).Unix()
+// loggedBlocks returns the most recent held or refused decision for each version since a time.
+func (s *Server) loggedBlocks(ctx context.Context, since int64) ([]blockedRow, error) {
 	rows, err := s.db.QueryContext(ctx, `SELECT e.eco, e.name, e.version, e.action, e.rule, e.detail, e.actor, e.ts,
 		  (SELECT count(*) FROM events c WHERE c.eco=e.eco AND c.name=e.name AND c.version=e.version AND c.action IN ('held','refused') AND c.ts>?)
 		FROM events e WHERE e.id IN (
 		  SELECT max(id) FROM events WHERE action IN ('held','refused') AND ts>? AND name<>'' GROUP BY eco, name, version)
 		ORDER BY e.id DESC LIMIT 200`, since, since)
 	if err != nil {
-		s.serverError(w, r, err)
-		return
+		return nil, err
 	}
-	var logged []blockedRow
+	defer rows.Close()
+	var out []blockedRow
 	for rows.Next() {
 		var b blockedRow
 		var ts int64
 		if err := rows.Scan(&b.Eco, &b.Name, &b.Version, &b.Status, &b.Rule, &b.Detail, &b.LastActor, &ts, &b.Attempts); err != nil {
-			rows.Close()
-			s.serverError(w, r, err)
-			return
+			return nil, err
 		}
 		b.Last = time.Unix(ts, 0)
-		logged = append(logged, b)
+		out = append(out, b)
 	}
-	rows.Close()
-	if err := rows.Err(); err != nil {
+	return out, rows.Err()
+}
+
+func (s *Server) uiExceptions(w http.ResponseWriter, r *http.Request) {
+	ctx := r.Context()
+	logged, err := s.loggedBlocks(ctx, s.now().Add(-30*24*time.Hour).Unix())
+	if err != nil {
 		s.serverError(w, r, err)
 		return
 	}

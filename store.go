@@ -117,6 +117,13 @@ CREATE TABLE feed_status (
   last_error TEXT NOT NULL);
 `, `
 UPDATE inspections SET status='queued', attempts=0 WHERE status='done' AND new_findings<>'[]';
+`, `
+ALTER TABLE tokens ADD COLUMN triage INTEGER NOT NULL DEFAULT 0;
+ALTER TABLE tokens ADD COLUMN who_pulled INTEGER NOT NULL DEFAULT 0;
+CREATE TABLE assessments (
+  eco TEXT NOT NULL, name TEXT NOT NULL, version TEXT NOT NULL, actor TEXT NOT NULL,
+  verdict TEXT NOT NULL, confidence TEXT NOT NULL, reasoning TEXT NOT NULL, files TEXT NOT NULL,
+  created_at INTEGER NOT NULL, PRIMARY KEY (eco, name, version, actor));
 `}
 
 type event struct {

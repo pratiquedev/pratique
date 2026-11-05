@@ -287,6 +287,72 @@ func diffTrees(from, to map[string]treeEntry, findings map[string][]finding) []f
 	return out
 }
 
+type comparison struct {
+	From, To  map[string]treeEntry
+	Preparing bool   // waiting for files to be fetched in the background
+	Blocked   string // why they won't be fetched
+}
+
+// compareReleases loads both releases if they're stored. Fetching is slow, so it happens in the
+// background. A version reported as malware is never fetched.
+func (s *Server) compareReleases(ctx context.Context, eco, name, from, to string) (comparison, error) {
+	var out comparison
+	reported, err := s.reportedMalware(ctx, eco, name)
+	if err != nil {
+		return out, err
+	}
+	var trees [2]map[string]treeEntry
+	for i, v := range []string{from, to} {
+		if v == "" {
+			trees[i] = map[string]treeEntry{}
+			continue
+		}
+		a, err := s.artifactFor(ctx, eco, name, v)
+		if err != nil {
+			return out, err
+		}
+		var sum string
+		err = s.db.QueryRowContext(ctx, `SELECT sha256 FROM artifacts WHERE eco=? AND name=? AND file=?`, eco, name, a.File).Scan(&sum)
+		if errors.Is(err, sql.ErrNoRows) {
+			if id := reported(v); id != "" {
+				out.Blocked = v + " is reported as malware (" + id + "), so Pratique won't download it to compare."
+				return out, nil
+			}
+			s.enqueueUrgent(ctx, eco, name, []string{v}) // someone is waiting on this
+			out.Preparing = true
+			continue
+		}
+		if err != nil {
+			return out, err
+		}
+		if trees[i], err = s.releaseTree(ctx, a, sum); err != nil {
+			return out, err
+		}
+	}
+	out.From, out.To = trees[0], trees[1]
+	return out, nil
+}
+
+// findingsByPath returns a release's new findings per file.
+func (s *Server) findingsByPath(ctx context.Context, eco, name, version string) (map[string][]finding, error) {
+	byPath := map[string][]finding{}
+	var body string
+	err := s.db.QueryRowContext(ctx, `SELECT new_findings FROM inspections WHERE eco=? AND name=? AND version=?`, eco, name, version).Scan(&body)
+	if errors.Is(err, sql.ErrNoRows) {
+		return byPath, nil
+	}
+	if err != nil {
+		return nil, err
+	}
+	var list []finding
+	if json.Unmarshal([]byte(body), &list) == nil {
+		for _, f := range list {
+			byPath[f.Path] = append(byPath[f.Path], f)
+		}
+	}
+	return byPath, nil
+}
+
 // diffSlots limits comparisons in progress, since each can hold a lot of memory and any signed-in
 // viewer can start one.
 var diffSlots = make(chan struct{}, 2)
@@ -332,16 +398,7 @@ func (s *Server) uiDiff(w http.ResponseWriter, r *http.Request) {
 	}
 	from := r.URL.Query().Get("from")
 	if from == "" {
-		// Reported versions are left out, so the default comparison doesn't land on one.
-		if check, err := s.reportedMalware(ctx, eco, name); err == nil {
-			clean := make(map[string]versionInfo, len(versions))
-			for v, info := range versions {
-				if check(v) == "" {
-					clean[v] = info
-				}
-			}
-			from = previousVersion(eco, clean, to, target.Published)
-		}
+		from = s.cleanPrevious(ctx, eco, name, versions, to, target.Published)
 	}
 	if _, ok := versions[from]; !ok && from != "" {
 		s.message(w, r, http.StatusNotFound, "No such version", name+" has no version called “"+from+"”.")
@@ -361,52 +418,32 @@ func (s *Server) uiDiff(w http.ResponseWriter, r *http.Request) {
 
 	page := map[string]any{"Eco": eco, "Name": name, "To": to, "From": from, "Options": options}
 
-	// Comparing needs both files in the store. Fetching a package is slow, so it happens in the
-	// background, and this page asks to be reloaded. A version reported as malware is never fetched.
-	reported, err := s.reportedMalware(ctx, eco, name)
+	cmp, err := s.compareReleases(ctx, eco, name, from, to)
 	if err != nil {
-		s.message(w, r, http.StatusServiceUnavailable, "Threat data is unavailable", "Pratique can't check whether these releases are safe to download, so it won't compare them right now. Try again once OSV is reachable.")
+		if errors.Is(err, errIntelUnavailable) {
+			s.message(w, r, http.StatusServiceUnavailable, "Threat data is unavailable", "Pratique can't check whether these releases are safe to download, so it won't compare them right now. Try again once OSV is reachable.")
+			return
+		}
+		page["Error"] = "This package's archive couldn't be read, so it can't be compared."
+		s.render(w, r, http.StatusOK, "diff", name+" "+to, page)
 		return
 	}
-	ready := true
-	var trees [2]map[string]treeEntry
-	for i, v := range []string{from, to} {
-		if v == "" {
-			trees[i] = map[string]treeEntry{}
-			continue
-		}
-		a, err := s.artifactFor(ctx, eco, name, v)
-		if err != nil {
-			s.serverError(w, r, err)
-			return
-		}
-		var sum string
-		err = s.db.QueryRowContext(ctx, `SELECT sha256 FROM artifacts WHERE eco=? AND name=? AND file=?`, eco, name, a.File).Scan(&sum)
-		if errors.Is(err, sql.ErrNoRows) {
-			if id := reported(v); id != "" {
-				page["Error"] = v + " is reported as malware (" + id + "), so Pratique won't download it to compare."
-				s.render(w, r, http.StatusOK, "diff", name+" "+to, page)
-				return
-			}
-			s.enqueueUrgent(ctx, eco, name, []string{v}) // someone is looking at this page
-			ready = false
-			continue
-		}
-		if err != nil {
-			s.serverError(w, r, err)
-			return
-		}
-		if trees[i], err = s.releaseTree(ctx, a, sum); err != nil {
-			page["Error"] = "This package's archive couldn't be read, so it can't be compared."
-			s.render(w, r, http.StatusOK, "diff", name+" "+to, page)
-			return
-		}
+	if cmp.Blocked != "" {
+		page["Error"] = cmp.Blocked
+		s.render(w, r, http.StatusOK, "diff", name+" "+to, page)
+		return
 	}
-	if !ready {
+	if cmp.Preparing {
 		page["Preparing"] = true
 		s.render(w, r, http.StatusOK, "diff", name+" "+to, page)
 		return
 	}
+	assessments, err := s.assessmentsFor(ctx, eco, name)
+	if err != nil {
+		s.serverError(w, r, err)
+		return
+	}
+	page["Assessments"] = assessments[to]
 
 	byPath := map[string][]finding{}
 	var status, body, errText string
@@ -425,7 +462,7 @@ func (s *Server) uiDiff(w http.ResponseWriter, r *http.Request) {
 			byPath[f.Path] = append(byPath[f.Path], f)
 		}
 	}
-	files := diffTrees(trees[0], trees[1], byPath)
+	files := diffTrees(cmp.From, cmp.To, byPath)
 	added, removed, changed := 0, 0, 0
 	for _, f := range files {
 		switch f.Status {

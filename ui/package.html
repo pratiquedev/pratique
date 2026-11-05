@@ -40,7 +40,7 @@
     {{range .Overrides}}
       <li>
         <div>
-          <strong>{{if eq .Action "allow"}}Allow{{else}}Block{{end}} {{if eq .Version "*"}}all versions{{else}}<span class="code">{{.Version}}</span>{{end}}</strong>{{if .Managed}} <span class="tag">In code</span>{{end}}
+          <strong>{{if eq .Action "allow"}}Allow{{else}}Block{{end}} {{if eq .Version "*"}}all versions{{else}}<span class="code">{{.Version}}</span>{{end}}</strong>{{if .Managed}} <span class="tag">In code</span>{{end}}{{if isAIHold .Reason}} <span class="tag">AI hold</span>{{end}}
           <div class="muted small">{{.Reason}}</div>
           <div class="muted small">{{if .Managed}}Set in the config file. {{else}}Set by {{.Actor}} {{ago .CreatedAt}}. {{end}}{{if .ExpiresAt.IsZero}}No expiry.{{else}}Expires <span title="{{absolute .ExpiresAt}}">{{ago .ExpiresAt}}</span>.{{end}}</div>
         </div>
@@ -85,7 +85,7 @@
       <tr>
         <td class="nowrap">{{template "status" .Status}}</td>
         <td class="code nowrap">{{if .Version}}{{.Version}}{{else}}<span class="muted">Unreadable filename</span>{{end}}</td>
-        <td class="cell-why">{{title .Verdict.Reason}}{{if .Verdict.Signals}}<ul class="signals">{{range .Verdict.Signals}}<li title="{{.Detail}}"><strong>{{ruleLabel .Code}}:</strong> {{.Detail}}</li>{{end}}</ul>{{end}}</td>
+        <td class="cell-why">{{title .Verdict.Reason}}{{if .Verdict.Signals}}<ul class="signals">{{range .Verdict.Signals}}<li title="{{.Detail}}"><strong>{{ruleLabel .Code}}:</strong> {{.Detail}}</li>{{end}}</ul>{{end}}{{range .Assessments}}{{template "assessment" .}}{{end}}</td>
         <td class="nowrap muted">{{if .Published.IsZero}}Unknown{{else}}<span title="{{absolute .Published}}">{{ago .Published}}</span>{{end}}</td>
         <td class="cell-who">{{if .PulledBy}}{{join .PulledBy ", "}}{{else}}<span class="muted">Not pulled</span>{{end}}</td>
         {{if not $private}}

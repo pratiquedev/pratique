@@ -88,7 +88,7 @@ var inspectPatterns = []struct {
 	{"decode-exec", "high", regexp.MustCompile(`\beval\s*\(\s*(base64_decode|gzinflate|gzuncompress|gzdecode|str_rot13)\s*\(`), phpExts},
 	{"pipe-shell", "high", regexp.MustCompile(`\b(curl|wget)\b[^|;&\n]{0,200}\|\s*(sudo\s+)?(ba|z|da)?sh\b|(?i:\b(iex|invoke-expression)\s*\(*\s*(iwr\b|irm\b|invoke-webrequest|invoke-restmethod|new-object\b[^)\n]{0,80}\)\s*\.\s*downloadstring)|\b(iwr|irm|invoke-webrequest|invoke-restmethod)\b[^|\n]{0,200}\|\s*(iex|invoke-expression)\b)`), nil},
 	{"exfil-host", "high", regexp.MustCompile(`(?i)\b(webhook\.site|oastify\.com|burpcollaborator\.net|interact\.sh|pipedream\.net|requestbin\.(com|net)|oast\.(fun|me|live|pro|site|online)|discord(app)?\.com/api/webhooks|api\.telegram\.org/bot)\b`), nil},
-	{"secret-files", "moderate", regexp.MustCompile(`\.aws/credentials|\.ssh/id_(rsa|ed25519|ecdsa)|\.git-credentials|\.docker/config\.json|\.kube/config|\.pypirc`), nil},
+	{"secret-files", "moderate", regexp.MustCompile(`\.aws/credentials|\.ssh/id_(rsa|ed25519|ecdsa)|\.git-credentials|\.docker/config\.json|\.kube/config|\.pypirc|['"/+]\.npmrc\b`), nil},
 	{"setup-cmdclass", "moderate", regexp.MustCompile(`\bcmdclass\s*=\s*\{[^}]*['"](install|develop|egg_info)['"]`), map[string]bool{".py": true}},
 }
 
@@ -102,9 +102,10 @@ var (
 		".php": true, ".phtml": true, ".inc": true, ".sh": true, ".bash": true, ".zsh": true, ".ps1": true, ".bat": true, ".cmd": true,
 	}
 	obfuscatedID = regexp.MustCompile(`\b_0x[0-9a-fA-F]{4,6}\b`)
-	envHarvest   = regexp.MustCompile(`JSON\.stringify\(\s*process\.env\s*\)|Object\.(entries|keys)\(\s*process\.env\s*\)|\bdict\(\s*os\.environ\s*\)|os\.environ\.(items|copy)\(\)|\bjson\.dumps\(\s*(dict\()?os\.environ`)
-	networkCall  = regexp.MustCompile(`\bfetch\s*\(|\bhttps?\.(request|get)\s*\(|\brequests\.(post|put|get)\s*\(|\burllib\.request\b|\bhttp\.client\b|\bXMLHttpRequest\b`)
-	installBad   = regexp.MustCompile(`\b(curl|wget|powershell|pwsh)\b|\bnode\s+-e\b|\bpython3?\s+-c\b|\bbash\s+-c\b|\bsh\s+-c\b`)
+	// The whole environment, not one variable: passed as a value, spread, or looped over.
+	envHarvest  = regexp.MustCompile(`\bprocess\.env\s*[,})\]]|:\s*process\.env\b\s*[,}]|\.\.\.\s*process\.env\b|Object\.(entries|keys|values)\(\s*process\.env\s*\)|\bdict\(\s*os\.environ\s*\)|os\.environ\.(items|copy)\(\)|\bjson\.dumps\(\s*(dict\()?os\.environ|\$_ENV\b.{0,40}(json_encode|serialize)|(json_encode|serialize)\(\s*\$_(ENV|SERVER)\b`)
+	networkCall = regexp.MustCompile(`\bfetch\s*\(|\bhttps?\.(request|get)\s*\(|\brequests\.(post|put|get)\s*\(|\burllib\.request\b|\bhttp\.client\b|\bXMLHttpRequest\b`)
+	installBad  = regexp.MustCompile(`\b(curl|wget|powershell|pwsh)\b|\bnode\s+-e\b|\bpython3?\s+-c\b|\bbash\s+-c\b|\bsh\s+-c\b`)
 )
 
 // walkArchive calls visit for each plain file. It reads from a local spool file, so zip's random
