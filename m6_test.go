@@ -511,7 +511,7 @@ func TestBlockedPageNeverHidesRefusalsBehindHeldReleases(t *testing.T) {
 	if code != 200 || !strings.Contains(page, "MAL-44") {
 		t.Fatalf("a refusal was hidden by newer held releases: %d", code)
 	}
-	if !strings.Contains(page, "most recently blocked packages") {
+	if !strings.Contains(page, "more than fits here") {
 		t.Fatal("the page must say when it isn't showing everything")
 	}
 }

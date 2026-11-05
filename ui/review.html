@@ -28,6 +28,7 @@
           <button type="submit" class="button">Block<span class="sr"> {{.Name}} {{.Version}}</span></button>
         </form>
         <form action="/review/mark" method="post">
+          <input type="hidden" name="page" value="{{$.Data.Pager.Page}}">
           <input type="hidden" name="eco" value="{{.Eco}}"><input type="hidden" name="name" value="{{.Name}}"><input type="hidden" name="version" value="{{.Version}}">
           <button type="submit" class="button">Mark as reviewed<span class="sr"> {{.Name}} {{.Version}}</span></button>
         </form>
@@ -45,6 +46,7 @@
   </li>
   {{end}}
 </ul>
+{{template "pager" .Pager}}
 {{else}}
 <p class="empty panel section">Nothing to review. A release appears here when Pratique finds new suspicious code in it.</p>
 {{end}}

@@ -13,7 +13,7 @@
         <p class="muted small"><a class="code" href="{{pkgpath .Eco .Name}}">{{.Name}}</a> <span class="code">{{.Version}}</span>, {{ecoLabel .Eco}}, opened <span title="{{absolute .TS}}">{{ago .TS}}</span></p>
       </div>
       {{if .Resolved}}<span class="pill pill-neutral"><span class="dot" aria-hidden="true"></span>Resolved {{ago .ResolvedAt}}</span>{{else if $admin}}
-      <form action="/incidents/{{.ID}}/resolve" method="post"><button type="submit" class="button">Mark as resolved</button></form>
+      <form action="/incidents/{{.ID}}/resolve" method="post"><input type="hidden" name="page" value="{{$.Data.Pager.Page}}"><button type="submit" class="button">Mark as resolved</button></form>
       {{end}}
     </div>
     <p class="card-body">{{.Detail}}</p>
@@ -27,6 +27,7 @@
   </li>
   {{end}}
 </ul>
+{{template "pager" .Pager}}
 {{else}}
 <p class="empty panel">No incidents. Pratique rechecks every cached package each hour.</p>
 {{end}}

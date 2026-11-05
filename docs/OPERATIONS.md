@@ -177,9 +177,9 @@ prompt every hour, or let Pratique run one for you, as described next.
 
 ### Built-in AI triage
 
-Everything flagged appears on the **Review** page, whether or not an AI is involved. A release stays
-there until a person marks it reviewed or sets an exception for it. Marking it reviewed changes nothing
-for clients.
+Everything flagged appears on the **Review** page, whether or not an AI is involved, with the worst first.
+A release stays there, however long it takes, until a person marks it reviewed or sets an exception for
+it. Marking it reviewed changes nothing for clients.
 
 Pratique can also have an AI review each flagged release as it appears. This is off by default:
 
@@ -199,7 +199,8 @@ which you can lift on the package's page. If the model declines, or its answer c
 is recorded as "unsure" and isn't sent again.
 
 It works as the agent `bot:pratique-ai`, so its opinions and holds appear in the audit log like any other
-agent's. Turning it on also reviews anything still on the list from the past 30 days, up to the daily limit.
+agent's. Turning it on also reviews anything on the list that was flagged in the past 30 days, worst first,
+up to the daily limit. Older items wait for a person.
 `PRATIQUE_AI_BASE_URL` sends requests through a gateway, and `model` picks another Claude model.
 
 ## Run more than one instance

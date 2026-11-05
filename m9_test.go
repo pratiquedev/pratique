@@ -4,10 +4,12 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"io"
 	"net/http"
 	"net/http/httptest"
 	"net/url"
+	"regexp"
 	"strconv"
 	"strings"
 	"sync"
@@ -712,5 +714,250 @@ func TestMetadataCacheInTheConfigFile(t *testing.T) {
 	}
 	if _, page := w.page(admin, "/settings"); !strings.Contains(page, "Set in the config file") {
 		t.Fatal("the page should say where it's set")
+	}
+}
+
+func TestPagerKeepsTheSearchAndStaysInRange(t *testing.T) {
+	at := func(target string, total int) pager {
+		return newPager(httptest.NewRequest(http.MethodGet, target, nil), total, 50)
+	}
+	p := at("/packages?q=vite&eco=npm&page=2&notice=x", 120)
+	if p.Page != 2 || p.First != 51 || p.Last != 100 || p.Offset() != 50 {
+		t.Fatalf("%+v", p)
+	}
+	if p.PrevHref != "/packages?eco=npm&q=vite" || p.NextHref != "/packages?eco=npm&page=3&q=vite" {
+		t.Fatalf("links keep the search and drop the notice: %q %q", p.PrevHref, p.NextHref)
+	}
+	if p := at("/x?page=99", 120); p.Page != 3 || p.Last != 120 || p.NextHref != "" {
+		t.Fatalf("past the end should show the last page: %+v", p)
+	}
+	for _, bad := range []string{"0", "-3", "soon", "99999999999999999999"} {
+		if p := at("/x?page="+bad, 120); p.Page != 1 || p.Offset() != 0 {
+			t.Errorf("page=%s: %+v", bad, p)
+		}
+	}
+	if p := at("/x?page=5", 0); p.Page != 1 || p.First != 0 || p.NextHref != "" || p.PrevHref != "" {
+		t.Fatalf("an empty list: %+v", p)
+	}
+	if p := at("/x", 50); p.NextHref != "" {
+		t.Fatalf("exactly one page: %+v", p)
+	}
+}
+
+func (w *world) seedPackages(prefix string, n int) {
+	w.t.Helper()
+	for i := range n {
+		if _, err := w.s.db.Exec(`INSERT INTO meta (eco, name, body, etag, fetched_at) VALUES ('npm',?,?,'',?)`,
+			fmt.Sprintf("%s-%03d", prefix, i), []byte("{}"), clock.Unix()-int64(i)); err != nil {
+			w.t.Fatal(err)
+		}
+	}
+}
+
+var rowLinks = regexp.MustCompile(`<td class="cell-pkg"><a class="code" href="/packages/npm/([^"]+)"`)
+
+func TestPackagesArePaged(t *testing.T) {
+	w := newWorld(t)
+	w.seedPackages("widget", 120)
+	admin := w.adminBrowser()
+	names := func(path string) (list []string, page string) {
+		t.Helper()
+		code, body := w.page(admin, path)
+		if code != http.StatusOK {
+			t.Fatalf("%s: %d", path, code)
+		}
+		for _, m := range rowLinks.FindAllStringSubmatch(body, -1) {
+			list = append(list, m[1])
+		}
+		return list, body
+	}
+	seen := map[string]bool{}
+	for n, want := range []int{50, 50, 20} {
+		list, body := names(fmt.Sprintf("/packages?page=%d", n+1))
+		if len(list) != want {
+			t.Fatalf("page %d: %d rows", n+1, len(list))
+		}
+		for _, name := range list {
+			if seen[name] {
+				t.Fatalf("%s is on two pages", name)
+			}
+			seen[name] = true
+		}
+		if n == 0 && !strings.Contains(body, "Showing 1 to 50 of 120") {
+			t.Fatal("the page should say how much there is")
+		}
+	}
+	if len(seen) != 120 {
+		t.Fatalf("every package should be reachable, got %d", len(seen))
+	}
+
+	// A search keeps its terms from page to page, with the exact name first.
+	w.seedPackages("exact", 1)
+	w.seedPackages("exact-000-more", 60)
+	list, body := names("/packages?q=exact-000&eco=npm")
+	if len(list) != 50 || list[0] != "exact-000" {
+		t.Fatalf("exact name should lead: %v", list[:3])
+	}
+	if !strings.Contains(body, `href="/packages?eco=npm&amp;page=2&amp;q=exact-000"`) {
+		t.Fatal("the next page should keep the search")
+	}
+	// An existing package is never reported as unknown.
+	if _, body := names("/packages?q=widget-119&eco=npm"); strings.Contains(body, "Nobody has requested") {
+		t.Fatal("an existing package was reported as never requested")
+	}
+	// A name nobody has requested still goes to its page, on any page number.
+	if code, _ := w.page(admin, "/packages?q=not-here&eco=npm&page=3"); code != http.StatusSeeOther {
+		t.Fatalf("lookup: %d", code)
+	}
+}
+
+func (w *world) seedFlagged(name string, scanned int64, severity string) {
+	w.t.Helper()
+	body := `[{"rule":"encoded-blob","severity":"` + severity + `","path":"a.js"}]`
+	if _, err := w.s.db.Exec(`INSERT INTO inspections (eco, name, version, status, findings, new_findings, attempts, queued_at, scanned_at) VALUES ('npm',?,'1.0.0','done','[]',?,0,1,?)`, name, body, scanned); err != nil {
+		w.t.Fatal(err)
+	}
+}
+
+// The worst must never fall off the end, and nothing leaves the list just by getting old.
+func TestReviewPagingShowsTheWorstFirst(t *testing.T) {
+	w := newWorld(t)
+	now := clock.Unix()
+	for i := range 60 {
+		w.seedFlagged(fmt.Sprintf("noise-%02d", i), now-int64(i), "moderate")
+	}
+	ancient := now - int64(400*24*time.Hour/time.Second)
+	w.seedFlagged("old-high", ancient, "high")
+	w.seedFlagged("old-malicious", ancient, "moderate")
+	w.seedFlagged("old-benign", ancient+1, "high")
+	// A package can't reach the top by writing the words into its own text.
+	w.seedFlagged("forger", now-100, "moderate")
+	if _, err := w.s.db.Exec(`UPDATE inspections SET new_findings=? WHERE name='forger'`, `[{"rule":"encoded-blob","severity":"moderate","path":"a.js","snippet":"\"severity\":\"high\""}]`); err != nil {
+		t.Fatal(err)
+	}
+	for name, v := range map[string]string{"old-malicious": "malicious", "old-benign": "benign"} {
+		if _, err := w.s.db.Exec(`INSERT INTO assessments (eco, name, version, actor, verdict, confidence, reasoning, files, created_at) VALUES ('npm',?,'1.0.0','bot:x',?,'high','r','[]',1)`, name, v); err != nil {
+			t.Fatal(err)
+		}
+	}
+	items, err := w.s.reviewQueue(t.Context(), reviewPageSize, 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(items) != reviewPageSize || items[0].Name != "old-malicious" || items[1].Name != "old-high" {
+		t.Fatalf("first page: %s, %s (%d)", items[0].Name, items[1].Name, len(items))
+	}
+	if items[1].Name == "forger" || items[2].Name == "forger" {
+		t.Fatal("a package's text changed its rank")
+	}
+	last, err := w.s.reviewQueue(t.Context(), reviewPageSize, 60)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if last[len(last)-1].Name != "old-benign" {
+		t.Fatalf("an AI's benign opinion goes last, not off the list: %s", last[len(last)-1].Name)
+	}
+
+	admin := w.adminBrowser()
+	_, body := w.page(admin, "/review?page=2")
+	if !strings.Contains(body, "Showing 26 to 50 of 64") || !strings.Contains(body, `<span class="badge">64<span class="sr"> to review`) {
+		t.Fatal("the list and the sidebar should agree on the total")
+	}
+	// Settling an item returns to the same page.
+	_, _, resp := w.form(admin, "/review/mark", url.Values{"eco": {"npm"}, "name": {"noise-30"}, "version": {"1.0.0"}, "page": {"2"}})
+	if loc := resp.Header.Get("Location"); loc != "/review?page=2&notice=review-saved" {
+		t.Fatalf("redirect: %q", loc)
+	}
+}
+
+// AI triage works worst first too, and doesn't pay to review ancient history.
+func TestAITriageTakesTheWorstAndSkipsAncientHistory(t *testing.T) {
+	w := newWorld(t)
+	w.flagged("recent-noise")
+	if _, err := w.s.db.Exec(`UPDATE inspections SET new_findings='[{"rule":"encoded-blob","severity":"moderate","path":"a.js"}]' WHERE name='recent-noise' AND version='1.0.1'`); err != nil {
+		t.Fatal(err)
+	}
+	w.flagged("recent-high")
+	w.flagged("ancient")
+	if _, err := w.s.db.Exec(`UPDATE inspections SET scanned_at=? WHERE name='ancient'`, clock.Unix()-int64(aiTriageWindow/time.Second)-10); err != nil {
+		t.Fatal(err)
+	}
+	f := w.withAI(claudeSays("end_turn", aiVerdict("unsure", "low")))
+	w.s.cfg.AIDailyLimit = 1
+	if err := w.s.runAITriage(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	if v, _, _ := w.assessmentOf("recent-high"); v == "" || f.calls() != 1 {
+		t.Fatalf("the high finding should go first: %q, %d calls", v, f.calls())
+	}
+	w.s.cfg.AIDailyLimit = 50
+	if err := w.s.runAITriage(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	if v, _, _ := w.assessmentOf("ancient"); v != "" {
+		t.Fatal("turning AI triage on shouldn't review ancient history")
+	}
+	_, body := w.page(w.adminBrowser(), "/review")
+	if !strings.Contains(body, "ancient") {
+		t.Fatal("it still waits for a person")
+	}
+}
+
+func TestIncidentsRequestsAndTokensArePaged(t *testing.T) {
+	w := newWorld(t)
+	for i := range incidentsPageSize + 5 {
+		w.s.openIncident(t.Context(), "hash-changed", "npm", fmt.Sprintf("inc-%02d", i), "1.0.0", "x")
+	}
+	for i := range requestsPageSize + 5 {
+		status := "denied"
+		if i == 0 { // the oldest, and still the first thing on the page
+			status = "pending"
+		}
+		if _, err := w.s.db.Exec(`INSERT INTO requests (eco, name, version, reason, requester, created_at, status) VALUES ('npm',?,'1.0.0','r','dev@example.com',1,?)`, fmt.Sprintf("req-%02d", i), status); err != nil {
+			t.Fatal(err)
+		}
+	}
+	for i := range tokensPageSize + 5 {
+		if _, err := w.s.createToken(t.Context(), "dev@example.com", fmt.Sprintf("tok-%02d", i), tokenOptions{}, 0); err != nil {
+			t.Fatal(err)
+		}
+	}
+	admin := w.adminBrowser()
+	_, body := w.page(admin, "/incidents?page=2")
+	if !strings.Contains(body, fmt.Sprintf("Showing %d to %d of %d", incidentsPageSize+1, incidentsPageSize+5, incidentsPageSize+5)) {
+		t.Fatal("incidents should page")
+	}
+	_, body = w.page(admin, "/requests")
+	if !strings.Contains(body, "req-00") || !strings.Contains(body, "rel=\"next\"") {
+		t.Fatal("a waiting request must be on the first page, however old")
+	}
+	_, body = w.page(admin, "/tokens?page=2")
+	if !strings.Contains(body, "tok-00") {
+		t.Fatal("every token must be reachable, so it can be revoked")
+	}
+	// A token that's on a later page can still be revoked, and it returns to that page.
+	var id int64
+	if err := w.s.db.QueryRow(`SELECT id FROM tokens WHERE name='tok-00'`).Scan(&id); err != nil {
+		t.Fatal(err)
+	}
+	_, _, resp := w.form(admin, fmt.Sprintf("/tokens/%d/revoke", id), url.Values{"page": {"2"}})
+	if loc := resp.Header.Get("Location"); loc != "/tokens?page=2&notice=token-revoked" {
+		t.Fatalf("redirect: %q", loc)
+	}
+}
+
+// Held releases are far more common than refusals, and mustn't push one off the page.
+func TestBlockedListKeepsRefusalsPastTheCutOff(t *testing.T) {
+	w := newWorld(t)
+	w.s.logEvent(t.Context(), event{Actor: "dev", Eco: "npm", Name: "refused-old", Version: "1.0.0", Action: "refused", Rule: "malware", Detail: "x"})
+	for i := range maxBlockedRows + 5 {
+		w.s.logEvent(t.Context(), event{Actor: "dev", Eco: "npm", Name: fmt.Sprintf("held-%03d", i), Version: "1.0.0", Action: "held", Rule: "quarantine", Detail: "x"})
+	}
+	rows, err := w.s.loggedBlocks(t.Context(), clock.Unix()-3600)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(rows) != maxBlockedRows || rows[0].Name != "refused-old" {
+		t.Fatalf("got %d rows, first %q", len(rows), rows[0].Name)
 	}
 }

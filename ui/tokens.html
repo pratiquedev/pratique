@@ -38,11 +38,12 @@
         <td>{{if .Triage}}{{if .WhoPulled}}Triage, and who downloaded{{else}}Triage{{end}}{{else if .Publish}}<span class="tag">Read and publish</span>{{else}}Read{{end}}</td>
         <td class="nowrap muted">{{if .LastUsed.IsZero}}Never{{else}}<span title="{{absolute .LastUsed}}">{{ago .LastUsed}}</span>{{end}}</td>
         <td class="nowrap muted">{{if .ExpiresAt.IsZero}}Never{{else}}<span title="{{absolute .ExpiresAt}}">{{ago .ExpiresAt}}</span>{{end}}</td>
-        <td class="cell-actions"><form action="/tokens/{{.ID}}/revoke" method="post"><button type="submit" class="button button-small">Revoke<span class="sr"> {{.Name}}</span></button></form></td>
+        <td class="cell-actions"><form action="/tokens/{{.ID}}/revoke" method="post"><input type="hidden" name="page" value="{{$.Data.Pager.Page}}"><button type="submit" class="button button-small">Revoke<span class="sr"> {{.Name}}</span></button></form></td>
       </tr>
     {{end}}
     </tbody>
   </table></div>
+  {{template "pager" .Pager}}
   {{else}}
   <p class="empty panel">No tokens yet. Create one above to connect your tools.</p>
   {{end}}

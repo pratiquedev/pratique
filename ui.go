@@ -325,7 +325,60 @@ func (s *Server) serverError(w http.ResponseWriter, r *http.Request, err error) 
 }
 
 func noticeRedirect(w http.ResponseWriter, r *http.Request, path, notice string) {
-	http.Redirect(w, r, path+"?notice="+notice, http.StatusSeeOther)
+	sep := "?"
+	if strings.Contains(path, "?") {
+		sep = "&"
+	}
+	http.Redirect(w, r, path+sep+"notice="+notice, http.StatusSeeOther)
+}
+
+// pager is a page of a list that's short enough to count and to skip through. The audit log isn't,
+// so Activity pages by event ID instead.
+// ponytail: an item that moves while someone pages can show twice or be missed. Lists this size are
+// reviewed in one sitting, so that's a fair trade for numbered pages.
+type pager struct {
+	Page, Size, Total, First, Last int
+	PrevHref, NextHref             string
+}
+
+// newPager reads ?page and keeps the rest of the search. A page past the end shows the last one, which
+// is where someone lands after settling the final item on it.
+func newPager(r *http.Request, total, size int) pager {
+	p := pager{Size: size, Total: total, Page: 1}
+	last := max((total+size-1)/size, 1)
+	if n, err := strconv.Atoi(r.URL.Query().Get("page")); err == nil && n > 1 {
+		p.Page = min(n, last)
+	}
+	if total > 0 {
+		p.First = p.Offset() + 1
+		p.Last = min(p.Offset()+size, total)
+	}
+	link := func(page int) string {
+		v := r.URL.Query()
+		v.Del("notice")
+		v.Del("page")
+		if page > 1 {
+			v.Set("page", strconv.Itoa(page))
+		}
+		return activityLink(r.URL.Path, v)
+	}
+	if p.Page > 1 {
+		p.PrevHref = link(p.Page - 1)
+	}
+	if p.Page < last {
+		p.NextHref = link(p.Page + 1)
+	}
+	return p
+}
+
+func (p pager) Offset() int { return (p.Page - 1) * p.Size }
+
+// samePage is where a form on a paged list returns to.
+func samePage(r *http.Request, path string) string {
+	if n, err := strconv.Atoi(r.PostFormValue("page")); err == nil && n > 1 {
+		return path + "?page=" + strconv.Itoa(n)
+	}
+	return path
 }
 
 func (s *Server) recentEvents(ctx context.Context, where string, limit int, args ...any) ([]event, error) {
@@ -534,30 +587,53 @@ type seenPackage struct {
 	Blocked   int
 }
 
+const (
+	packagesPageSize  = 50
+	incidentsPageSize = 25
+	requestsPageSize  = 25
+	tokensPageSize    = 50
+)
+
 func (s *Server) uiPackages(w http.ResponseWriter, r *http.Request) {
 	q := strings.TrimSpace(r.URL.Query().Get("q"))
 	eco := r.URL.Query().Get("eco")
 	if ecoLabel(eco) == "" {
 		eco = "npm"
 	}
-	rows, err := s.db.QueryContext(r.Context(), `
-		WITH seen AS (
+	ctx := r.Context()
+	const seen = `WITH seen AS (
 		  SELECT eco, name, 0 AS private, fetched_at AS seen_at FROM meta WHERE eco<>'pypi-json'
 		  UNION ALL
-		  SELECT eco, name, 1, max(published_at) FROM private_files GROUP BY eco, name)
+		  SELECT eco, name, 1, max(published_at) FROM private_files GROUP BY eco, name)`
+	const matching = ` FROM seen WHERE ?='' OR lower(name) LIKE '%' || lower(?) || '%'`
+	var total int
+	if err := s.db.QueryRowContext(ctx, seen+` SELECT count(*)`+matching, q, q).Scan(&total); err != nil {
+		s.serverError(w, r, err)
+		return
+	}
+	lookupName := normalizeForEco(eco, q)
+	// Asked separately, because the exact match can be on any page of a search.
+	var exactMatches int
+	if err := s.db.QueryRowContext(ctx, seen+` SELECT count(*) FROM seen WHERE eco=? AND name=?`, eco, lookupName).Scan(&exactMatches); err != nil {
+		s.serverError(w, r, err)
+		return
+	}
+	exact := exactMatches > 0
+	page := newPager(r, total, packagesPageSize)
+	// The counts are only worked out for the page being shown. The exact name comes first in a search.
+	rows, err := s.db.QueryContext(ctx, seen+`, shown AS (
+		  SELECT eco, name, private, seen_at`+matching+`
+		  ORDER BY lower(name)=lower(?) DESC, seen_at DESC, eco, name LIMIT ? OFFSET ?)
 		SELECT eco, name, private, seen_at,
-		  (SELECT count(*) FROM events e WHERE e.eco=seen.eco AND e.name=seen.name AND e.action='cleared'),
-		  (SELECT count(*) FROM events e WHERE e.eco=seen.eco AND e.name=seen.name AND e.action IN ('held','refused'))
-		FROM seen WHERE ?='' OR lower(name) LIKE '%' || lower(?) || '%'
-		ORDER BY seen_at DESC LIMIT 200`, q, q)
+		  (SELECT count(*) FROM events e WHERE e.eco=shown.eco AND e.name=shown.name AND e.action='cleared'),
+		  (SELECT count(*) FROM events e WHERE e.eco=shown.eco AND e.name=shown.name AND e.action IN ('held','refused'))
+		FROM shown ORDER BY lower(name)=lower(?) DESC, seen_at DESC, eco, name`, q, q, q, page.Size, page.Offset(), q)
 	if err != nil {
 		s.serverError(w, r, err)
 		return
 	}
 	defer rows.Close()
 	var list []seenPackage
-	exact := false
-	lookupName := normalizeForEco(eco, q)
 	for rows.Next() {
 		var p seenPackage
 		var ts int64
@@ -566,8 +642,11 @@ func (s *Server) uiPackages(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		p.SeenAt = time.Unix(ts, 0)
-		exact = exact || (p.Eco == eco && p.Name == lookupName)
 		list = append(list, p)
+	}
+	if err := rows.Err(); err != nil {
+		s.serverError(w, r, err)
+		return
 	}
 	canLookup := q != "" && !exact && validName(eco, lookupName)
 	// A package nobody has requested yet is looked up upstream by its own page.
@@ -575,8 +654,8 @@ func (s *Server) uiPackages(w http.ResponseWriter, r *http.Request) {
 		http.Redirect(w, r, "/packages/"+eco+"/"+lookupName, http.StatusSeeOther)
 		return
 	}
-	data := map[string]any{"Q": q, "Eco": eco, "List": list, "CanLookup": canLookup, "LookupName": lookupName}
-	if q == "" {
+	data := map[string]any{"Q": q, "Eco": eco, "List": list, "CanLookup": canLookup, "LookupName": lookupName, "Pager": page}
+	if q == "" && page.Page == 1 {
 		rules, managed, err := s.packageQuarantines(r.Context())
 		if err != nil {
 			s.serverError(w, r, err)
@@ -809,7 +888,13 @@ func incidentTitle(kind string) string {
 
 func (s *Server) uiIncidents(w http.ResponseWriter, r *http.Request) {
 	ctx := r.Context()
-	rows, err := s.db.QueryContext(ctx, `SELECT id, ts, kind, eco, name, version, detail, coalesce(resolved_at,0) FROM incidents ORDER BY resolved_at IS NOT NULL, id DESC LIMIT 200`)
+	var total int
+	if err := s.db.QueryRowContext(ctx, `SELECT count(*) FROM incidents`).Scan(&total); err != nil {
+		s.serverError(w, r, err)
+		return
+	}
+	page := newPager(r, total, incidentsPageSize)
+	rows, err := s.db.QueryContext(ctx, `SELECT id, ts, kind, eco, name, version, detail, coalesce(resolved_at,0) FROM incidents ORDER BY resolved_at IS NOT NULL, id DESC LIMIT ? OFFSET ?`, page.Size, page.Offset())
 	if err != nil {
 		s.serverError(w, r, err)
 		return
@@ -854,7 +939,7 @@ func (s *Server) uiIncidents(w http.ResponseWriter, r *http.Request) {
 		}
 		pr.Close()
 	}
-	s.render(w, r, http.StatusOK, "incidents", "Incidents", map[string]any{"List": list})
+	s.render(w, r, http.StatusOK, "incidents", "Incidents", map[string]any{"List": list, "Pager": page})
 }
 
 func (s *Server) uiResolveIncident(w http.ResponseWriter, r *http.Request) {
@@ -868,7 +953,7 @@ func (s *Server) uiResolveIncident(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	s.logEvent(r.Context(), event{Actor: actorOf(r), IP: s.clientIP(r), Action: "override", Rule: "resolved", Detail: fmt.Sprintf("incident %d resolved", id)})
-	noticeRedirect(w, r, "/incidents", "incident-resolved")
+	noticeRedirect(w, r, samePage(r, "/incidents"), "incident-resolved")
 }
 
 // --- Exceptions
@@ -999,8 +1084,14 @@ type exceptionRequest struct {
 
 func (s *Server) uiRequests(w http.ResponseWriter, r *http.Request) {
 	ctx := r.Context()
+	var total int
+	if err := s.db.QueryRowContext(ctx, `SELECT count(*) FROM requests`).Scan(&total); err != nil {
+		s.serverError(w, r, err)
+		return
+	}
+	page := newPager(r, total, requestsPageSize)
 	rows, err := s.db.QueryContext(ctx, `SELECT id, eco, name, version, reason, requester, status, decided_by, note, created_at, coalesce(decided_at,0), coalesce(expires_at,0)
-		FROM requests ORDER BY status<>'pending', id DESC LIMIT 100`)
+		FROM requests ORDER BY status<>'pending', id DESC LIMIT ? OFFSET ?`, page.Size, page.Offset())
 	if err != nil {
 		s.serverError(w, r, err)
 		return
@@ -1050,7 +1141,7 @@ func (s *Server) uiRequests(w http.ResponseWriter, r *http.Request) {
 		}
 		pending = append(pending, e)
 	}
-	s.render(w, r, http.StatusOK, "requests", "Exception requests", map[string]any{"Pending": pending, "Decided": decided, "Expiries": expiryOptions})
+	s.render(w, r, http.StatusOK, "requests", "Exception requests", map[string]any{"Pending": pending, "Decided": decided, "Expiries": expiryOptions, "Pager": page})
 }
 
 // maxPendingRequests stops one account filling the review queue, the alerts and the urgent inspections.
@@ -1146,7 +1237,7 @@ func (s *Server) uiApproveRequest(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	s.logEvent(ctx, event{Actor: actorOf(r), IP: s.clientIP(r), Eco: eco, Name: name, Version: version, Action: "request", Rule: "approved", Detail: "requested by " + requester + ": " + reason})
-	noticeRedirect(w, r, "/requests", "request-approved")
+	noticeRedirect(w, r, samePage(r, "/requests"), "request-approved")
 }
 
 func (s *Server) uiDenyRequest(w http.ResponseWriter, r *http.Request) {
@@ -1173,7 +1264,7 @@ func (s *Server) uiDenyRequest(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	s.logEvent(ctx, event{Actor: actorOf(r), IP: s.clientIP(r), Eco: eco, Name: name, Version: version, Action: "request", Rule: "denied", Detail: "requested by " + requester + ". " + note})
-	noticeRedirect(w, r, "/requests", "request-denied")
+	noticeRedirect(w, r, samePage(r, "/requests"), "request-denied")
 }
 
 // --- Access tokens
@@ -1185,16 +1276,21 @@ type tokenRow struct {
 	CreatedAt, LastUsed, ExpiresAt  time.Time
 }
 
-func (s *Server) tokenList(ctx context.Context, p principal) ([]tokenRow, error) {
-	q := `SELECT id, name, owner, publish, bot, triage, who_pulled, created_at, coalesce(last_used,0), coalesce(expires_at,0) FROM tokens`
+func (s *Server) tokenList(ctx context.Context, r *http.Request, p principal) ([]tokenRow, pager, error) {
+	where := ""
 	args := []any{}
 	if !p.Admin {
-		q += ` WHERE owner=?`
+		where = ` WHERE owner=?`
 		args = append(args, p.Actor)
 	}
-	rows, err := s.db.QueryContext(ctx, q+` ORDER BY id DESC LIMIT 200`, args...)
+	var total int
+	if err := s.db.QueryRowContext(ctx, `SELECT count(*) FROM tokens`+where, args...).Scan(&total); err != nil {
+		return nil, pager{}, err
+	}
+	page := newPager(r, total, tokensPageSize)
+	rows, err := s.db.QueryContext(ctx, `SELECT id, name, owner, publish, bot, triage, who_pulled, created_at, coalesce(last_used,0), coalesce(expires_at,0) FROM tokens`+where+` ORDER BY id DESC LIMIT ? OFFSET ?`, append(args, page.Size, page.Offset())...)
 	if err != nil {
-		return nil, err
+		return nil, pager{}, err
 	}
 	defer rows.Close()
 	var out []tokenRow
@@ -1202,7 +1298,7 @@ func (s *Server) tokenList(ctx context.Context, p principal) ([]tokenRow, error)
 		var t tokenRow
 		var created, used, exp int64
 		if err := rows.Scan(&t.ID, &t.Name, &t.Owner, &t.Publish, &t.Bot, &t.Triage, &t.WhoPulled, &created, &used, &exp); err != nil {
-			return nil, err
+			return nil, pager{}, err
 		}
 		t.CreatedAt = time.Unix(created, 0)
 		if used > 0 {
@@ -1213,17 +1309,17 @@ func (s *Server) tokenList(ctx context.Context, p principal) ([]tokenRow, error)
 		}
 		out = append(out, t)
 	}
-	return out, rows.Err()
+	return out, page, rows.Err()
 }
 
 func (s *Server) renderTokens(w http.ResponseWriter, r *http.Request, created string) {
-	list, err := s.tokenList(r.Context(), principalOf(r))
+	list, page, err := s.tokenList(r.Context(), r, principalOf(r))
 	if err != nil {
 		s.serverError(w, r, err)
 		return
 	}
 	s.render(w, r, http.StatusOK, "tokens", "Access tokens", map[string]any{
-		"List": list, "Created": created, "Expiries": []struct {
+		"List": list, "Pager": page, "Created": created, "Expiries": []struct {
 			Days  int
 			Label string
 		}{{90, "90 days"}, {30, "30 days"}, {365, "1 year"}, {0, "No expiry"}},
@@ -1292,7 +1388,7 @@ func (s *Server) uiRevokeToken(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	s.logEvent(r.Context(), event{Actor: p.Actor, IP: s.clientIP(r), Action: "token", Rule: "revoked", Detail: fmt.Sprintf("revoked token %q", name)})
-	noticeRedirect(w, r, "/tokens", "token-revoked")
+	noticeRedirect(w, r, samePage(r, "/tokens"), "token-revoked")
 }
 
 // --- Settings

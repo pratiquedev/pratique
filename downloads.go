@@ -3,6 +3,7 @@ package main
 import (
 	"context"
 	"encoding/csv"
+	"fmt"
 	"log/slog"
 	"net/http"
 	"net/url"
@@ -212,13 +213,17 @@ func csvSafe(v string) string {
 func (s *Server) uiActivityCSV(w http.ResponseWriter, r *http.Request) {
 	where, args := parseActivitySearch(r).where(s.now())
 	const maxRows = 200000
-	events, err := s.recentEvents(r.Context(), where, maxRows, args...)
+	events, err := s.recentEvents(r.Context(), where, maxRows+1, args...)
 	if err != nil {
 		s.serverError(w, r, err)
 		return
 	}
 	w.Header().Set("Content-Type", "text/csv; charset=utf-8")
 	w.Header().Set("Content-Disposition", `attachment; filename="pratique-activity.csv"`)
+	stopped := len(events) > maxRows
+	if stopped {
+		events = events[:maxRows]
+	}
 	out := csv.NewWriter(w)
 	out.Write([]string{"time_utc", "who", "address", "registry", "package", "version", "file", "action", "rule", "detail"})
 	for _, e := range events {
@@ -226,6 +231,10 @@ func (s *Server) uiActivityCSV(w http.ResponseWriter, r *http.Request) {
 			e.TS.UTC().Format(time.RFC3339), csvSafe(e.Actor), e.IP, ecoLabel(e.Eco), csvSafe(e.Name), csvSafe(e.Version), csvSafe(e.File),
 			e.Action, csvSafe(e.Rule), csvSafe(e.Detail),
 		})
+	}
+	if stopped {
+		// An export that's missing rows has to say so. Narrow the search to get the rest.
+		out.Write([]string{"", "", "", "", "", "", "", "", "", fmt.Sprintf("Export stopped at the newest %d rows. Older matching events weren't included.", maxRows)})
 	}
 	out.Flush()
 }
@@ -242,6 +251,8 @@ type blockedRow struct {
 
 // maxBlockedPackages bounds this page's work, since each package's versions have to be evaluated.
 const maxBlockedPackages = 60
+const maxBlockedRows = 200 // refusals first, so that held releases can't push one off the page
+const maxActiveExceptions = 500
 
 type blockedLookup struct {
 	versions map[string]versionInfo
@@ -325,7 +336,7 @@ func (s *Server) currentlyBlocked(ctx context.Context, rows []blockedRow) ([]blo
 // activeExceptions lists every exception in force, from the UI and the config file.
 func (s *Server) activeExceptions(ctx context.Context) ([]override, error) {
 	rows, err := s.db.QueryContext(ctx, `SELECT eco, name, version, action, reason, actor, created_at, coalesce(expires_at, 0) FROM overrides
-		WHERE expires_at IS NULL OR expires_at>? ORDER BY created_at DESC LIMIT 500`, s.now().Unix())
+		WHERE expires_at IS NULL OR expires_at>? ORDER BY created_at DESC LIMIT ?`, s.now().Unix(), maxActiveExceptions+1)
 	if err != nil {
 		return nil, err
 	}
@@ -359,7 +370,7 @@ func (s *Server) loggedBlocks(ctx context.Context, since int64) ([]blockedRow, e
 		  (SELECT count(*) FROM events c WHERE c.eco=e.eco AND c.name=e.name AND c.version=e.version AND c.action IN ('held','refused') AND c.ts>?)
 		FROM events e WHERE e.id IN (
 		  SELECT max(id) FROM events WHERE action IN ('held','refused') AND ts>? AND name<>'' GROUP BY eco, name, version)
-		ORDER BY e.id DESC LIMIT 200`, since, since)
+		ORDER BY CASE WHEN e.action='refused' THEN 0 ELSE 1 END, e.id DESC LIMIT ?`, since, since, maxBlockedRows)
 	if err != nil {
 		return nil, err
 	}
@@ -387,6 +398,7 @@ func (s *Server) uiExceptions(w http.ResponseWriter, r *http.Request) {
 	// Describing dozens of packages shouldn't mean waiting on upstream for each one in turn. The hourly
 	// recheck keeps threat data current, and the proxy's own decisions always use fresh data.
 	current, truncated := s.currentlyBlocked(preferCached(ctx), logged)
+	truncated = truncated || len(logged) >= maxBlockedRows
 	var held, refused []blockedRow
 	for _, b := range current {
 		if b.Status == "held" {
@@ -400,6 +412,10 @@ func (s *Server) uiExceptions(w http.ResponseWriter, r *http.Request) {
 		s.serverError(w, r, err)
 		return
 	}
+	moreExceptions := len(active) > maxActiveExceptions
+	if moreExceptions {
+		active = active[:maxActiveExceptions]
+	}
 	var allows, blocks []override
 	for _, o := range active {
 		if o.Action == "allow" {
@@ -409,6 +425,6 @@ func (s *Server) uiExceptions(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 	s.render(w, r, http.StatusOK, "exceptions", "Blocked and allowed", map[string]any{
-		"Held": held, "Refused": refused, "Allows": allows, "Blocks": blocks, "Truncated": truncated, "Limit": maxBlockedPackages,
+		"Held": held, "Refused": refused, "Allows": allows, "Blocks": blocks, "MoreExceptions": moreExceptions, "ExceptionLimit": maxActiveExceptions, "Truncated": truncated, "Limit": maxBlockedPackages,
 	})
 }

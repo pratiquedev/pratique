@@ -65,6 +65,7 @@
   {{end}}
   </tbody>
 </table></div>
+{{template "pager" .Pager}}
 </section>
 {{else if .Q}}
 <p class="empty panel">No client has requested a package matching “{{.Q}}”.</p>

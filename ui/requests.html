@@ -21,11 +21,11 @@
       {{range .Assessments}}{{template "assessment" .}}{{end}}
       {{if $admin}}
       <div class="decide">
-        <form action="/requests/{{.ID}}/approve" method="post" class="inline-form">
+        <form action="/requests/{{.ID}}/approve" method="post" class="inline-form"><input type="hidden" name="page" value="{{$.Data.Pager.Page}}">
           <div class="field"><label for="exp-{{.ID}}">Allow for</label><select id="exp-{{.ID}}" name="expires_days">{{range $expiries}}<option value="{{.Days}}">{{.Label}}</option>{{end}}</select></div>
           <button type="submit" class="button button-primary">Approve</button>
         </form>
-        <form action="/requests/{{.ID}}/deny" method="post" class="inline-form">
+        <form action="/requests/{{.ID}}/deny" method="post" class="inline-form"><input type="hidden" name="page" value="{{$.Data.Pager.Page}}">
           <div class="field field-grow"><label for="note-{{.ID}}">Note for the requester (optional)</label><input id="note-{{.ID}}" name="note" maxlength="500"></div>
           <button type="submit" class="button">Deny</button>
         </form>
@@ -58,4 +58,5 @@
   </table></div>
 </section>
 {{end}}
+{{template "pager" .Pager}}
 {{end}}{{end}}

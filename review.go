@@ -1,7 +1,6 @@
 package main
 
 import (
-	"cmp"
 	"context"
 	"crypto/rand"
 	"encoding/json"
@@ -20,13 +19,14 @@ import (
 	"github.com/anthropics/anthropic-sdk-go/v2/shared/constant"
 )
 
-// The review queue is every recent release with new suspicious code, or that an AI raised concern
-// about, until a person marks it reviewed or decides on it. A release leaves on a person's say only:
+// The review queue is every release with new suspicious code, or that an AI raised concern about,
+// until a person marks it reviewed or decides on it. A release leaves on a person's say only:
 // an AI's "benign" doesn't clear it, in keeping with the rule at the top of mcp.go.
 
 const (
-	reviewWindow     = 30 * 24 * time.Hour
-	maxReviewItems   = 100
+	aiTriageWindow   = 30 * 24 * time.Hour // turning AI triage on doesn't pay to review ancient history
+	reviewPageSize   = 25
+	aiQueueLimit     = 100
 	aiTriageEvery    = 5 * time.Minute
 	aiTriageBatch    = 3 // model calls per run, so a burst of flags is spread out
 	aiCallTimeout    = 5 * time.Minute
@@ -36,15 +36,28 @@ const (
 	aiMaxFileEvident = 30000
 )
 
-// reviewWhere picks what's waiting for a person. Its parameters are the window's start and now.
-const reviewWhere = `i.status='done' AND i.scanned_at>?
+// reviewWhere picks what's waiting for a person, however long it has been waiting. Its one parameter
+// is the current time.
+// ponytail: scans the finished inspections on every page, for the sidebar's count. That's a few
+// milliseconds at hundreds of thousands of releases. Keep a count if it ever isn't.
+const reviewWhere = `i.status='done'
 	AND (i.new_findings<>'[]' OR EXISTS (SELECT 1 FROM assessments a WHERE a.eco=i.eco AND a.name=i.name AND a.version=i.version AND a.verdict IN ('suspicious','malicious')))
 	AND NOT EXISTS (SELECT 1 FROM reviews r WHERE r.eco=i.eco AND r.name=i.name AND r.version=i.version)
 	AND NOT EXISTS (SELECT 1 FROM overrides o WHERE o.eco=i.eco AND o.name=i.name AND o.version IN (i.version,'*') AND o.reason NOT LIKE '` + aiHoldPrefix + `%' AND (o.expires_at IS NULL OR o.expires_at>?))`
 
+// reviewOrder puts what most needs a person first: an AI's concern, then findings at their worst, and
+// last what an AI thought was fine. It's in the query so that paging can never cut off the worst.
+// Findings are stored as compact JSON, where a quote inside a package's text is always escaped, so a
+// package can't fake the severity match.
+const reviewOrder = `CASE
+	WHEN EXISTS (SELECT 1 FROM assessments a WHERE a.eco=i.eco AND a.name=i.name AND a.version=i.version AND a.verdict='malicious') THEN 0
+	WHEN EXISTS (SELECT 1 FROM assessments a WHERE a.eco=i.eco AND a.name=i.name AND a.version=i.version AND a.verdict='suspicious') THEN 1
+	WHEN EXISTS (SELECT 1 FROM assessments a WHERE a.eco=i.eco AND a.name=i.name AND a.version=i.version AND a.verdict='benign') THEN 4
+	WHEN i.new_findings LIKE '%"severity":"high"%' THEN 2
+	ELSE 3 END, i.scanned_at DESC, i.eco, i.name, i.version`
+
 func (s *Server) reviewArgs() []any {
-	now := s.now()
-	return []any{now.Add(-reviewWindow).Unix(), now.Unix()}
+	return []any{s.now().Unix()}
 }
 
 type reviewFinding struct {
@@ -60,35 +73,11 @@ type reviewItem struct {
 	Private            bool
 	AIWaiting          bool
 	DiffHref           string
-	rank               int
 }
 
-// reviewRank puts what most needs a person first: an AI's concern, then findings at their worst.
-func reviewRank(item *reviewItem) int {
-	for _, a := range item.Assessments {
-		switch a.Verdict {
-		case "malicious":
-			return 0
-		case "suspicious":
-			return 1
-		}
-	}
-	for _, a := range item.Assessments {
-		if a.Verdict == "benign" {
-			return 4
-		}
-	}
-	for _, f := range item.Findings {
-		if f.Severity == "high" {
-			return 2
-		}
-	}
-	return 3
-}
-
-func (s *Server) reviewQueue(ctx context.Context) ([]reviewItem, error) {
-	rows, err := s.db.QueryContext(ctx, `SELECT i.eco, i.name, i.version, i.scanned_at, i.new_findings FROM inspections i WHERE `+reviewWhere+` ORDER BY i.scanned_at DESC LIMIT ?`,
-		append(s.reviewArgs(), maxReviewItems)...)
+func (s *Server) reviewQueue(ctx context.Context, limit, offset int) ([]reviewItem, error) {
+	rows, err := s.db.QueryContext(ctx, `SELECT i.eco, i.name, i.version, i.scanned_at, i.new_findings FROM inspections i WHERE `+reviewWhere+` ORDER BY `+reviewOrder+` LIMIT ? OFFSET ?`,
+		append(s.reviewArgs(), limit, offset)...)
 	if err != nil {
 		return nil, err
 	}
@@ -124,12 +113,10 @@ func (s *Server) reviewQueue(ctx context.Context) ([]reviewItem, error) {
 			return nil, err
 		}
 		it.Assessments = assessments[it.Version]
-		it.AIWaiting = s.cfg.AITriage && !it.Private && !slices.ContainsFunc(it.Assessments, func(a assessment) bool { return a.Actor == aiActor })
+		it.AIWaiting = s.cfg.AITriage && !it.Private && s.now().Sub(it.Flagged) < aiTriageWindow && !slices.ContainsFunc(it.Assessments, func(a assessment) bool { return a.Actor == aiActor })
 		it.DiffHref = "/diff/" + it.Eco + "/" + it.Name + "?to=" + url.QueryEscape(it.Version)
-		it.rank = reviewRank(it)
 		slices.SortStableFunc(it.Findings, func(a, b reviewFinding) int { return severityRank[b.Severity] - severityRank[a.Severity] })
 	}
-	slices.SortStableFunc(items, func(a, b reviewItem) int { return cmp.Compare(a.rank, b.rank) })
 	return items, nil
 }
 
@@ -140,7 +127,13 @@ type reviewedItem struct {
 
 func (s *Server) uiReview(w http.ResponseWriter, r *http.Request) {
 	ctx := r.Context()
-	items, err := s.reviewQueue(ctx)
+	var total int
+	if err := s.db.QueryRowContext(ctx, `SELECT count(*) FROM inspections i WHERE `+reviewWhere, s.reviewArgs()...).Scan(&total); err != nil {
+		s.serverError(w, r, err)
+		return
+	}
+	page := newPager(r, total, reviewPageSize)
+	items, err := s.reviewQueue(ctx, page.Size, page.Offset())
 	if err != nil {
 		s.serverError(w, r, err)
 		return
@@ -173,7 +166,7 @@ func (s *Server) uiReview(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 	}
-	data := map[string]any{"Items": items, "Reviewed": reviewed, "AIOn": s.cfg.AITriage, "AIModel": s.cfg.AIModel, "AILimit": s.cfg.AIDailyLimit, "AIUsed": used}
+	data := map[string]any{"Items": items, "Pager": page, "Reviewed": reviewed, "AIOn": s.cfg.AITriage, "AIModel": s.cfg.AIModel, "AILimit": s.cfg.AIDailyLimit, "AIUsed": used}
 	if last := s.aiLastError.Load(); last != nil {
 		data["AIError"] = *last
 	}
@@ -208,7 +201,7 @@ func (s *Server) setReviewed(w http.ResponseWriter, r *http.Request, reviewed bo
 		return
 	}
 	s.logEvent(ctx, event{Actor: actorOf(r), IP: s.clientIP(r), Eco: eco, Name: name, Version: version, Action: "review", Rule: rule, Detail: titleCase(rule) + " by a person"})
-	noticeRedirect(w, r, "/review", notice)
+	noticeRedirect(w, r, samePage(r, "/review"), notice)
 }
 
 // --- AI triage, which only runs when it's turned on in the config.
@@ -267,9 +260,9 @@ func (s *Server) runAITriage(ctx context.Context) error {
 	if used >= s.cfg.AIDailyLimit {
 		return nil
 	}
-	rows, err := s.db.QueryContext(ctx, `SELECT i.eco, i.name, i.version FROM inspections i WHERE `+reviewWhere+`
+	rows, err := s.db.QueryContext(ctx, `SELECT i.eco, i.name, i.version FROM inspections i WHERE `+reviewWhere+` AND i.scanned_at>?
 		AND NOT EXISTS (SELECT 1 FROM assessments m WHERE m.eco=i.eco AND m.name=i.name AND m.version=i.version AND m.actor=?)
-		ORDER BY i.scanned_at DESC LIMIT ?`, append(s.reviewArgs(), aiActor, maxReviewItems)...)
+		ORDER BY `+reviewOrder+` LIMIT ?`, append(s.reviewArgs(), s.now().Add(-aiTriageWindow).Unix(), aiActor, aiQueueLimit)...)
 	if err != nil {
 		return err
 	}

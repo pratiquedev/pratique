@@ -233,6 +233,24 @@ func (s *Server) fetchMeta(ctx context.Context, eco, name string) ([]byte, error
 	done := s.metaFlight.DoChan(eco+"\x00"+name, func() (any, error) {
 		ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), metaRefreshTimeout)
 		defer cancel()
+		// A client that read the old row just as the last refresh finished gets that refresh's result.
+		var body []byte
+		var etag string
+		var fetched int64
+		err := s.db.QueryRowContext(ctx, `SELECT body, etag, fetched_at FROM meta WHERE eco=? AND name=?`, eco, name).Scan(&body, &etag, &fetched)
+		cached := err == nil
+		if err != nil && !errors.Is(err, sql.ErrNoRows) {
+			return nil, err
+		}
+		if cached {
+			ttl, err := s.metadataCache(ctx)
+			if err != nil {
+				return nil, err
+			}
+			if s.now().Sub(time.Unix(fetched, 0)) < ttl {
+				return body, nil
+			}
+		}
 		return s.refreshMeta(ctx, eco, name, body, etag, cached)
 	})
 	select {

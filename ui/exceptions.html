@@ -15,7 +15,8 @@
 </section>
 
 <p class="muted panel-note">These are versions someone has asked for in the last 30 days that are still blocked today. A blocked old version isn't listed when clients get a newer one anyway, so check a package's page to see all its versions.</p>
-{{if .Truncated}}<p class="callout">This covers the {{.Limit}} most recently blocked packages.</p>{{end}}
+{{if .Truncated}}<p class="callout">There's more than fits here. This covers up to {{.Limit}} packages, refused versions first and then the most recent. Find anything else under Activity or Packages.</p>{{end}}
+{{if .MoreExceptions}}<p class="callout">Only the newest {{.ExceptionLimit}} exceptions are listed. Find the rest on each package's page.</p>{{end}}
 
 <section class="section">
   <div class="section-head"><h2>Refused now</h2></div>
