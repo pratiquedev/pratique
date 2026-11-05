@@ -13,16 +13,16 @@
   {{range .Feeds}}
     <tr>
       <td class="cell-pkg"><strong>{{.Name}}</strong><div class="muted small code">{{.Source}}</div></td>
-      <td>{{.Type}}</td>
-      <td class="cell-why">{{.Covers}}{{if .HasEntries}}<div class="muted small">{{plural .Entries "package"}} listed</div>{{end}}{{with .Note}}<div class="muted small">{{.}}</div>{{end}}</td>
-      <td class="nowrap">
+      <td data-label="Type">{{.Type}}</td>
+      <td class="cell-why" data-label="Covers">{{.Covers}}{{if .HasEntries}}<div class="muted small">{{plural .Entries "package"}} listed</div>{{end}}{{with .Note}}<div class="muted small">{{.}}</div>{{end}}</td>
+      <td class="nowrap" data-label="Status">
         {{if not .Enabled}}<span class="pill pill-neutral"><span class="dot" aria-hidden="true"></span>Off</span>
         {{else if .Error}}<span class="pill pill-refused"><span class="dot" aria-hidden="true"></span>Failing</span>
         {{else if .LastOK.IsZero}}<span class="pill pill-neutral"><span class="dot" aria-hidden="true"></span>Waiting</span>
         {{else}}<span class="pill pill-cleared"><span class="dot" aria-hidden="true"></span>Working</span>{{end}}
         {{with .Error}}<div class="muted small">{{.}}. Using the last good copy.</div>{{end}}
       </td>
-      <td class="nowrap muted">{{if .LastOK.IsZero}}Not yet{{else}}<span title="{{absolute .LastOK}}">{{ago .LastOK}}</span>{{end}}</td>
+      <td class="nowrap muted" data-label="Last update">{{if .LastOK.IsZero}}Not yet{{else}}<span title="{{absolute .LastOK}}">{{ago .LastOK}}</span>{{end}}</td>
     </tr>
   {{end}}
   </tbody>

@@ -22,9 +22,9 @@
     {{range .Uses}}
       <tr>
         <td class="cell-pkg"><a href="/projects/{{.ProjectID}}">{{.Project}}</a></td>
-        <td class="cell-pkg"><a class="code" href="{{pkgpath .Eco .Name}}">{{.Name}}</a> <span class="muted small">{{ecoLabel .Eco}}</span></td>
-        <td class="code nowrap">{{.Version}}</td>
-        <td class="nowrap muted"><span title="{{absolute .Updated}}">{{ago .Updated}}</span></td>
+        <td class="cell-pkg" data-label="Package"><a class="code" href="{{pkgpath .Eco .Name}}">{{.Name}}</a> <span class="muted small">{{ecoLabel .Eco}}</span></td>
+        <td class="code nowrap" data-label="Version">{{.Version}}</td>
+        <td class="nowrap muted" data-label="Lockfile reported"><span title="{{absolute .Updated}}">{{ago .Updated}}</span></td>
       </tr>
     {{end}}
     </tbody>
@@ -44,10 +44,10 @@
     {{range .List}}
       <tr>
         <td class="cell-pkg"><a href="/projects/{{.ID}}">{{.Name}}</a></td>
-        <td class="nowrap">{{if .Affected}}<span class="pill pill-refused"><span class="dot" aria-hidden="true"></span>{{plural .Affected "package"}} reported as malware</span>{{else if .Stale}}<span class="pill pill-held"><span class="dot" aria-hidden="true"></span>Out of date</span>{{else}}<span class="pill pill-cleared"><span class="dot" aria-hidden="true"></span>Nothing reported</span>{{end}}</td>
-        <td class="num">{{.Packages}}</td>
-        <td class="nowrap muted"><span title="{{absolute .Updated}}">{{ago .Updated}}</span></td>
-        <td class="cell-who">{{.By}}</td>
+        <td class="nowrap" data-label="Status">{{if .Affected}}<span class="pill pill-refused"><span class="dot" aria-hidden="true"></span>{{plural .Affected "package"}} reported as malware</span>{{else if .Stale}}<span class="pill pill-held"><span class="dot" aria-hidden="true"></span>Out of date</span>{{else}}<span class="pill pill-cleared"><span class="dot" aria-hidden="true"></span>Nothing reported</span>{{end}}</td>
+        <td class="num" data-label="Packages">{{.Packages}}</td>
+        <td class="nowrap muted" data-label="Lockfile reported"><span title="{{absolute .Updated}}">{{ago .Updated}}</span></td>
+        <td class="cell-who" data-label="By">{{.By}}</td>
       </tr>
     {{end}}
     </tbody>

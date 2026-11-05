@@ -30,10 +30,10 @@
   {{range .Rows}}
     <tr>
       <td class="cell-pkg"><a class="code" href="{{pkgpath .Eco .Name}}">{{.Name}}</a> <span class="code muted">{{.Version}}</span><div class="muted small">{{ecoLabel .Eco}}</div></td>
-      <td class="cell-why">{{.Reason}}</td>
-      <td class="num">{{.Downloads}}</td>
-      <td class="cell-who">{{join .Actors ", "}}</td>
-      <td class="nowrap muted" title="{{absolute .Last}}">{{ago .Last}}</td>
+      <td class="cell-why" data-label="Why">{{.Reason}}</td>
+      <td class="num" data-label="Downloads">{{.Downloads}}</td>
+      <td class="cell-who" data-label="Who">{{join .Actors ", "}}</td>
+      <td class="nowrap muted" title="{{absolute .Last}}" data-label="Last pulled">{{ago .Last}}</td>
     </tr>
   {{end}}
   </tbody>

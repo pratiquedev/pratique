@@ -23,8 +23,32 @@
 
 <section class="panel section">
   <div class="panel-head"><h2>Rules</h2></div>
-  <div class="setting-rows">
-  {{range .Rules}}
+  {{if .Changed}}<div class="setting-rows">{{range .Changed}}{{template "team-rule" (teamRow . $locked)}}{{end}}</div>
+  {{else}}<p class="muted">This team follows every rule on the <a href="/settings">Settings</a> page. Open the list below to change one.</p>{{end}}
+  <details class="disclosure team-more" {{if not .Changed}}open{{end}}>
+    <summary>{{if .Changed}}{{plural (len .Unchanged) "more rule"}}, the same as everyone{{else}}All {{len .Unchanged}} rules{{end}}</summary>
+    <div class="setting-rows">{{range .Unchanged}}{{template "team-rule" (teamRow . $locked)}}{{end}}</div>
+  </details>
+  {{if not $locked}}<div class="form-footer"><button type="submit" class="button button-primary">Save {{$t.Name}}</button></div>{{end}}
+</section>
+</form>
+
+<section class="panel section">
+  <div class="panel-head"><h2>Tokens</h2>{{if $admin}}<a class="small" href="/tokens">Manage tokens</a>{{end}}</div>
+  {{if .Tokens}}<ul class="rows rows-tight">{{range .Tokens}}<li><span>{{.}}</span></li>{{end}}</ul>
+  {{else}}<p class="muted">No tokens yet, so this team has no effect. Choose it when creating a token, or move one under <a href="/tokens">Access tokens</a>.</p>{{end}}
+</section>
+
+{{if and $admin (not $t.Managed)}}
+<details class="disclosure section">
+  <summary>Delete this team</summary>
+  <p class="muted small">Its tokens go back to the policy everyone else follows, which applies to their next request.</p>
+  <form action="/teams/{{$t.Name}}/delete" method="post"><button type="submit" class="button">Delete {{$t.Name}}</button></form>
+</details>
+{{end}}
+{{end}}{{end}}
+
+{{define "team-rule"}}{{$locked := .Locked}}{{with .Row}}
     <div class="setting-row">
       <div class="setting-name">
         <strong>{{.Label}}</strong>{{if .Locked}} <span class="tag">In code</span>{{end}}
@@ -44,23 +68,4 @@
           {{$mode := .TeamMode}}{{range .ModeList}}<option value="{{.}}" {{if eq . $mode}}selected{{end}}>{{title .}}</option>{{end}}
         </select></div>
     </div>
-  {{end}}
-  </div>
-  {{if not $locked}}<div class="form-footer"><button type="submit" class="button button-primary">Save {{$t.Name}}</button></div>{{end}}
-</section>
-</form>
-
-<section class="panel section">
-  <div class="panel-head"><h2>Tokens</h2>{{if $admin}}<a class="small" href="/tokens">Manage tokens</a>{{end}}</div>
-  {{if .Tokens}}<ul class="rows rows-tight">{{range .Tokens}}<li><span>{{.}}</span></li>{{end}}</ul>
-  {{else}}<p class="muted">No tokens yet, so this team has no effect. Choose it when creating a token, or move one under <a href="/tokens">Access tokens</a>.</p>{{end}}
-</section>
-
-{{if and $admin (not $t.Managed)}}
-<details class="disclosure section">
-  <summary>Delete this team</summary>
-  <p class="muted small">Its tokens go back to the policy everyone else follows, which applies to their next request.</p>
-  <form action="/teams/{{$t.Name}}/delete" method="post"><button type="submit" class="button">Delete {{$t.Name}}</button></form>
-</details>
-{{end}}
 {{end}}{{end}}

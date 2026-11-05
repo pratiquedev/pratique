@@ -253,6 +253,14 @@ func (s *Server) uiTeam(w http.ResponseWriter, r *http.Request) {
 		}
 		rows = append(rows, row)
 	}
+	var changed, unchanged []teamRuleRow
+	for _, row := range rows {
+		if row.Inherit {
+			unchanged = append(unchanged, row)
+		} else {
+			changed = append(changed, row)
+		}
+	}
 	tokens, err := s.teamTokens(ctx, t.Name)
 	if err != nil {
 		s.serverError(w, r, err)
@@ -265,7 +273,7 @@ func (s *Server) uiTeam(w http.ResponseWriter, r *http.Request) {
 		value, hours = windowInputs(s.cfg.Quarantine)
 	}
 	s.render(w, r, http.StatusOK, "team", t.Name, map[string]any{
-		"Team": t, "Rules": rows, "Tokens": tokens, "CustomQuarantine": custom, "QuarantineValue": value, "QuarantineHours": hours,
+		"Team": t, "Changed": changed, "Unchanged": unchanged, "Tokens": tokens, "CustomQuarantine": custom, "QuarantineValue": value, "QuarantineHours": hours,
 		"Default": s.cfg.Quarantine, "QuarantineLocked": s.managedQuarantine("npm", "") || s.managedQuarantine("pypi", "") || s.managedQuarantine("composer", ""),
 	})
 }

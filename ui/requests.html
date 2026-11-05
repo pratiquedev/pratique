@@ -16,7 +16,7 @@
         <span class="muted small nowrap" title="{{absolute .CreatedAt}}">{{ago .CreatedAt}}</span>
       </div>
       <p class="card-body">{{.Reason}}</p>
-      <p class="muted small">Requested by {{.Requester}}. <a href="/diff/{{.Eco}}/{{.Name}}?to={{.Version}}">See what this release changes</a></p>
+      <p class="muted small">Requested by {{.Requester}}. <a href="{{pkgpath .Eco .Name}}">Open the package</a> to see its warnings and threat reports. Pratique never downloads a release that isn't cleared, so its code can't be compared until someone allows it.</p>
       {{with .MalwareWarning}}<p class="form-error">{{.}}</p>{{end}}
       {{range .Assessments}}{{template "assessment" .}}{{end}}
       {{if $admin}}
@@ -48,10 +48,10 @@
     {{range .Decided}}
       <tr>
         <td class="nowrap">{{if eq .Status "approved"}}<span class="pill pill-cleared"><span class="dot" aria-hidden="true"></span>Approved</span>{{else}}<span class="pill pill-neutral"><span class="dot" aria-hidden="true"></span>Denied</span>{{end}}</td>
-        <td class="cell-pkg"><a class="code" href="{{pkgpath .Eco .Name}}">{{.Name}}</a> <span class="code muted">{{.Version}}</span></td>
-        <td class="cell-why">{{.Reason}}{{with .Note}}<div class="muted small">Note: {{.}}</div>{{end}}</td>
-        <td class="cell-who">{{.Requester}}</td>
-        <td class="cell-who">{{.DecidedBy}}<div class="muted small" title="{{absolute .DecidedAt}}">{{ago .DecidedAt}}{{if not .ExpiresAt.IsZero}}, expires {{ago .ExpiresAt}}{{end}}</div></td>
+        <td class="cell-pkg" data-label="Package"><a class="code" href="{{pkgpath .Eco .Name}}">{{.Name}}</a> <span class="code muted">{{.Version}}</span></td>
+        <td class="cell-why" data-label="Reason">{{.Reason}}{{with .Note}}<div class="muted small">Note: {{.}}</div>{{end}}</td>
+        <td class="cell-who" data-label="Requested by">{{.Requester}}</td>
+        <td class="cell-who" data-label="Decided">{{.DecidedBy}}<div class="muted small" title="{{absolute .DecidedAt}}">{{ago .DecidedAt}}{{if not .ExpiresAt.IsZero}}, expires {{ago .ExpiresAt}}{{end}}</div></td>
       </tr>
     {{end}}
     </tbody>

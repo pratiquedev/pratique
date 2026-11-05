@@ -39,6 +39,7 @@ func newUI() (*uiT, error) {
 		"plural":     plural,
 		"pkgpath":    func(eco, name string) string { return "/packages/" + eco + "/" + name },
 		"ruleRow":    func(r rule, admin bool) map[string]any { return map[string]any{"Rule": r, "Admin": admin} },
+		"teamRow":    func(r teamRuleRow, locked bool) map[string]any { return map[string]any{"Row": r, "Locked": locked} },
 		"ecoLabel":   ecoLabel,
 		"join":       strings.Join,
 		"bytes":      humanBytes,
@@ -1606,13 +1607,24 @@ func (s *Server) uiSettings(w http.ResponseWriter, r *http.Request) {
 		s.serverError(w, r, err)
 		return
 	}
-	ruleList := make([]rule, 0, len(ruleDefs))
 	var quarantineRules []rule
+	type ruleGroup struct {
+		Name  string
+		Rules []rule
+	}
+	var ruleGroups []ruleGroup
+	for _, g := range ruleGroupOrder {
+		group := ruleGroup{Name: g}
+		for _, d := range ruleDefs {
+			if !d.Quarantine && d.Group == g {
+				group.Rules = append(group.Rules, rules[d.Code])
+			}
+		}
+		ruleGroups = append(ruleGroups, group)
+	}
 	for _, d := range ruleDefs {
 		if d.Quarantine {
 			quarantineRules = append(quarantineRules, rules[d.Code])
-		} else {
-			ruleList = append(ruleList, rules[d.Code])
 		}
 	}
 	var feedAt int64
@@ -1639,7 +1651,7 @@ func (s *Server) uiSettings(w http.ResponseWriter, r *http.Request) {
 	}
 	s.render(w, r, http.StatusOK, "settings", "Settings", map[string]any{
 		"CacheValue": cacheValue, "CacheUnit": cacheUnit, "CacheManaged": s.cfg.Managed != nil && s.cfg.Managed.MetadataCache > 0,
-		"Rules": ruleList, "QuarantineRules": quarantineRules, "FeedAt": feedTime, "ConfigFile": configFile,
+		"RuleGroups": ruleGroups, "QuarantineRules": quarantineRules, "FeedAt": feedTime, "ConfigFile": configFile,
 		"Registries": regs, "Default": s.cfg.Quarantine,
 		"Reserved": s.cfg.Reserved, "SSO": s.cfg.OIDCIssuer != "", "Issuer": s.cfg.OIDCIssuer,
 		"AuditSigned": s.cfg.AuditKey != nil, "Database": databaseLabel(s.db), "Storage": storageLabel(s.store),

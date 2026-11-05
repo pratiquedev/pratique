@@ -35,11 +35,11 @@
     {{range .List}}
       <tr>
         <td>{{.Name}}{{if .Triage}} <span class="tag">AI agent</span>{{else if .Bot}} <span class="tag">Bot</span>{{end}}</td>
-        <td class="cell-who">{{.Owner}}</td>
-        <td>{{if .Triage}}{{if .WhoPulled}}Triage, and who downloaded{{else}}Triage{{end}}{{else if .Publish}}<span class="tag">Read and publish</span>{{else}}Read{{end}}</td>
-        {{if $.Data.Teams}}<td class="nowrap">{{if $admin}}{{if not .Triage}}{{$tok := .}}<form action="/tokens/{{.ID}}/team" method="post" class="row-form"><input type="hidden" name="page" value="{{$.Data.Pager.Page}}"><label class="sr" for="team-{{.ID}}">Team for {{.Name}}</label><select id="team-{{.ID}}" name="team"><option value="" {{if eq $tok.Team ""}}selected{{end}}>Default policy</option>{{range $.Data.Teams}}<option value="{{.Name}}" {{if eq .Name $tok.Team}}selected{{end}}>{{.Name}}</option>{{end}}</select><button type="submit" class="button button-small">Move<span class="sr"> {{.Name}}</span></button></form>{{end}}{{else if .Team}}{{.Team}}{{else}}<span class="muted">Default policy</span>{{end}}</td>{{end}}
-        <td class="nowrap muted">{{if .LastUsed.IsZero}}Never{{else}}<span title="{{absolute .LastUsed}}">{{ago .LastUsed}}</span>{{end}}</td>
-        <td class="nowrap muted">{{if .ExpiresAt.IsZero}}Never{{else}}<span title="{{absolute .ExpiresAt}}">{{ago .ExpiresAt}}</span>{{end}}</td>
+        <td class="cell-who" data-label="Owner">{{.Owner}}</td>
+        <td data-label="Access">{{if .Triage}}{{if .WhoPulled}}Triage, and who downloaded{{else}}Triage{{end}}{{else if .Publish}}<span class="tag">Read and publish</span>{{else}}Read{{end}}</td>
+        {{if $.Data.Teams}}<td class="nowrap" data-label="Team">{{if $admin}}{{if not .Triage}}{{$tok := .}}<form action="/tokens/{{.ID}}/team" method="post" class="row-form"><input type="hidden" name="page" value="{{$.Data.Pager.Page}}"><label class="sr" for="team-{{.ID}}">Team for {{.Name}}</label><select id="team-{{.ID}}" name="team"><option value="" {{if eq $tok.Team ""}}selected{{end}}>Default policy</option>{{range $.Data.Teams}}<option value="{{.Name}}" {{if eq .Name $tok.Team}}selected{{end}}>{{.Name}}</option>{{end}}</select><button type="submit" class="button button-small">Move<span class="sr"> {{.Name}}</span></button></form>{{end}}{{else if .Team}}{{.Team}}{{else}}<span class="muted">Default policy</span>{{end}}</td>{{end}}
+        <td class="nowrap muted" data-label="Last used">{{if .LastUsed.IsZero}}Never{{else}}<span title="{{absolute .LastUsed}}">{{ago .LastUsed}}</span>{{end}}</td>
+        <td class="nowrap muted" data-label="Expires">{{if .ExpiresAt.IsZero}}Never{{else}}<span title="{{absolute .ExpiresAt}}">{{ago .ExpiresAt}}</span>{{end}}</td>
         <td class="cell-actions"><form action="/tokens/{{.ID}}/revoke" method="post"><input type="hidden" name="page" value="{{$.Data.Pager.Page}}"><button type="submit" class="button button-small">Revoke<span class="sr"> {{.Name}}</span></button></form></td>
       </tr>
     {{end}}

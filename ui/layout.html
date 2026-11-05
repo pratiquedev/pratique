@@ -18,10 +18,11 @@
     <a href="/activity" {{if eq .Nav "activity"}}aria-current="page"{{end}}>{{template "icon" "list"}}Activity</a>
     <a href="/exceptions" {{if eq .Nav "exceptions"}}aria-current="page"{{end}}>{{template "icon" "inbox"}}Blocked and allowed{{if .PendingRequests}}<span class="badge">{{.PendingRequests}}<span class="sr"> requests pending</span></span>{{end}}</a>
     <a href="/incidents" {{if eq .Nav "incidents"}}aria-current="page"{{end}}>{{template "icon" "alert"}}Incidents{{if .OpenIncidents}}<span class="badge badge-alert">{{.OpenIncidents}}<span class="sr"> open</span></span>{{end}}</a>
-    <span class="nav-gap"></span>
+    <div class="nav-label">Policy</div>
     <a href="/teams" {{if eq .Nav "teams"}}aria-current="page"{{end}}>{{template "icon" "users"}}Teams</a>
     {{if .User.Admin}}<a href="/reports" {{if eq .Nav "reports"}}aria-current="page"{{end}}>{{template "icon" "file"}}Reports</a>{{end}}
     <a href="/feeds" {{if eq .Nav "feeds"}}aria-current="page"{{end}}>{{template "icon" "radar"}}Threat feeds</a>
+    <div class="nav-label">Set up</div>
     <a href="/tokens" {{if eq .Nav "tokens"}}aria-current="page"{{end}}>{{template "icon" "key"}}Access tokens</a>
     <a href="/connect" {{if eq .Nav "connect"}}aria-current="page"{{end}}>{{template "icon" "plug"}}Connect</a>
     <a href="/settings" {{if eq .Nav "settings"}}aria-current="page"{{end}}>{{template "icon" "sliders"}}Settings</a>
@@ -69,10 +70,10 @@
   {{range .}}
     <tr>
       <td class="nowrap"><span class="pill pill-{{eventClass .Action}}"><span class="dot" aria-hidden="true"></span>{{eventLabel .}}</span></td>
-      <td class="cell-pkg">{{if .Name}}<a class="code" href="{{pkgpath .Eco .Name}}">{{.Name}}</a>{{if .Version}} <span class="code muted">{{.Version}}</span>{{end}}<div class="muted small">{{ecoLabel .Eco}}</div>{{else}}<span class="muted">System</span>{{end}}</td>
-      <td class="cell-why">{{if eq .Action "cleared"}}<span title="{{.Detail}}">Hash verified</span>{{else}}{{.Detail}}{{end}}</td>
-      <td class="cell-who">{{.Actor}}{{if .IP}}<div class="muted small code">{{.IP}}</div>{{end}}</td>
-      <td class="nowrap muted" title="{{absolute .TS}}">{{ago .TS}}</td>
+      <td class="cell-pkg" data-label="Package">{{if .Name}}<a class="code" href="{{pkgpath .Eco .Name}}">{{.Name}}</a>{{if .Version}} <span class="code muted">{{.Version}}</span>{{end}}<div class="muted small">{{ecoLabel .Eco}}</div>{{else}}<span class="muted">System</span>{{end}}</td>
+      <td class="cell-why" data-label="Reason">{{if eq .Action "cleared"}}<span title="{{.Detail}}">Hash verified</span>{{else}}{{.Detail}}{{end}}</td>
+      <td class="cell-who" data-label="Who">{{.Actor}}{{if .IP}}<div class="muted small code">{{.IP}}</div>{{end}}</td>
+      <td class="nowrap muted" title="{{absolute .TS}}" data-label="When">{{ago .TS}}</td>
     </tr>
   {{end}}
   </tbody>

@@ -4,15 +4,6 @@
 </header>
 {{template "exception-tabs" "overview"}}
 
-<section class="panel">
-  <h2>How decisions work</h2>
-  <dl class="decision-key">
-    <div><dt><span class="pill pill-held"><span class="dot" aria-hidden="true"></span>Held</span></dt><dd>Too new. It clears on its own when quarantine ends, unless it's reported first.</dd></div>
-    <div><dt><span class="pill pill-refused"><span class="dot" aria-hidden="true"></span>Refused</span></dt><dd>Stays out until something changes, such as known malware, a rule set to block, or a manual block.</dd></div>
-    <div><dt><span class="pill pill-cleared"><span class="dot" aria-hidden="true"></span>Exception</span></dt><dd>A person's decision that overrides the above. An allow can expire, and a block lasts until it's removed.</dd></div>
-  </dl>
-  <p class="muted small">Need a version that's held or refused? Open it below, check what changed, and choose <strong>Request exception</strong>. Admins can allow it directly.</p>
-</section>
 
 <p class="muted panel-note">These are versions someone has asked for in the last 30 days that are still blocked today. A blocked old version isn't listed when clients get a newer one anyway, so check a package's page to see all its versions.</p>
 {{if .Truncated}}<p class="callout">There's more than fits here. This covers up to {{.Limit}} packages, refused versions first and then the most recent. Find anything else under Activity or Packages.</p>{{end}}
@@ -36,7 +27,7 @@
       {{if $admin}}
       <form action="/overrides/renew" method="post" class="inline-form">
         <input type="hidden" name="eco" value="{{.Eco}}"><input type="hidden" name="name" value="{{.Name}}"><input type="hidden" name="version" value="{{.Version}}">
-        <div class="field"><label for="renew-{{.Name}}-{{.Version}}">Renew for</label><select id="renew-{{.Name}}-{{.Version}}" name="expires_days">{{range $expiries}}<option value="{{.Days}}">{{.Label}}</option>{{end}}</select></div>
+        <div class="field"><label for="renew-{{.Name}}-{{.Version}}">Renew for</label><select id="renew-{{.Name}}-{{.Version}}" name="expires_days">{{range $expiries}}<option value="{{.Days}}" {{if eq .Days 30}}selected{{end}}>{{.Label}}</option>{{end}}</select></div>
         <div class="field field-grow"><label for="owner-{{.Name}}-{{.Version}}">Owner</label><input id="owner-{{.Name}}-{{.Version}}" name="owner" maxlength="200" value="{{if .Owner}}{{.Owner}}{{else}}{{.Actor}}{{end}}"></div>
         <button type="submit" class="button">Renew<span class="sr"> {{.Name}} {{.Version}}</span></button>
       </form>
@@ -67,6 +58,15 @@
   <div class="section-head"><h2>Blocked by a person or an AI</h2></div>
   {{if .Blocks}}{{template "exception-table" .Blocks}}{{else}}<p class="empty panel">Nobody has blocked a package this way. To do that, open the package and choose <strong>Set exception</strong>.</p>{{end}}
 </section>
+<details class="panel decision-panel section">
+  <summary>How decisions work</summary>
+  <dl class="decision-key">
+    <div><dt><span class="pill pill-held"><span class="dot" aria-hidden="true"></span>Held</span></dt><dd>Too new. It clears on its own when quarantine ends, unless it's reported first.</dd></div>
+    <div><dt><span class="pill pill-refused"><span class="dot" aria-hidden="true"></span>Refused</span></dt><dd>Stays out until something changes, such as known malware, a rule set to block, or a manual block.</dd></div>
+    <div><dt><span class="pill pill-cleared"><span class="dot" aria-hidden="true"></span>Exception</span></dt><dd>A person's decision that overrides the above. An allow can expire, and a block lasts until it's removed.</dd></div>
+  </dl>
+  <p class="muted small">Need a version that's held or refused? Open it below, check what changed, and choose <strong>Request exception</strong>. Admins can allow it directly.</p>
+</details>
 {{end}}{{end}}
 
 {{define "blocked-table"}}
@@ -76,11 +76,11 @@
   {{range .}}
     <tr>
       <td class="cell-pkg"><a class="code" href="{{pkgpath .Eco .Name}}">{{.Name}}</a> <span class="code muted">{{.Version}}</span><div class="muted small">{{ecoLabel .Eco}}</div></td>
-      <td class="cell-why">{{title .Detail}}</td>
-      <td class="nowrap">{{if .Instead}}<span class="code">{{.Instead}}</span>{{else}}<span class="muted">Nothing</span>{{end}}</td>
-      <td class="cell-who">{{.LastActor}}</td>
-      <td class="nowrap muted" title="{{absolute .Last}}">{{ago .Last}}</td>
-      <td class="cell-actions"><a class="row-link" href="{{pkgpath .Eco .Name}}">Open package<span class="sr"> {{.Name}}</span></a><a class="row-link" href="/diff/{{.Eco}}/{{.Name}}?to={{.Version}}">See changes<span class="sr"> in {{.Version}}</span></a></td>
+      <td class="cell-why" data-label="Why">{{title .Detail}}</td>
+      <td class="nowrap" data-label="Clients get instead">{{if .Instead}}<span class="code">{{.Instead}}</span>{{else}}<span class="muted">Nothing</span>{{end}}</td>
+      <td class="cell-who" data-label="Last requested by">{{.LastActor}}</td>
+      <td class="nowrap muted" title="{{absolute .Last}}" data-label="When">{{ago .Last}}</td>
+      <td class="cell-actions"><a class="row-link" href="{{pkgpath .Eco .Name}}">Open package<span class="sr"> {{.Name}}</span></a></td>
     </tr>
   {{end}}
   </tbody>
@@ -94,10 +94,10 @@
   {{range .}}
     <tr>
       <td class="cell-pkg"><a class="code" href="{{pkgpath .Eco .Name}}">{{.Name}}</a><div class="muted small">{{ecoLabel .Eco}}</div></td>
-      <td class="code nowrap">{{if eq .Version "*"}}All versions{{else}}{{.Version}}{{end}}</td>
-      <td class="cell-why">{{if isAIHold .Reason}}<span class="tag">AI hold</span> {{end}}{{.Reason}}</td>
-      <td class="cell-who">{{if .Owner}}{{.Owner}}{{else}}{{.Actor}}{{end}}{{if .Managed}} <span class="tag">In code</span>{{else}}<div class="muted small" title="{{absolute .CreatedAt}}">set by {{.Actor}} {{ago .CreatedAt}}</div>{{end}}</td>
-      <td class="nowrap muted">{{if .ExpiresAt.IsZero}}Never{{else}}<span title="{{absolute .ExpiresAt}}">{{ago .ExpiresAt}}</span>{{end}}</td>
+      <td class="code nowrap" data-label="Versions">{{if eq .Version "*"}}All versions{{else}}{{.Version}}{{end}}</td>
+      <td class="cell-why" data-label="Reason">{{if isAIHold .Reason}}<span class="tag">AI hold</span> {{end}}{{.Reason}}</td>
+      <td class="cell-who" data-label="Owner">{{if .Owner}}{{.Owner}}{{else}}{{.Actor}}{{end}}{{if .Managed}} <span class="tag">In code</span>{{else}}<div class="muted small" title="{{absolute .CreatedAt}}">set by {{.Actor}} {{ago .CreatedAt}}</div>{{end}}</td>
+      <td class="nowrap muted" data-label="Expires">{{if .ExpiresAt.IsZero}}Never{{else}}<span title="{{absolute .ExpiresAt}}">{{ago .ExpiresAt}}</span>{{end}}</td>
     </tr>
   {{end}}
   </tbody>

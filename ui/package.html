@@ -120,13 +120,13 @@
     {{range .Releases}}
       <tr>
         <td class="nowrap">{{template "status" .Status}}</td>
-        <td class="code nowrap">{{if .Version}}{{.Version}}{{else}}<span class="muted">Unreadable filename</span>{{end}}{{with .Provenance}}{{if eq .Status "verified"}}<div class="prov prov-ok" title="Signed by {{.RepoName}}{{if .Commit}} at commit {{.Commit}}{{end}}">{{template "icon" "check"}}Verified build</div>{{else if eq .Status "invalid"}}<div class="prov prov-bad">{{template "icon" "alert"}}Doesn't verify</div>{{end}}{{end}}</td>
-        <td class="cell-why">{{title .Verdict.Reason}}{{if .Verdict.Signals}}<ul class="signals">{{range .Verdict.Signals}}<li title="{{.Detail}}"><strong>{{ruleLabel .Code}}:</strong> {{.Detail}}</li>{{end}}</ul>{{end}}{{range .Assessments}}{{template "assessment" .}}{{end}}</td>
-        <td class="nowrap muted">{{if .Published.IsZero}}Unknown{{else}}<span title="{{absolute .Published}}">{{ago .Published}}</span>{{end}}</td>
-        <td class="cell-who">{{if .PulledBy}}{{join .PulledBy ", "}}{{else}}<span class="muted">Not pulled</span>{{end}}</td>
+        <td class="code nowrap" data-label="Version">{{if .Version}}{{.Version}}{{else}}<span class="muted">Unreadable filename</span>{{end}}{{with .Provenance}}{{if eq .Status "verified"}}<div class="prov prov-ok" title="Signed by {{.RepoName}}{{if .Commit}} at commit {{.Commit}}{{end}}">{{template "icon" "check"}}Verified build</div>{{else if eq .Status "invalid"}}<div class="prov prov-bad">{{template "icon" "alert"}}Doesn't verify</div>{{end}}{{end}}</td>
+        <td class="cell-why" data-label="Reason">{{title .Verdict.Reason}}{{if .Verdict.Signals}}<ul class="signals">{{range .Verdict.Signals}}<li title="{{.Detail}}"><strong>{{ruleLabel .Code}}:</strong> {{.Detail}}</li>{{end}}</ul>{{end}}{{range .Assessments}}{{template "assessment" .}}{{end}}</td>
+        <td class="nowrap muted" data-label="Published">{{if .Published.IsZero}}Unknown{{else}}<span title="{{absolute .Published}}">{{ago .Published}}</span>{{end}}</td>
+        <td class="cell-who" data-label="Pulled">{{if .PulledBy}}{{join .PulledBy ", "}}{{else}}<span class="muted">Not pulled</span>{{end}}</td>
         {{if not $private}}
         <td class="cell-actions">
-          {{if .Version}}<a class="row-link" href="/diff/{{$eco}}/{{$name}}?to={{.Version}}">See changes<span class="sr"> in {{.Version}}</span></a>{{end}}
+          {{if and .Version (eq .Status "cleared")}}<a class="row-link" href="/diff/{{$eco}}/{{$name}}?to={{.Version}}">See changes<span class="sr"> in {{.Version}}</span></a>{{end}}
           {{if $admin}}
           <details class="disclosure disclosure-row">
             <summary>Set exception<span class="sr"> for {{.Version}}</span></summary>

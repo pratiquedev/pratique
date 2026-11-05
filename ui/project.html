@@ -34,8 +34,8 @@
     {{range .Packages}}
       <tr>
         <td class="cell-pkg"><a class="code" href="{{pkgpath .Registry .Name}}">{{.Name}}</a></td>
-        <td class="code nowrap">{{.Version}}</td>
-        <td>{{ecoLabel .Registry}}</td>
+        <td class="code nowrap" data-label="Version">{{.Version}}</td>
+        <td data-label="Registry">{{ecoLabel .Registry}}</td>
       </tr>
     {{end}}
     </tbody>

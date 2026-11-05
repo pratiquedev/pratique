@@ -80,6 +80,7 @@ type ruleDef struct {
 	ParamUnit         string   // what a number counts
 	Modes             []string // what it can be set to, if not off, warn or block
 	Quarantine        bool     // it changes quarantine, so it's shown there and not among the risk rules
+	Group             string   // the heading it's under on the Settings page
 }
 
 func (d ruleDef) ModeList() []string {
@@ -115,38 +116,41 @@ func (r rule) paramNumber() int {
 	return n
 }
 
+// ruleGroupOrder is the order of the Settings page: most certain first.
+var ruleGroupOrder = []string{"Known risks", "Signs of a takeover", "Code that runs at install", "Package health"}
+
 var ruleDefs = []ruleDef{
-	{Code: "remote-dependency", Label: "Remote dependencies", Help: "The package depends on a URL or Git repository. npm fetches those directly, skipping every check here, which is why this rule starts on block.",
+	{Code: "remote-dependency", Group: "Known risks", Label: "Remote dependencies", Help: "The package depends on a URL or Git repository. npm fetches those directly, skipping every check here, which is why this rule starts on block.",
 		Applies: "npm", DefaultMode: modeBlock},
-	{Code: "cve", Label: "Known vulnerabilities", Help: "The version is affected by a published vulnerability at or above this severity. Blocking steers installs to a patched version, but refuses lockfiles pinned to an affected one.",
+	{Code: "cve", Group: "Known risks", Label: "Known vulnerabilities", Help: "The version is affected by a published vulnerability at or above this severity. Blocking steers installs to a patched version, but refuses lockfiles pinned to an affected one.",
 		Applies: "npm, Python, Composer", ParamLabel: "Minimum severity", DefaultParam: "high", ParamKind: "severity"},
-	{Code: "dormant-release", Label: "Sudden release after silence", Help: "A recent version arrived after a long gap since the one before it. Hijacked accounts often wake up old packages, though a maintainer returning looks the same.",
+	{Code: "dormant-release", Group: "Signs of a takeover", Label: "Sudden release after silence", Help: "A recent version arrived after a long gap since the one before it. Hijacked accounts often wake up old packages, though a maintainer returning looks the same.",
 		Applies: "npm, Python, Composer", ParamLabel: "Silent for at least", DefaultParam: "12", ParamKind: "number", ParamUnit: "months"},
-	{Code: "deprecated", Label: "Deprecated or abandoned", Help: "The maintainer has marked this version deprecated or yanked, or the whole package abandoned.",
+	{Code: "deprecated", Group: "Package health", Label: "Deprecated or abandoned", Help: "The maintainer has marked this version deprecated or yanked, or the whole package abandoned.",
 		Applies: "npm, Python, Composer"},
-	{Code: "unmaintained", Label: "Unmaintained", Help: "The package has had no release for a long time. Many finished libraries look like this, so this rule starts off.",
+	{Code: "unmaintained", Group: "Package health", Label: "Unmaintained", Help: "The package has had no release for a long time. Many finished libraries look like this, so this rule starts off.",
 		Applies: "npm, Python, Composer", ParamLabel: "No release for", DefaultParam: "2", ParamKind: "number", ParamUnit: "years", DefaultMode: modeOff},
 	{Code: fastTrackRule, Label: "Fast-track security fixes", Help: "A held release skips the rest of its quarantine if a vulnerability report names it as the fix, at or above this severity, and you already use an affected version. It doesn't skip anything else, and a release that looks like an account takeover still waits.",
 		Applies: "npm, Python, Composer", ParamLabel: "Minimum severity", DefaultParam: "high", ParamKind: "severity", DefaultMode: modeOff, Modes: []string{modeOff, modeFastTrack}, Quarantine: true},
-	{Code: provenanceInvalid, Label: "Provenance doesn't verify", Help: "A release claims a signed record of where it was built, and the signature fails or doesn't cover this file. Honest releases should never do this, so consider blocking.",
+	{Code: provenanceInvalid, Group: "Signs of a takeover", Label: "Provenance doesn't verify", Help: "A release claims a signed record of where it was built, and the signature fails or doesn't cover this file. Honest releases should never do this, so consider blocking.",
 		Applies: "npm, Python"},
-	{Code: provenanceRepo, Label: "Built from another repository", Help: "A verified release was built from a different repository than the one before it, or than the one you've required on the package's page.",
+	{Code: provenanceRepo, Group: "Signs of a takeover", Label: "Built from another repository", Help: "A verified release was built from a different repository than the one before it, or than the one you've required on the package's page.",
 		Applies: "npm, Python"},
-	{Code: manifestMismatch, Label: "Manifest mismatch", Help: "A downloaded file has something the registry's listing hides, such as an install script or a dependency. Pratique checks after a client's first download, so blocking stops later downloads, not the first.",
+	{Code: manifestMismatch, Group: "Signs of a takeover", Label: "Manifest mismatch", Help: "A downloaded file has something the registry's listing hides, such as an install script or a dependency. Pratique checks after a client's first download, so blocking stops later downloads, not the first.",
 		Applies: "npm"},
-	{Code: "install-script", Label: "Install scripts", Help: "The package runs code during install. Many legitimate packages do this, and so does most npm malware.",
+	{Code: "install-script", Group: "Code that runs at install", Label: "Install scripts", Help: "The package runs code during install. Many legitimate packages do this, and so does most npm malware.",
 		Applies: "npm"},
-	{Code: "install-script-added", Label: "Install script newly added", Help: "A recent version runs code during install, and the version before it didn't.",
+	{Code: "install-script-added", Group: "Signs of a takeover", Label: "Install script newly added", Help: "A recent version runs code during install, and the version before it didn't.",
 		Applies: "npm"},
-	{Code: "composer-plugin", Label: "Composer plugins", Help: "The package is a plugin, which runs code during install. Scripts in dependencies never run, so plugins are the risk to watch.",
+	{Code: "composer-plugin", Group: "Code that runs at install", Label: "Composer plugins", Help: "The package is a plugin, which runs code during install. Scripts in dependencies never run, so plugins are the risk to watch.",
 		Applies: "Composer"},
-	{Code: "new-publisher", Label: "New publisher", Help: "A recent version was published by an account that hasn't published this package before.",
+	{Code: "new-publisher", Group: "Signs of a takeover", Label: "New publisher", Help: "A recent version was published by an account that hasn't published this package before.",
 		Applies: "npm"},
-	{Code: "provenance-dropped", Label: "Provenance dropped", Help: "A recent version has no build provenance, and the version before it did. Stolen tokens often publish this way.",
+	{Code: "provenance-dropped", Group: "Signs of a takeover", Label: "Provenance dropped", Help: "A recent version has no build provenance, and the version before it did. Stolen tokens often publish this way.",
 		Applies: "npm, Python"},
-	{Code: "typosquat", Label: "Possible typosquat", Help: "The package name is one small edit from a popular package.",
+	{Code: "typosquat", Group: "Known risks", Label: "Possible typosquat", Help: "The package name is one small edit from a popular package.",
 		Applies: "npm, Python, Composer"},
-	{Code: "license", Label: "License deny list", Help: "The license is on your list. Separate entries with commas, such as AGPL-3.0, GPL-3.0. Add \"unknown\" to include packages with no license. Python uses the newest release's license for every version.",
+	{Code: "license", Group: "Known risks", Label: "License deny list", Help: "The license is on your list. Separate entries with commas, such as AGPL-3.0, GPL-3.0. Add \"unknown\" to include packages with no license. Python uses the newest release's license for every version.",
 		Applies: "npm, Python, Composer", ParamLabel: "Denied licenses"},
 }
 

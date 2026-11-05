@@ -57,10 +57,10 @@
   {{range .List}}
     <tr>
       <td class="cell-pkg"><a class="code" href="{{pkgpath .Eco .Name}}">{{.Name}}</a>{{if .Private}} <span class="tag">Private</span>{{end}}</td>
-      <td>{{ecoLabel .Eco}}</td>
-      <td class="num">{{.Cleared}}</td>
-      <td class="num">{{.Blocked}}</td>
-      <td class="nowrap muted" title="{{absolute .SeenAt}}">{{ago .SeenAt}}</td>
+      <td data-label="Registry">{{ecoLabel .Eco}}</td>
+      <td class="num" data-label="Files cleared">{{.Cleared}}</td>
+      <td class="num" data-label="Held or refused">{{.Blocked}}</td>
+      <td class="nowrap muted" title="{{absolute .SeenAt}}" data-label="Last checked">{{ago .SeenAt}}</td>
     </tr>
   {{end}}
   </tbody>

@@ -30,10 +30,10 @@
     {{range .Actors}}
       <tr>
         <td class="cell-who"><a href="{{.Href}}">{{.Actor}}</a></td>
-        <td>{{if .Bot}}<span class="tag">Bot</span>{{else if eq .Actor "anonymous"}}<span class="tag">No token</span>{{else}}Person{{end}}</td>
-        <td class="num">{{.Downloads}}</td>
-        <td class="num">{{.Packages}}</td>
-        <td class="nowrap muted" title="{{absolute .Last}}">{{ago .Last}}</td>
+        <td data-label="Type">{{if .Bot}}<span class="tag">Bot</span>{{else if eq .Actor "anonymous"}}<span class="tag">No token</span>{{else}}Person{{end}}</td>
+        <td class="num" data-label="Downloads">{{.Downloads}}</td>
+        <td class="num" data-label="Packages">{{.Packages}}</td>
+        <td class="nowrap muted" title="{{absolute .Last}}" data-label="Last download">{{ago .Last}}</td>
       </tr>
     {{end}}
     </tbody>

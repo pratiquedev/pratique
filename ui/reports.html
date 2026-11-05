@@ -38,7 +38,7 @@
   <div class="section-head"><h2>Rules</h2></div>
   <div class="table-wrap"><table>
     <thead><tr><th scope="col">Rule</th><th scope="col">Action</th><th scope="col">Setting</th><th scope="col">Set in</th></tr></thead>
-    <tbody>{{range $r.Rules}}<tr><td>{{.Name}}</td><td>{{.Action}}</td><td>{{if .Setting}}{{.Setting}}{{else}}<span class="muted">None</span>{{end}}</td><td>{{if .InCode}}Config file{{else}}Settings{{end}}</td></tr>{{end}}</tbody>
+    <tbody>{{range $r.Rules}}<tr><td>{{.Name}}</td><td data-label="Action">{{.Action}}</td><td data-label="Setting">{{if .Setting}}{{.Setting}}{{else}}<span class="muted">None</span>{{end}}</td><td data-label="Set in">{{if .InCode}}Config file{{else}}Settings{{end}}</td></tr>{{end}}</tbody>
   </table></div>
 </section>
 
@@ -47,7 +47,7 @@
   <div class="section-head"><h2>Teams with their own policy</h2></div>
   <div class="table-wrap"><table>
     <thead><tr><th scope="col">Team</th><th scope="col" class="num">Tokens</th><th scope="col">What's different</th></tr></thead>
-    <tbody>{{range $r.Teams}}<tr><td>{{.Name}}{{if .InCode}} <span class="tag">In code</span>{{end}}</td><td class="num">{{.Tokens}}</td><td>{{range .Changes}}<div>{{.Label}}: {{.Value}}</div>{{else}}<span class="muted">Nothing yet</span>{{end}}</td></tr>{{end}}</tbody>
+    <tbody>{{range $r.Teams}}<tr><td>{{.Name}}{{if .InCode}} <span class="tag">In code</span>{{end}}</td><td class="num" data-label="Tokens">{{.Tokens}}</td><td data-label="What's different">{{range .Changes}}<div>{{.Label}}: {{.Value}}</div>{{else}}<span class="muted">Nothing yet</span>{{end}}</td></tr>{{end}}</tbody>
   </table></div>
 </section>
 {{end}}
@@ -58,7 +58,7 @@
   {{if $r.Exceptions}}
   <div class="table-wrap"><table>
     <thead><tr><th scope="col">Package</th><th scope="col">Version</th><th scope="col">Action</th><th scope="col">Reason</th><th scope="col">Owner</th><th scope="col">Set</th><th scope="col">Ends</th></tr></thead>
-    <tbody>{{range $r.Exceptions}}<tr><td class="cell-pkg"><span class="code">{{.Package}}</span><div class="muted small">{{.Registry}}</div></td><td class="code nowrap">{{if eq .Version "*"}}All{{else}}{{.Version}}{{end}}</td><td>{{.Action}}</td><td class="cell-why">{{.Reason}}</td><td class="cell-who">{{.Owner}}{{if .InCode}} <span class="tag">In code</span>{{end}}</td><td class="nowrap muted">{{if .Set.IsZero}}Config file{{else}}{{.Set.UTC.Format "2006-01-02"}}{{end}}</td><td class="nowrap muted">{{if .Expires.IsZero}}Never{{else}}{{.Expires.UTC.Format "2006-01-02"}}{{end}}</td></tr>{{end}}</tbody>
+    <tbody>{{range $r.Exceptions}}<tr><td class="cell-pkg"><span class="code">{{.Package}}</span><div class="muted small">{{.Registry}}</div></td><td class="code nowrap" data-label="Version">{{if eq .Version "*"}}All{{else}}{{.Version}}{{end}}</td><td data-label="Action">{{.Action}}</td><td class="cell-why" data-label="Reason">{{.Reason}}</td><td class="cell-who" data-label="Owner">{{.Owner}}{{if .InCode}} <span class="tag">In code</span>{{end}}</td><td class="nowrap muted" data-label="Set">{{if .Set.IsZero}}Config file{{else}}{{.Set.UTC.Format "2006-01-02"}}{{end}}</td><td class="nowrap muted" data-label="Ends">{{if .Expires.IsZero}}Never{{else}}{{.Expires.UTC.Format "2006-01-02"}}{{end}}</td></tr>{{end}}</tbody>
   </table></div>
   {{else}}<p class="empty panel">No exceptions are in force.</p>{{end}}
 </section>
@@ -68,7 +68,7 @@
   {{if $r.Incidents}}
   <div class="table-wrap"><table>
     <thead><tr><th scope="col">Incident</th><th scope="col">Package</th><th scope="col">Opened</th><th scope="col">Resolved</th></tr></thead>
-    <tbody>{{range $r.Incidents}}<tr><td>{{.Title}}</td><td class="cell-pkg"><span class="code">{{.Package}} {{.Version}}</span><div class="muted small">{{.Registry}}</div></td><td class="nowrap muted">{{.Opened.UTC.Format "2006-01-02"}}</td><td class="nowrap muted">{{if .Resolved.IsZero}}Open{{else}}{{.Resolved.UTC.Format "2006-01-02"}}{{end}}</td></tr>{{end}}</tbody>
+    <tbody>{{range $r.Incidents}}<tr><td>{{.Title}}</td><td class="cell-pkg" data-label="Package"><span class="code">{{.Package}} {{.Version}}</span><div class="muted small">{{.Registry}}</div></td><td class="nowrap muted" data-label="Opened">{{.Opened.UTC.Format "2006-01-02"}}</td><td class="nowrap muted" data-label="Resolved">{{if .Resolved.IsZero}}Open{{else}}{{.Resolved.UTC.Format "2006-01-02"}}{{end}}</td></tr>{{end}}</tbody>
   </table></div>
   {{else}}<p class="empty panel">No incidents in this period.</p>{{end}}
 </section>

@@ -30,9 +30,12 @@
 <section class="panel section">
   <div class="panel-head"><h2>Risk rules</h2></div>
   <p class="muted panel-intro">Warn shows a flag on the package and logs each download, without stopping it. Block refuses the version. Most start on warn. Preview shows what a setting would have done to your last 30 days of downloads, before you save it.</p>
-  <div class="setting-rows">
-  {{range .Rules}}{{template "rule-row" (ruleRow . $admin)}}{{end}}
+  {{range .RuleGroups}}
+  <div class="rule-group">
+    <h3>{{.Name}}</h3>
+    <div class="setting-rows">{{range .Rules}}{{template "rule-row" (ruleRow . $admin)}}{{end}}</div>
   </div>
+  {{end}}
 </section>
 
 <section class="panel section">
