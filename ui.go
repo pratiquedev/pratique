@@ -7,6 +7,7 @@ import (
 	"embed"
 	"errors"
 	"fmt"
+	"golang.org/x/mod/module"
 	"html/template"
 	"io/fs"
 	"log/slog"
@@ -84,6 +85,8 @@ func ecoLabel(eco string) string {
 		return "npm"
 	case "composer":
 		return "Composer"
+	case "go":
+		return "Go"
 	}
 	return ""
 }
@@ -606,7 +609,8 @@ func (s *Server) uiOverview(w http.ResponseWriter, r *http.Request) {
 	npmQ, _, err1 := s.quarantineFor(ctx, "npm", "")
 	pyQ, _, err2 := s.quarantineFor(ctx, "pypi", "")
 	composerQ, _, err3 := s.quarantineFor(ctx, "composer", "")
-	if err := errors.Join(err1, err2, err3); err != nil {
+	goQ, _, err4 := s.quarantineFor(ctx, "go", "")
+	if err := errors.Join(err1, err2, err3, err4); err != nil {
 		s.serverError(w, r, err)
 		return
 	}
@@ -619,7 +623,7 @@ func (s *Server) uiOverview(w http.ResponseWriter, r *http.Request) {
 		"Expiring": expiring,
 		"Cleared":  counts["cleared"], "Held": counts["held"], "Refused": counts["refused"],
 		"Chart": c, "Recent": recent, "Packages": pkgs, "Files": files, "Stored": stored,
-		"NPMQuarantine": npmQ, "PyPIQuarantine": pyQ, "ComposerQuarantine": composerQ, "IntelAt": intelTime,
+		"NPMQuarantine": npmQ, "PyPIQuarantine": pyQ, "ComposerQuarantine": composerQ, "GoQuarantine": goQ, "IntelAt": intelTime,
 	})
 }
 
@@ -718,6 +722,8 @@ func validName(eco, name string) bool {
 		return npmName.MatchString(name)
 	case "composer":
 		return composerNameRe.MatchString(name)
+	case "go":
+		return module.CheckPath(name) == nil
 	}
 	return eco == "pypi" && pypiNameRe.MatchString(name)
 }
@@ -974,6 +980,8 @@ func incidentTitle(kind string) string {
 		return "A download didn't match its declared hash"
 	case "backdated":
 		return "A new release claims to be older than it is"
+	case "goproxy-sumdb":
+		return "The Go checksum database failed a check"
 	case "malware-in-project":
 		return "A project uses a package reported as malware"
 	case manifestMismatch:
@@ -1610,7 +1618,7 @@ func (s *Server) uiSettings(w http.ResponseWriter, r *http.Request) {
 		Managed bool
 	}
 	var regs []regView
-	for _, eco := range []string{"npm", "pypi", "composer"} {
+	for _, eco := range []string{"npm", "pypi", "composer", "go"} {
 		v := regView{Eco: eco, Window: s.cfg.Quarantine, Rule: registry[eco]}
 		if v.Rule != nil {
 			v.Window = v.Rule.Window

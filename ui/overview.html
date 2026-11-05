@@ -64,6 +64,7 @@
       <div><dt>npm quarantine</dt><dd>{{window .NPMQuarantine}}</dd></div>
       <div><dt>Python quarantine</dt><dd>{{window .PyPIQuarantine}}</dd></div>
       <div><dt>Composer quarantine</dt><dd>{{window .ComposerQuarantine}}</dd></div>
+      <div><dt>Go quarantine</dt><dd>{{window .GoQuarantine}}</dd></div>
       <div><dt>Threat data checked</dt><dd>{{if .IntelAt.IsZero}}Not yet{{else}}{{ago .IntelAt}}{{end}}</dd></div>
       <div><dt>Files stored</dt><dd>{{.Files}} ({{bytes .Stored}})</dd></div>
     </dl>

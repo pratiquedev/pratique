@@ -176,6 +176,11 @@ CREATE INDEX provenance_pending ON provenance (status, attempts);
 CREATE TABLE package_repos (
   eco TEXT NOT NULL, name TEXT NOT NULL, repo TEXT NOT NULL, actor TEXT NOT NULL,
   created_at INTEGER NOT NULL, PRIMARY KEY (eco, name));
+`, `
+CREATE TABLE go_versions (
+  module TEXT NOT NULL, version TEXT NOT NULL, published INTEGER NOT NULL,
+  h1_zip TEXT NOT NULL, h1_mod TEXT NOT NULL, PRIMARY KEY (module, version));
+CREATE TABLE go_sum_state (name TEXT PRIMARY KEY, value BLOB NOT NULL);
 `}
 
 type event struct {
@@ -229,6 +234,8 @@ func (s *Server) metaURL(eco, name string) (string, string) {
 		return s.cfg.NPMUpstream + "/" + strings.ReplaceAll(url.PathEscape(name), "%40", "@"), "application/json"
 	case "composer":
 		return s.cfg.PackagistURL + "/p2/" + name + ".json", "application/json"
+	case "go":
+		return s.cfg.GoProxy + "/" + goEscape(name) + "/@v/list", "text/plain"
 	case "pypi-json":
 		return s.cfg.PyPIUpstream + "/pypi/" + name + "/json", "application/json"
 	}
@@ -353,7 +360,7 @@ func (s *Server) refreshMeta(ctx context.Context, eco, name string, body []byte,
 	case resp.StatusCode == http.StatusNotModified && cached:
 		_, err = s.db.ExecContext(ctx, `UPDATE meta SET fetched_at=? WHERE eco=? AND name=?`, s.now().Unix(), eco, name)
 		return body, err
-	case resp.StatusCode == http.StatusNotFound:
+	case resp.StatusCode == http.StatusNotFound || resp.StatusCode == http.StatusGone:
 		_, _ = s.db.ExecContext(ctx, `DELETE FROM meta WHERE eco=? AND name=?`, eco, name)
 		return nil, errNotFound
 	case resp.StatusCode != http.StatusOK:
@@ -494,7 +501,7 @@ func (s *Server) upstreamAllowed(raw string) bool {
 	if err != nil || u.User != nil {
 		return false
 	}
-	for _, base := range []string{s.cfg.NPMUpstream, s.cfg.PyPIUpstream, s.cfg.PyPIFiles, s.cfg.PackagistURL, s.cfg.PackagistAPI} {
+	for _, base := range []string{s.cfg.GoProxy, s.cfg.NPMUpstream, s.cfg.PyPIUpstream, s.cfg.PyPIFiles, s.cfg.PackagistURL, s.cfg.PackagistAPI} {
 		b, err := url.Parse(base)
 		if err == nil && u.Scheme == b.Scheme && u.Host == b.Host {
 			return true
@@ -727,6 +734,13 @@ func (s *Server) download(ctx context.Context, a artifactReq) (string, error) {
 	case "ref":
 		// The registry has no file hash to compare. Pinning this download's hash happens below.
 		got = want
+	case "go":
+		if err := tmp.Sync(); err != nil {
+			return "", err
+		}
+		if got, err = verifyGoFile(a.File, tmp.Name()); err != nil {
+			return "", fmt.Errorf("%w: %v", errHashMismatch, err)
+		}
 	default:
 		return "", fmt.Errorf("%w: unsupported algorithm %q", errHashMismatch, algo)
 	}

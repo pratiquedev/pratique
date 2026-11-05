@@ -523,7 +523,7 @@ type osvVuln struct {
 	} `json:"database_specific"`
 }
 
-var ecoFromOSV = map[string]string{"npm": "npm", "PyPI": "pypi", "Packagist": "composer"}
+var ecoFromOSV = map[string]string{"npm": "npm", "PyPI": "pypi", "Packagist": "composer", "Go": "go"}
 
 func osvEcosystem(eco string) string {
 	switch eco {
@@ -531,6 +531,8 @@ func osvEcosystem(eco string) string {
 		return "PyPI"
 	case "composer":
 		return "Packagist"
+	case "go":
+		return "Go"
 	}
 	return "npm"
 }

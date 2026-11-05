@@ -36,6 +36,8 @@ func (s *Server) packageVersions(ctx context.Context, eco, name string) (map[str
 		for _, v := range versions {
 			out[v.Version] = versionInfo{v.Published, v.Facts}
 		}
+	case "go":
+		return s.goLoad(ctx, name)
 	case "npm":
 		doc, err := s.npmLoad(ctx, name)
 		if err != nil {
@@ -157,6 +159,9 @@ func (s *Server) artifactFor(ctx context.Context, eco, name, version string) (ar
 					UpstreamURL: composerFetchURL(v.DistURL), Declared: composerDeclared(v), Published: v.Published}, nil
 			}
 		}
+	}
+	if eco == "go" {
+		return s.goArtifact(ctx, name, version, ".zip")
 	}
 	return artifactReq{}, errors.New("no such version")
 }

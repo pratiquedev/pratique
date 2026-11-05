@@ -80,7 +80,7 @@ func newWorld(t *testing.T) *world {
 	cfg := Config{
 		DataDir: t.TempDir(), Quarantine: 7 * 24 * time.Hour, Reserved: []string{"@acme/*", "acme-*"},
 		AdminToken: "admin-token-0123456789", ClientTokens: map[string]string{}, AllowAnonymous: true,
-		NPMUpstream: w.up.URL, PyPIUpstream: w.up.URL, PyPIFiles: w.up.URL, OSVURL: w.up.URL,
+		GoProxy: w.up.URL, GoSumDB: w.up.URL, NPMUpstream: w.up.URL, PyPIUpstream: w.up.URL, PyPIFiles: w.up.URL, OSVURL: w.up.URL,
 		OSVFeedURL: w.up.URL, PackagistURL: w.up.URL, PackagistAPI: w.up.URL,
 	}
 	applyTestBackends(t, &cfg)

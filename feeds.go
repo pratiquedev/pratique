@@ -285,7 +285,7 @@ func (s *Server) uiFeeds(w http.ResponseWriter, r *http.Request) {
 		synced[eco] = time.Unix(at, 0)
 	}
 	rows.Close()
-	for _, eco := range []string{"npm", "pypi", "composer"} {
+	for _, eco := range []string{"npm", "pypi", "composer", "go"} {
 		views = append(views, feedView{
 			Name: "OSV: " + ecoLabel(eco), Type: "Built in", Covers: "Malware reports and known vulnerabilities",
 			Source: s.cfg.OSVFeedURL, Enabled: !osvOff, LastOK: synced[eco],

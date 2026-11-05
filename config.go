@@ -59,6 +59,8 @@ type fileConfig struct {
 		PyPIFiles         string   `yaml:"pypi_files,omitempty"`
 		Packagist         string   `yaml:"packagist,omitempty"`
 		PackagistAPI      string   `yaml:"packagist_api,omitempty"`
+		Go                string   `yaml:"go,omitempty"`
+		GoSumDB           string   `yaml:"go_sumdb,omitempty"`
 		ComposerDistHosts []string `yaml:"composer_dist_hosts,omitempty"`
 	} `yaml:"upstreams,omitempty"`
 	Access struct {
@@ -71,6 +73,7 @@ type fileConfig struct {
 		NPM      string            `yaml:"npm,omitempty"`
 		Python   string            `yaml:"python,omitempty"`
 		Composer string            `yaml:"composer,omitempty"`
+		Go       string            `yaml:"go,omitempty"`
 		Packages []quarantineEntry `yaml:"packages,omitempty"`
 	} `yaml:"quarantine,omitempty"`
 	MetadataCache string               `yaml:"metadata_cache,omitempty"`
@@ -145,6 +148,8 @@ func registryToEco(r string) (string, bool) {
 		return "pypi", true
 	case "composer", "packagist":
 		return "composer", true
+	case "go", "golang":
+		return "go", true
 	}
 	return "", false
 }
@@ -212,7 +217,7 @@ func parseConfigFile(path string) (*fileConfig, *managedSettings, error) {
 		}
 		m.MetadataCache = d
 	}
-	for eco, v := range map[string]string{"npm": f.Quarantine.NPM, "pypi": f.Quarantine.Python, "composer": f.Quarantine.Composer} {
+	for eco, v := range map[string]string{"npm": f.Quarantine.NPM, "pypi": f.Quarantine.Python, "composer": f.Quarantine.Composer, "go": f.Quarantine.Go} {
 		if v == "" {
 			continue
 		}
@@ -433,6 +438,8 @@ func applyConfigToEnv(f *fileConfig) error {
 		"PRATIQUE_PYPI_UPSTREAM":      f.Upstreams.PyPI,
 		"PRATIQUE_PYPI_FILES":         f.Upstreams.PyPIFiles,
 		"PRATIQUE_PACKAGIST_URL":      f.Upstreams.Packagist,
+		"PRATIQUE_GO_UPSTREAM":        f.Upstreams.Go,
+		"PRATIQUE_GO_SUMDB":           f.Upstreams.GoSumDB,
 		"PRATIQUE_PACKAGIST_API":      f.Upstreams.PackagistAPI,
 		"PRATIQUE_REQUIRE_TOKENS":     boolText(f.Access.RequireTokens),
 		"PRATIQUE_QUARANTINE":         holdAsGoDuration(f.Quarantine.Default),
@@ -651,6 +658,8 @@ func runConfigExport() error {
 			f.Quarantine.Python = hold
 		case eco == "composer":
 			f.Quarantine.Composer = hold
+		case eco == "go":
+			f.Quarantine.Go = hold
 		}
 	}
 	rows.Close()

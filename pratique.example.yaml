@@ -51,6 +51,8 @@ upstreams:                              # these are the defaults
   pypi_files: https://files.pythonhosted.org
   packagist: https://repo.packagist.org
   packagist_api: https://packagist.org
+  go: https://proxy.golang.org
+  go_sumdb: https://sum.golang.org
   composer_dist_hosts: [codeload.github.com, api.github.com, gitlab.com, bitbucket.org]
 
 access:
@@ -68,6 +70,7 @@ quarantine:
   npm: 7d
   python: 3d
   composer: 7d
+  go: 7d
   packages:
     - { registry: npm, name: typescript, hold: 1d }
     - { registry: python, name: some-risky-package, hold: 30d }

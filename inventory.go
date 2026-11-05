@@ -68,6 +68,9 @@ func parseLockfile(file string, data []byte) ([]projectPackage, bool, error) {
 	if isRequirements(base) {
 		return parseRequirements(data), true, nil
 	}
+	if base == "go.sum" {
+		return parseGoSum(data), true, nil
+	}
 	return nil, false, nil
 }
 
@@ -241,6 +244,21 @@ func parseRequirements(data []byte) []projectPackage {
 	for sc.Scan() {
 		if m := reqPinned.FindStringSubmatch(strings.TrimSpace(sc.Text())); m != nil {
 			out = append(out, projectPackage{"python", m[1], m[2]})
+		}
+	}
+	return out
+}
+
+// parseGoSum lists what go.sum holds source for. A "/go.mod" line only means go read that version's
+// requirements while choosing versions, so it wasn't necessarily built.
+func parseGoSum(data []byte) []projectPackage {
+	var out []projectPackage
+	sc := bufio.NewScanner(bytes.NewReader(data))
+	sc.Buffer(make([]byte, 1<<20), 16<<20)
+	for sc.Scan() {
+		f := strings.Fields(sc.Text())
+		if len(f) == 3 && !strings.HasSuffix(f[1], "/go.mod") {
+			out = append(out, projectPackage{"go", f[0], f[1]})
 		}
 	}
 	return out
@@ -595,7 +613,7 @@ func (s *Server) uiUploadLockfile(w http.ResponseWriter, r *http.Request) {
 	}
 	list, known, err := parseLockfile(header.Filename, data)
 	if !known {
-		s.message(w, r, http.StatusBadRequest, "That lockfile wasn't added", "Pratique reads package-lock.json, npm-shrinkwrap.json, yarn.lock, pnpm-lock.yaml, composer.lock, uv.lock, poetry.lock and requirements.txt. Upload one with its usual name.")
+		s.message(w, r, http.StatusBadRequest, "That lockfile wasn't added", "Pratique reads package-lock.json, npm-shrinkwrap.json, yarn.lock, pnpm-lock.yaml, composer.lock, uv.lock, poetry.lock, requirements.txt and go.sum. Upload one with its usual name.")
 		return
 	}
 	if err != nil {
@@ -738,7 +756,7 @@ func runInventory(args []string) error {
 // readLockfile reads a file if its name is one a lockfile could have.
 func readLockfile(p string) ([]byte, error) {
 	base := filepath.Base(p)
-	if _, known := lockSources[base]; !known && !isRequirements(base) {
+	if _, known := lockSources[base]; !known && !isRequirements(base) && base != "go.sum" {
 		return nil, nil
 	}
 	return os.ReadFile(p)

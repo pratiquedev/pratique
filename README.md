@@ -2,7 +2,7 @@
   <img src="docs/banner.png" alt="Pratique: npm and PyPI packages reach a checkpoint. Most are cleared through to developers and CI with pinned hashes, some are held in quarantine, and one typosquatted package is refused as known malware.">
 </p>
 
-Pratique is a self-hosted package proxy for npm, Python and Composer teams. It holds new releases in
+Pratique is a self-hosted package proxy for npm, Python, Composer and Go teams. It holds new releases in
 quarantine, refuses known malware, pins file hashes and records who pulled what. It's one Go binary
 with a web UI, and needs no external services to get started.
 
@@ -48,7 +48,7 @@ PRATIQUE_ADMIN_TOKEN=choose-a-token-of-16-plus-characters ./pratique
 ```
 
 Open <http://127.0.0.1:8484> and sign in with the token. The **Connect** page has the setup for npm,
-pip, uv and Composer. On a local address, clients can connect without a token.
+pip, uv, Composer and Go. On a local address, clients can connect without a token.
 
 To manage settings as code, copy [`pratique.example.yaml`](pratique.example.yaml), then start with
 `./pratique --config pratique.yaml`. Anything set in the file is read-only in the UI.

@@ -66,6 +66,8 @@ type Config struct {
 	OSVURL            string
 	OSVFeedURL        string
 	PackagistURL      string
+	GoProxy           string
+	GoSumDB           string
 	PackagistAPI      string
 	ComposerDistHosts []string // HTTPS hosts Composer archives may come from
 }
@@ -78,6 +80,9 @@ type Server struct {
 	http              *http.Client
 	plain             *http.Client // webhooks and the identity provider, which pick their own hosts
 	metaFlight        singleflight.Group
+	goSumOnce         sync.Once
+	goSum             *goSumDB
+	goSumLookup       func(path, version string) (string, string, error) // replaced in tests
 	blockedFlight     singleflight.Group
 	blockedSnap       atomic.Pointer[blockedSnapshot]
 	blockedMaxAge     time.Duration // how long the blocked list is reused; 0 always works it out
@@ -134,6 +139,8 @@ func configFromEnv() (Config, error) {
 		OSVURL:            env("PRATIQUE_OSV_URL", "https://api.osv.dev"),
 		OSVFeedURL:        env("PRATIQUE_OSV_FEED_URL", "https://osv-vulnerabilities.storage.googleapis.com"),
 		PackagistURL:      env("PRATIQUE_PACKAGIST_URL", "https://repo.packagist.org"),
+		GoProxy:           env("PRATIQUE_GO_UPSTREAM", "https://proxy.golang.org"),
+		GoSumDB:           env("PRATIQUE_GO_SUMDB", "https://sum.golang.org"),
 		PackagistAPI:      env("PRATIQUE_PACKAGIST_API", "https://packagist.org"),
 		ComposerDistHosts: csvList(env("PRATIQUE_COMPOSER_DIST_HOSTS", "codeload.github.com,api.github.com,gitlab.com,bitbucket.org")),
 	}
@@ -260,6 +267,7 @@ func (s *Server) routes() http.Handler {
 	mux.Handle("/npm/", s.clientAuth(http.HandlerFunc(s.handleNPM)))
 	mux.Handle("/pypi/", s.clientAuth(http.HandlerFunc(s.handlePyPI)))
 	mux.Handle("/composer/", s.clientAuth(http.HandlerFunc(s.handleComposer)))
+	mux.Handle("/go/", s.clientAuth(http.HandlerFunc(s.handleGo)))
 	mux.Handle("/mcp", s.mcpEndpoint())
 	mux.Handle("/api/inventory", s.clientAuth(http.HandlerFunc(s.handleInventory)))
 	cop := http.NewCrossOriginProtection()
@@ -286,7 +294,7 @@ var bodyTimeout = time.Minute
 func limitBodies(next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		timeout := uploadTimeout
-		if p := r.URL.Path; !strings.HasPrefix(p, "/npm/") && !strings.HasPrefix(p, "/pypi/") && !strings.HasPrefix(p, "/composer/") && p != "/api/inventory" && p != "/projects/upload" {
+		if p := r.URL.Path; !strings.HasPrefix(p, "/npm/") && !strings.HasPrefix(p, "/pypi/") && !strings.HasPrefix(p, "/composer/") && !strings.HasPrefix(p, "/go/") && p != "/api/inventory" && p != "/projects/upload" {
 			timeout = bodyTimeout
 			r.Body = http.MaxBytesReader(w, r.Body, maxFormBytes)
 		}

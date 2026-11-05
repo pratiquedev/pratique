@@ -664,6 +664,7 @@ func TestThreatFeed(t *testing.T) {
 	w.docs["/npm/modified_id.csv"] = "2026-05-31T10:00:00.5Z,OLD-1\n2026-05-30T10:00:00Z,OLD-2\n"
 	w.docs["/PyPI/modified_id.csv"] = "2026-05-31T10:00:00Z,OLD-3\n"
 	w.docs["/Packagist/modified_id.csv"] = "2026-05-31T10:00:00Z,OLD-4\n"
+	w.docs["/Go/modified_id.csv"] = "2026-05-31T10:00:00Z,OLD-5\n"
 
 	// The first run starts from now, without replaying history.
 	if err := w.s.syncFeed(t.Context()); err != nil {

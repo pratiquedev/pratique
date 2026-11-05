@@ -48,6 +48,14 @@ default = true</code></pre>
 </section>
 
 <section class="panel">
+  <h2>Go</h2>
+  <p class="muted">Point Go at Pratique for modules and checksum lookups. Leaving <code>direct</code> out of <code>GOPROXY</code> keeps every download on Pratique:</p>
+<pre><code>go env -w GOPROXY={{.URL}}/go GONOSUMDB= GONOPROXY= GOPRIVATE=</code></pre>
+  {{if .TokensRequired}}<p class="muted small">Add your token to <code>~/.netrc</code>: <code>machine {{.Host}} login token password YOUR_TOKEN</code></p>{{end}}
+  <p class="muted small">Go only accepts a <code>GOPROXY</code> served over HTTPS, or on a local address with <code>GOINSECURE</code>. Internal modules that match a reserved name aren't proxied, so set <code>GOPRIVATE</code> and fetch those directly.</p>
+</section>
+
+<section class="panel">
   <h2>Publish private packages</h2>
   {{if .Reserved}}
   <p class="muted">Package names must match a reserved pattern (<code>{{join .Reserved ", "}}</code>), and the token needs publish access.</p>

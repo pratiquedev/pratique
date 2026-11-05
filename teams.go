@@ -274,7 +274,7 @@ func (s *Server) uiTeam(w http.ResponseWriter, r *http.Request) {
 	}
 	s.render(w, r, http.StatusOK, "team", t.Name, map[string]any{
 		"Team": t, "Changed": changed, "Unchanged": unchanged, "Tokens": tokens, "CustomQuarantine": custom, "QuarantineValue": value, "QuarantineHours": hours,
-		"Default": s.cfg.Quarantine, "QuarantineLocked": s.managedQuarantine("npm", "") || s.managedQuarantine("pypi", "") || s.managedQuarantine("composer", ""),
+		"Default": s.cfg.Quarantine, "QuarantineLocked": s.managedQuarantine("npm", "") || s.managedQuarantine("pypi", "") || s.managedQuarantine("composer", "") || s.managedQuarantine("go", ""),
 	})
 }
 

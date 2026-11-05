@@ -485,6 +485,32 @@ that version, and **Who uses this package?** answers the same question at any ti
 added to what the hourly recheck looks up, one query each, and private names are never sent. A project that
 doesn't report isn't covered, and one that hasn't reported for 30 days is marked out of date.
 
+## Go
+
+Point Go at Pratique, leaving `direct` out so nothing goes around it:
+
+```sh
+go env -w GOPROXY=https://pratique.example.com/go GONOSUMDB= GONOPROXY= GOPRIVATE=
+```
+
+To use a token, add it to `~/.netrc` as `machine pratique.example.com login token password YOUR_TOKEN`.
+
+Quarantine, threat data, exceptions, teams and the rules that use dates work as they do elsewhere, and
+`go.sum` works with `pratique inventory`. Go's protocol lists no hashes, so every file is verified against
+[sum.golang.org](https://sum.golang.org), a public log that can't be quietly rewritten, including that the log
+agrees with what it showed before. **If the database can't vouch for a file, it isn't served.** Lookups pass
+through Pratique, so clients can still check for themselves.
+
+Know these limits:
+
+- **A release's date comes from its commit, which its author controls.** Once Pratique has seen a module, a
+  new tag dated before the last listing has its clock started when it's first seen, so tagging an old commit
+  doesn't skip quarantine. The first time it sees a module, and for pseudo-versions, the date is taken as given.
+- **Reserved names aren't proxied.** Set `GOPRIVATE` so Go fetches internal modules directly, because Pratique
+  doesn't host Go modules. A reserved name is never sent to the public proxy or the checksum database.
+- **Install script, publisher, license and provenance rules don't apply.** Go has no install step, and its
+  protocol doesn't provide the rest.
+
 ## Check lockfiles in CI
 
 `pratique lockcheck` fails when a lockfile would fetch from anywhere but Pratique, including Git

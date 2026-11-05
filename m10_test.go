@@ -1291,7 +1291,7 @@ func TestComplianceReport(t *testing.T) {
 	if err := json.Unmarshal([]byte(body), &rep); err != nil {
 		t.Fatal(err)
 	}
-	if rep.Days != 365 || rep.Cleared != 1 || rep.OpenIncidents != 1 || rep.Forever != 1 || len(rep.Exceptions) != 1 || len(rep.Teams) != 1 || rep.AuditHead == "" || len(rep.Rules) != len(ruleDefs) || len(rep.Quarantine) != 3 {
+	if rep.Days != 365 || rep.Cleared != 1 || rep.OpenIncidents != 1 || rep.Forever != 1 || len(rep.Exceptions) != 1 || len(rep.Teams) != 1 || rep.AuditHead == "" || len(rep.Rules) != len(ruleDefs) || len(rep.Quarantine) != 4 {
 		t.Fatalf("%+v", rep)
 	}
 	if rep.Exceptions[0].Owner != "lead@example.com" {
