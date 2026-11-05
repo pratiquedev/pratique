@@ -171,7 +171,9 @@ func TestSlowBodiesAreCutOffButSlowHandlersArent(t *testing.T) {
 
 	// A complete body whose handler takes longer than the limit, and one with no body at all.
 	for _, send := range []func() (*http.Response, error){
-		func() (*http.Response, error) { return http.Post(srv.URL+"/login", "text/plain", strings.NewReader("ok")) },
+		func() (*http.Response, error) {
+			return http.Post(srv.URL+"/login", "text/plain", strings.NewReader("ok"))
+		},
 		func() (*http.Response, error) { return http.Get(srv.URL + "/npm/x") },
 	} {
 		resp, err := send()
