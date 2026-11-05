@@ -1,0 +1,71 @@
+{{define "content"}}{{with .Data}}{{$b := .Build}}
+<p class="back-link"><a href="/builds">All builds</a></p>
+<header class="page-head">
+  <div><h1>{{$b.Name}} #{{$b.Number}}</h1><p class="page-sub">Recorded <span title="{{absolute $b.Created}}">{{ago $b.Created}}</span> by {{$b.RecordedBy}}.{{if eq $b.Status "failure"}} This run failed.{{else if eq $b.Status "cancelled"}} This run was cancelled.{{end}}</p></div>
+</header>
+
+<section class="panel">
+  <dl class="facts">
+    <div><dt>Commit</dt><dd class="code">{{if $b.Commit}}{{$b.Commit}}{{else}}Not reported{{end}}</dd></div>
+    <div><dt>Repository</dt><dd>{{if $b.Repo}}{{$b.Repo}}{{else}}Not reported{{end}}</dd></div>
+    <div><dt>Branch</dt><dd>{{if $b.Branch}}{{$b.Branch}}{{else}}Not reported{{end}}</dd></div>
+    <div><dt>CI run</dt><dd>{{if $b.URL}}<a href="{{$b.URL}}" rel="noreferrer noopener">Open this run</a>{{else}}Not reported{{end}}</dd></div>
+  </dl>
+</section>
+
+{{if .Bad}}
+<section class="section">
+  <div class="section-head"><h2>Reported as malware</h2><a class="small" href="/incidents">See incidents</a></div>
+  <ul class="cards">
+    {{range .Bad}}
+    <li class="card card-alert">
+      <div class="card-head"><div><h2><a class="code" href="{{pkgpath .Eco .Name}}">{{.Name}}</a> <span class="code">{{.Version}}</span></h2><p class="muted small">{{ecoLabel .Eco}}</p></div></div>
+      <p class="card-body">{{.Detail}}</p>
+      <p class="muted small">Whatever this build made may be affected. Rebuild it without this version, and rotate any credentials the build could reach.</p>
+    </li>
+    {{end}}
+  </ul>
+</section>
+{{end}}
+
+<section class="section">
+  <div class="section-head"><h2>What it made</h2></div>
+  {{if .Produced}}
+  <div class="table-wrap"><table>
+    <thead><tr><th scope="col">Artifact</th><th scope="col">Version</th><th scope="col">Compared with what's stored</th><th scope="col">File hash</th></tr></thead>
+    <tbody>
+    {{range .Produced}}
+      <tr>
+        <td class="cell-pkg"><a class="code" href="{{pkgpath .Eco .Name}}">{{.Name}}</a> <span class="muted small">{{ecoLabel .Eco}}</span></td>
+        <td class="code nowrap" data-label="Version">{{.Version}}</td>
+        <td data-label="Compared with what's stored">{{if eq .Match "same"}}<span class="pill pill-cleared"><span class="dot" aria-hidden="true"></span>Same file</span>{{else if eq .Match "different"}}<span class="pill pill-refused"><span class="dot" aria-hidden="true"></span>A different file is stored</span>{{else if .SHA256}}<span class="muted">Nothing stored yet</span>{{else}}<span class="muted">No hash reported</span>{{end}}</td>
+        <td class="code report-hash" data-label="File hash">{{if .SHA256}}{{.SHA256}}{{else}}<span class="muted">–</span>{{end}}</td>
+      </tr>
+    {{end}}
+    </tbody>
+  </table></div>
+  {{else}}<p class="empty panel">This build didn't report anything it made.</p>{{end}}
+</section>
+
+<section class="section">
+  <div class="section-head"><h2>What it used{{if .ConsumedTotal}} <span class="count">{{.ConsumedTotal}}</span>{{end}}</h2></div>
+  {{if or .Consumed .Q}}
+  <form class="toolbar" action="/builds/{{$b.ID}}" method="get" role="search">
+    <div class="field field-grow"><label for="q">Search what it used</label><input id="q" name="q" value="{{.Q}}" autocomplete="off" spellcheck="false" placeholder="Package name"></div>
+    <button type="submit" class="button">Search</button>
+  </form>
+  {{end}}
+  {{if .Consumed}}
+  <div class="table-wrap"><table>
+    <thead><tr><th scope="col">Package</th><th scope="col">Version</th><th scope="col">Registry</th></tr></thead>
+    <tbody>
+    {{range .Consumed}}
+      <tr><td class="cell-pkg"><a class="code" href="{{pkgpath .Eco .Name}}">{{.Name}}</a></td><td class="code nowrap" data-label="Version">{{.Version}}</td><td data-label="Registry">{{ecoLabel .Eco}}</td></tr>
+    {{end}}
+    </tbody>
+  </table></div>
+  {{template "pager" .Pager}}
+  {{else if .Q}}<p class="empty panel">Nothing this build used matches “{{.Q}}”.</p>
+  {{else}}<p class="empty panel">This build didn't report what it used. Give the command a path with lockfiles in it.</p>{{end}}
+</section>
+{{end}}{{end}}

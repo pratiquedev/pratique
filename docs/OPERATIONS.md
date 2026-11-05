@@ -569,6 +569,32 @@ Know these limits:
 - **Install script, publisher, license and provenance rules don't apply.** Go has no install step, and its
   protocol doesn't provide the rest.
 
+## Build records
+
+**Builds** links what a CI run made to what went into it, which answers two questions in an incident: this
+package is bad, so which builds used it? And this artifact is in production, so which commit made it? Add this
+to the end of a CI job, with `PRATIQUE_TOKEN` set to an access token:
+
+```sh
+pratique build record --registry https://pratique.example.com \
+  --produces npm:acme-api@1.2.3=dist/acme-api-1.2.3.tgz .
+```
+
+On GitHub Actions and GitLab CI it finds the name, number, commit, branch and link itself. Elsewhere, pass
+`--name` and `--number`, and optionally `--commit`, `--repo`, `--branch`, `--url` and `--status`. Repeat
+`--produces` for each artifact, and the `=path` part records its hash. The path at the end is searched for
+lockfiles, the same files `pratique inventory` reads. Reporting the same name and number again replaces it.
+
+- **What it checks.** The command fails if the build used known malware, or if a file stored under an artifact's
+  version isn't the one this build made, which also opens an incident. That's what a stolen publish token looks
+  like. It compares what's stored, so record the build after publishing.
+- **Later reports.** The hourly recheck looks up what builds from the last 90 days used, and a malware report
+  names those builds on the incident and on the package's page.
+- **Search** by a build's name, a commit, a file's hash, or a package such as `lodash@4.17.20`.
+
+CI reports these records, so they're only as true as CI. To prove where a release was built, use
+[provenance](#risk-rules), which is signed.
+
 ## Check lockfiles in CI
 
 `pratique lockcheck` fails when a lockfile would fetch from anywhere but Pratique, including Git

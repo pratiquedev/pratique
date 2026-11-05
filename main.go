@@ -307,6 +307,7 @@ func (s *Server) routes() http.Handler {
 	mux.Handle("/go/", s.clientAuth(http.HandlerFunc(s.handleGo)))
 	mux.Handle("/mcp", s.mcpEndpoint())
 	mux.Handle("/api/inventory", s.clientAuth(http.HandlerFunc(s.handleInventory)))
+	mux.Handle("/api/builds", s.clientAuth(http.HandlerFunc(s.handleBuildReport)))
 	mux.HandleFunc("/scim/v2/", s.handleSCIM)
 	// The identity provider's answer is a cross-site POST by design, so it's outside the origin check.
 	mux.HandleFunc("POST /auth/saml/acs", s.uiSAMLACS)
@@ -334,7 +335,7 @@ var bodyTimeout = time.Minute
 func limitBodies(next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		timeout := uploadTimeout
-		if p := r.URL.Path; !strings.HasPrefix(p, "/npm/") && !strings.HasPrefix(p, "/pypi/") && !strings.HasPrefix(p, "/composer/") && !strings.HasPrefix(p, "/go/") && p != "/api/inventory" && p != "/projects/upload" {
+		if p := r.URL.Path; !strings.HasPrefix(p, "/npm/") && !strings.HasPrefix(p, "/pypi/") && !strings.HasPrefix(p, "/composer/") && !strings.HasPrefix(p, "/go/") && p != "/api/inventory" && p != "/api/builds" && p != "/projects/upload" {
 			timeout = bodyTimeout
 			r.Body = http.MaxBytesReader(w, r.Body, maxFormBytes)
 		}
@@ -460,6 +461,8 @@ func main() {
 		err = runInventory(args)
 	case "report":
 		err = runReport(configPath, args)
+	case "build":
+		err = runBuild(args)
 	case "backup":
 		err = runBackup(args)
 	case "healthcheck":
@@ -481,7 +484,7 @@ func main() {
 		}
 		err = runConfig(args)
 	default:
-		fmt.Fprintln(os.Stderr, "usage: pratique [--config FILE] [serve | config check FILE | config export | lockcheck --registry URL [path...] | inventory --registry URL --project NAME [path...] | report [--days N] | backup DIR | gc | audit-keygen | verify-log | healthcheck]")
+		fmt.Fprintln(os.Stderr, "usage: pratique [--config FILE] [serve | config check FILE | config export | lockcheck --registry URL [path...] | inventory --registry URL --project NAME [path...] | report [--days N] | build record --registry URL [path...] | backup DIR | gc | audit-keygen | verify-log | healthcheck]")
 		os.Exit(2)
 	}
 	if err != nil {

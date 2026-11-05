@@ -73,6 +73,7 @@ type complianceReport struct {
 	Pending        int `json:"requests_pending"`
 	OpenIncidents  int `json:"incidents_open"`
 	Projects       int `json:"projects_reporting"`
+	Builds         int `json:"builds_recorded"`
 	Verified       int `json:"releases_with_verified_builds"`
 	FailedVerified int `json:"releases_failing_verification"`
 	TokensPeople   int `json:"tokens_people"`
@@ -133,6 +134,7 @@ func (s *Server) buildReport(ctx context.Context, days int) (*complianceReport, 
 		{&rep.Pending, `SELECT count(*) FROM requests WHERE status='pending'`, nil},
 		{&rep.OpenIncidents, `SELECT count(*) FROM incidents WHERE resolved_at IS NULL`, nil},
 		{&rep.Projects, `SELECT count(*) FROM projects`, nil},
+		{&rep.Builds, `SELECT count(*) FROM builds WHERE created_at>?`, []any{from.Unix()}},
 		{&rep.Verified, `SELECT count(*) FROM provenance WHERE status='verified'`, nil},
 		{&rep.FailedVerified, `SELECT count(*) FROM provenance WHERE status='invalid'`, nil},
 		{&rep.TokensPeople, `SELECT count(*) FROM tokens WHERE bot=0 AND triage=0`, nil},

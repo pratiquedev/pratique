@@ -111,6 +111,13 @@
 </section>
 {{end}}
 
+{{if .Builds}}
+<section class="section">
+  <div class="section-head"><h2>Builds</h2><a class="small" href="/builds?q={{.Name}}">Search builds</a></div>
+  <div class="used-by">{{range .Builds}}<a class="used-by-item" href="/builds/{{.ID}}">{{.Build}} #{{.Number}} <span class="muted small">{{if eq .Role "produced"}}made{{else}}used{{end}} <span class="code">{{.Version}}</span></span></a>{{end}}</div>
+</section>
+{{end}}
+
 <section class="section">
   <div class="section-head"><h2>Versions</h2></div>
   {{if .Releases}}

@@ -24,6 +24,7 @@ with a web UI, and needs no external services to get started.
 - **Policy preview:** see what a rule would have done to your last 30 days of downloads before you
   turn it on.
 - **Know who pulled what:** search every download by person, bot, package and version, and export it.
+- **Build records:** which CI run made an artifact and what went into it, so a malware report names the builds.
 - **Know who has what:** CI reports each project's lockfiles, so a malware report names every project
   affected, even for what was installed before Pratique saw it.
 - **Bring your own threat feeds:** add your own blocklist or a vendor's OSV feed alongside OSV.

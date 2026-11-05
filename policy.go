@@ -37,7 +37,8 @@ type verdict struct {
 // file doesn't count, because one can be stored just to compare it, and nobody has installed that.
 func (s *Server) versionsInUse(ctx context.Context, eco, name string) (map[string]bool, error) {
 	rows, err := s.db.QueryContext(ctx, `SELECT DISTINCT version FROM events WHERE eco=? AND name=? AND action='cleared'
-		UNION SELECT version FROM project_packages WHERE eco=? AND name=?`, eco, name, eco, name)
+		UNION SELECT version FROM project_packages WHERE eco=? AND name=?
+		UNION SELECT version FROM build_items WHERE eco=? AND name=? AND role='consumed'`, eco, name, eco, name, eco, name)
 	if err != nil {
 		return nil, err
 	}
@@ -659,7 +660,8 @@ func eventsToRanges(events []map[string]string) []malRange {
 // recheck reviews what has already been pulled, because a package can be reported as malware long
 // after it cleared quarantine.
 func (s *Server) recheck(ctx context.Context) error {
-	rows, err := s.db.QueryContext(ctx, `SELECT eco, name, version FROM artifacts UNION SELECT eco, name, version FROM project_packages ORDER BY eco, name`)
+	rows, err := s.db.QueryContext(ctx, `SELECT eco, name, version FROM artifacts UNION SELECT eco, name, version FROM project_packages
+		UNION SELECT i.eco, i.name, i.version FROM build_items i JOIN builds b ON b.id=i.build_id WHERE i.role='consumed' AND b.created_at>? ORDER BY 1, 2`, s.now().Add(-buildLookback).Unix())
 	if err != nil {
 		return err
 	}
@@ -698,7 +700,9 @@ func (s *Server) flagProjects(ctx context.Context, eco, name string, mal []malEn
 	if len(mal) == 0 {
 		return nil
 	}
-	rows, err := s.db.QueryContext(ctx, `SELECT DISTINCT version FROM project_packages WHERE eco=? AND name=?`, eco, name)
+	rows, err := s.db.QueryContext(ctx, `SELECT version FROM project_packages WHERE eco=? AND name=?
+		UNION SELECT i.version FROM build_items i JOIN builds b ON b.id=i.build_id WHERE i.eco=? AND i.name=? AND i.role='consumed' AND b.created_at>?`,
+		eco, name, eco, name, s.now().Add(-buildLookback).Unix())
 	if err != nil {
 		return err
 	}
@@ -717,7 +721,7 @@ func (s *Server) flagProjects(ctx context.Context, eco, name string, mal []malEn
 	for _, v := range versions {
 		for _, m := range mal {
 			if m.matches(v) {
-				s.openIncident(ctx, "malware-in-project", eco, name, v, m.ID+": a project's lockfile uses this version")
+				s.openIncident(ctx, "malware-in-project", eco, name, v, m.ID+": a project or build uses this version")
 				break
 			}
 		}

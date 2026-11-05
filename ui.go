@@ -56,7 +56,7 @@ func newUI() (*uiT, error) {
 		return nil, err
 	}
 	u := &uiT{pages: map[string]*template.Template{}, bare: map[string]*template.Template{}}
-	for _, p := range []string{"overview", "packages", "package", "projects", "project", "teams", "team", "reports", "people", "activity", "requests", "incidents", "tokens", "settings", "connect", "message", "diff", "simulate", "feeds", "exceptions"} {
+	for _, p := range []string{"overview", "packages", "package", "projects", "project", "teams", "team", "reports", "people", "builds", "build", "activity", "requests", "incidents", "tokens", "settings", "connect", "message", "diff", "simulate", "feeds", "exceptions"} {
 		t, err := base.Clone()
 		if err != nil {
 			return nil, err
@@ -106,6 +106,8 @@ func eventLabel(e event) string {
 		return "Project"
 	case "person":
 		return "Person " + e.Rule
+	case "build":
+		return "Build recorded"
 	case "assessment":
 		return "AI assessment"
 	case "hold":
@@ -232,6 +234,8 @@ func (s *Server) uiRoutes() http.Handler {
 	mux.HandleFunc("GET /reports", admin(s.uiReport))
 	mux.HandleFunc("GET /reports/compliance.json", admin(s.uiReportJSON))
 	mux.HandleFunc("GET /people", admin(s.uiPeople))
+	mux.HandleFunc("GET /builds", user(s.uiBuilds))
+	mux.HandleFunc("GET /builds/{id}", user(s.uiBuild))
 	mux.HandleFunc("GET /activity", user(s.uiActivity))
 	mux.HandleFunc("GET /incidents", user(s.uiIncidents))
 	mux.HandleFunc("GET /requests", user(s.uiRequests))
@@ -314,6 +318,8 @@ func (s *Server) render(w http.ResponseWriter, r *http.Request, code int, page, 
 		pd.Nav = "projects"
 	case "team":
 		pd.Nav = "teams"
+	case "build":
+		pd.Nav = "builds"
 	case "simulate":
 		pd.Nav = "settings"
 	case "requests":
@@ -926,9 +932,14 @@ func (s *Server) uiPackage(w http.ResponseWriter, r *http.Request) {
 			}
 		}
 	}
+	builds, err := s.buildsTouching(ctx, eco, name, "")
+	if err != nil {
+		s.serverError(w, r, err)
+		return
+	}
 	s.render(w, r, http.StatusOK, "package", name, map[string]any{
-		"UsedBy": usedBy,
-		"Teams":  teams, "ViewTeam": viewTeam,
+		"UsedBy": usedBy, "Builds": builds,
+		"Teams": teams, "ViewTeam": viewTeam,
 		"LatestVerified": latestVerified, "RequiredRepo": requiredRepo, "CanRequireRepo": eco == "npm" || eco == "pypi",
 		"Eco": eco, "Name": name, "Private": private, "Releases": rels, "Total": total, "Shown": len(rels),
 		"Cleared": counts["cleared"], "Held": counts["held"], "Refused": counts["refused"],
@@ -954,12 +965,13 @@ var activityFilters = []activityFilter{
 	{"incident", "Incidents", "'incident'"},
 	{"exceptions", "Exceptions", "'override','request'"},
 	{"ai", "AI", "'assessment','hold','ai-access'"},
-	{"admin", "Admin", "'setting','token','login','published','inventory','person'"},
+	{"admin", "Admin", "'setting','token','login','published','inventory','person','build'"},
 }
 
 // --- Incidents
 
 type incident struct {
+	Builds                           []buildUse
 	Projects                         []projectUse
 	ID                               int64
 	TS                               time.Time
@@ -989,7 +1001,9 @@ func incidentTitle(kind string) string {
 	case "goproxy-sumdb":
 		return "The Go checksum database failed a check"
 	case "malware-in-project":
-		return "A project uses a package reported as malware"
+		return "A project or build uses a package reported as malware"
+	case "build-mismatch":
+		return "A stored file isn't the one its build made"
 	case manifestMismatch:
 		return "A file doesn't match what the registry lists"
 	case provenanceInvalid:
@@ -1061,6 +1075,10 @@ func (s *Server) uiIncidents(w http.ResponseWriter, r *http.Request) {
 			if u.Eco == in.Eco {
 				in.Projects = append(in.Projects, u)
 			}
+		}
+		if in.Builds, err = s.buildsTouching(ctx, in.Eco, in.Name, in.Version); err != nil {
+			s.serverError(w, r, err)
+			return
 		}
 	}
 	s.render(w, r, http.StatusOK, "incidents", "Incidents", map[string]any{"List": list, "Pager": page})

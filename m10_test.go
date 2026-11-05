@@ -369,7 +369,7 @@ func TestInventoryAnswersWhoHasIt(t *testing.T) {
 		t.Fatal("the recheck should open an incident for a project's lockfile")
 	}
 	_, page = w.page(admin, "/incidents")
-	if !strings.Contains(page, "A project uses a package reported as malware") || !strings.Contains(page, "acme/api") || strings.Contains(page, "acme/web") {
+	if !strings.Contains(page, "A project or build uses a package reported as malware") || !strings.Contains(page, "acme/api") || strings.Contains(page, "acme/web") {
 		t.Fatal("the incident should name the project with that version only")
 	}
 	_, page = w.page(admin, "/projects")

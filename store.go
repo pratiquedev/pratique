@@ -190,6 +190,17 @@ CREATE TABLE people_group_members (group_id TEXT NOT NULL, person_id TEXT NOT NU
 CREATE TABLE saml_requests (relay TEXT PRIMARY KEY, request_id TEXT NOT NULL, next TEXT NOT NULL, expires_at INTEGER NOT NULL);
 CREATE TABLE saml_assertions (id TEXT PRIMARY KEY, expires_at INTEGER NOT NULL);
 ALTER TABLE sessions ADD COLUMN admin INTEGER NOT NULL DEFAULT 0;
+`, `
+CREATE TABLE builds (
+  id INTEGER PRIMARY KEY, name TEXT NOT NULL, number TEXT NOT NULL, commit_sha TEXT NOT NULL, repo TEXT NOT NULL,
+  branch TEXT NOT NULL, url TEXT NOT NULL, status TEXT NOT NULL, recorded_by TEXT NOT NULL, created_at INTEGER NOT NULL,
+  UNIQUE (name, number));
+CREATE INDEX builds_created ON builds (created_at);
+CREATE TABLE build_items (
+  build_id INTEGER NOT NULL, role TEXT NOT NULL, eco TEXT NOT NULL, name TEXT NOT NULL, version TEXT NOT NULL,
+  sha256 TEXT NOT NULL, PRIMARY KEY (build_id, role, eco, name, version, sha256));
+CREATE INDEX build_items_pkg ON build_items (eco, name, version);
+CREATE INDEX build_items_sha ON build_items (sha256);
 `}
 
 type event struct {

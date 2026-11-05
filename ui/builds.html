@@ -1,0 +1,44 @@
+{{define "content"}}{{with .Data}}
+<header class="page-head">
+  <div><h1>Builds</h1><p class="page-sub">Which CI run made an artifact and what went into it, so that when a package goes bad you can see which builds used it. CI reports these, so they're only as true as CI.</p></div>
+</header>
+
+<form class="toolbar" action="/builds" method="get" role="search">
+  <div class="field field-grow"><label for="q">Find a build</label><input id="q" name="q" value="{{.Q}}" autocomplete="off" spellcheck="false" placeholder="A build name, commit, file hash, or package such as lodash@4.17.20"></div>
+  <button type="submit" class="button">Find</button>
+  {{if .Q}}<a class="button" href="/builds">Clear</a>{{end}}
+</form>
+
+{{if .List}}
+<section class="section">
+  <div class="section-head"><h2>{{plural .Total "build"}}</h2></div>
+  <div class="table-wrap"><table>
+    <thead><tr><th scope="col">Build</th><th scope="col">Status</th><th scope="col">Commit</th><th scope="col" class="num">Made</th><th scope="col" class="num">Used</th><th scope="col">Recorded</th></tr></thead>
+    <tbody>
+    {{range .List}}
+      <tr>
+        <td class="cell-pkg"><a href="/builds/{{.ID}}">{{.Name}} #{{.Number}}</a>{{if .Branch}}<div class="muted small">{{.Branch}}</div>{{end}}</td>
+        <td class="nowrap" data-label="Status">{{if .Bad}}<span class="pill pill-refused"><span class="dot" aria-hidden="true"></span>{{plural .Bad "package"}} reported as malware</span>{{else if eq .Status "failure"}}<span class="pill pill-held"><span class="dot" aria-hidden="true"></span>Failed</span>{{else if eq .Status "cancelled"}}<span class="muted">Cancelled</span>{{else}}<span class="muted">Nothing reported</span>{{end}}</td>
+        <td class="code nowrap" data-label="Commit">{{if .Commit}}{{.CommitShort}}{{else}}<span class="muted">–</span>{{end}}</td>
+        <td class="num" data-label="Made">{{.Produced}}</td>
+        <td class="num" data-label="Used">{{.Consumed}}</td>
+        <td class="nowrap muted" data-label="Recorded"><span title="{{absolute .Created}}">{{ago .Created}}</span></td>
+      </tr>
+    {{end}}
+    </tbody>
+  </table></div>
+  {{template "pager" .Pager}}
+</section>
+{{else if .Q}}
+<p class="empty panel section">No build matches “{{.Q}}”.</p>
+{{else}}
+<p class="empty panel section">No builds have been recorded yet. Add the command below to CI.</p>
+{{end}}
+
+<section class="panel section">
+  <div class="panel-head"><h2>Record a build</h2></div>
+  <p class="muted panel-intro">Run this at the end of a CI job, with <code>PRATIQUE_TOKEN</code> set to an <a href="/tokens">access token</a>. On GitHub Actions and GitLab CI it finds the name, number, commit and link itself. It reads the lockfiles under the path you give it, and fails if the build used known malware, or if a stored file isn't the one the build made.</p>
+<pre><code>pratique build record --registry {{.PublicURL}} \
+  --produces npm:acme-api@1.2.3=dist/acme-api-1.2.3.tgz .</code></pre>
+</section>
+{{end}}{{end}}
