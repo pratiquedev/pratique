@@ -71,8 +71,11 @@ func inspectRuleLabel(rule string) string {
 	return rule
 }
 
-// sharpRules are specific enough to report even when the previous release had them too, so a
-// second malicious release can't hide behind the first. The others only count when they're new.
+// sharpRules count even when the previous release had them, but only for packages without a long
+// history, so a young malicious package can't hide its second release behind its first. In an
+// established package, code that's been there for a while is usually a feature: Monolog has a
+// Telegram handler, for example. There, what matters is what a release changes, which still catches
+// a hijacked release.
 var sharpRules = map[string]bool{"decode-exec": true, "pipe-shell": true, "exfil-host": true, "python-autorun": true}
 
 var inspectPatterns = []struct {
@@ -83,7 +86,7 @@ var inspectPatterns = []struct {
 	{"decode-exec", "high", regexp.MustCompile(`\beval\s*\(\s*(atob|Buffer\.from|unescape|String\.fromCharCode|decodeURIComponent)\s*\(|\bnew Function\s*\(\s*(atob|Buffer\.from)\s*\(`), jsExts},
 	{"decode-exec", "high", regexp.MustCompile(`\bexec\s*\(\s*(base64\.|zlib\.|marshal\.|codecs\.|bytes\.fromhex|__import__\(['"](base64|zlib|marshal))`), pyExts},
 	{"decode-exec", "high", regexp.MustCompile(`\beval\s*\(\s*(base64_decode|gzinflate|gzuncompress|gzdecode|str_rot13)\s*\(`), phpExts},
-	{"pipe-shell", "high", regexp.MustCompile(`\b(curl|wget)\b[^|;&\n]{0,200}\|\s*(sudo\s+)?(ba|z|da)?sh\b|(?i:\b(iex|invoke-expression)\b.{0,100}(downloadstring|invoke-webrequest|\biwr\b))`), nil},
+	{"pipe-shell", "high", regexp.MustCompile(`\b(curl|wget)\b[^|;&\n]{0,200}\|\s*(sudo\s+)?(ba|z|da)?sh\b|(?i:\b(iex|invoke-expression)\s*\(*\s*(iwr\b|irm\b|invoke-webrequest|invoke-restmethod|new-object\b[^)\n]{0,80}\)\s*\.\s*downloadstring)|\b(iwr|irm|invoke-webrequest|invoke-restmethod)\b[^|\n]{0,200}\|\s*(iex|invoke-expression)\b)`), nil},
 	{"exfil-host", "high", regexp.MustCompile(`(?i)\b(webhook\.site|oastify\.com|burpcollaborator\.net|interact\.sh|pipedream\.net|requestbin\.(com|net)|oast\.(fun|me|live|pro|site|online)|discord(app)?\.com/api/webhooks|api\.telegram\.org/bot)\b`), nil},
 	{"secret-files", "moderate", regexp.MustCompile(`\.aws/credentials|\.ssh/id_(rsa|ed25519|ecdsa)|\.git-credentials|\.docker/config\.json|\.kube/config|\.pypirc`), nil},
 	{"setup-cmdclass", "moderate", regexp.MustCompile(`\bcmdclass\s*=\s*\{[^}]*['"](install|develop|egg_info)['"]`), map[string]bool{".py": true}},
@@ -526,8 +529,19 @@ func (s *Server) inspectRelease(ctx context.Context, eco, name, version string) 
 	}
 	fresh := []finding{}
 	for _, f := range current {
-		if sharpRules[f.Rule] || !had[f.Rule+"\x00"+f.Path] {
+		if (sharpRules[f.Rule] && !target.Facts.Established) || !had[f.Rule+"\x00"+f.Path] {
 			fresh = append(fresh, f)
+		}
+	}
+	// A release being looked at again, after a change to the rules, shouldn't alert a second time.
+	alerted := map[string]bool{}
+	var before string
+	if err := s.db.QueryRowContext(ctx, `SELECT new_findings FROM inspections WHERE eco=? AND name=? AND version=?`, eco, name, version).Scan(&before); err == nil {
+		var old []finding
+		if json.Unmarshal([]byte(before), &old) == nil {
+			for _, f := range old {
+				alerted[f.Rule+"\x00"+f.Path] = true
+			}
 		}
 	}
 	allJSON, err := json.Marshal(current)
@@ -545,7 +559,7 @@ func (s *Server) inspectRelease(ctx context.Context, eco, name, version string) 
 	}
 	var high []string
 	for _, f := range fresh {
-		if f.Severity == "high" {
+		if f.Severity == "high" && !alerted[f.Rule+"\x00"+f.Path] {
 			high = append(high, inspectRuleLabel(f.Rule)+" in "+f.Path)
 		}
 	}
@@ -655,9 +669,11 @@ func (s *Server) scanVersion(ctx context.Context, eco, name, version string, rep
 	return out, a.File, err
 }
 
-// inspectionsFor returns each inspected version's new findings, for policy and the UI.
+// inspectionsFor returns each inspected version's new findings, for policy and the UI. A queued
+// release counts too, because one being looked at again keeps its findings until the new result is in,
+// so a blocking rule doesn't lapse meanwhile.
 func (s *Server) inspectionsFor(ctx context.Context, eco, name string) (map[string][]finding, error) {
-	rows, err := s.db.QueryContext(ctx, `SELECT version, new_findings FROM inspections WHERE eco=? AND name=? AND status='done'`, eco, name)
+	rows, err := s.db.QueryContext(ctx, `SELECT version, new_findings FROM inspections WHERE eco=? AND name=? AND status IN ('done','queued')`, eco, name)
 	if err != nil {
 		return nil, err
 	}

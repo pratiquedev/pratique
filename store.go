@@ -115,6 +115,8 @@ CREATE INDEX feed_entries_pkg ON feed_entries (eco, name);
 CREATE TABLE feed_status (
   feed TEXT PRIMARY KEY, entries INTEGER NOT NULL, last_ok INTEGER NOT NULL, last_try INTEGER NOT NULL,
   last_error TEXT NOT NULL);
+`, `
+UPDATE inspections SET status='queued', attempts=0 WHERE status='done' AND new_findings<>'[]';
 `}
 
 type event struct {

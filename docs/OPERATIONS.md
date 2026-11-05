@@ -70,7 +70,7 @@ files inside. It never runs them or writes them out as files. **This means Prati
 releases before anyone asks.** It looks for these signs, and most only count when the previous release
 didn't have them:
 
-| Sign | Severity | Counts even if the previous release had it |
+| Sign | Severity | Counts even if the previous release had it, in a young package |
 |---|---|---|
 | Runs code it decodes at runtime | High | Yes |
 | Downloads code and pipes it to a shell | High | Yes |
@@ -84,10 +84,16 @@ didn't have them:
 | Contains a compiled executable | Moderate | No |
 | `setup.py` overrides install commands | Moderate | No |
 
+In an established package, over a year old with at least 5 releases, nothing counts unless it's new in
+that release. Long-standing code is usually a feature, such as Monolog's Telegram handler, while a
+hijacked release still shows up as a change. The trade-off is that if malicious code stays in an
+established package, only the first release containing it is flagged. Young packages get the stricter
+check, because that's where a malicious package's second release could hide behind its first.
+
 A high-severity finding alerts your webhook. The **Suspicious code** rule starts on warn, and blocking
-with it refuses flagged versions. In a survey of 297 real releases, 3 packages (about 1%) had a
-high-severity finding counted, all benign, such as a secret scanner that mentions Telegram's API. So
-treat a flag as a reason to look, not as proof, and treat a clean result as "nothing found", not "safe".
+with it refuses flagged versions. Treat a flag as a reason to look, not as proof, and treat a clean
+result as "nothing found", not "safe". It has only been tested against samples written for the purpose,
+because registries remove real malware quickly, so how much it would catch in practice isn't proven.
 
 Limits: inspected releases stay in the cache, so storage grows with what clients request. Archives over 256 MB are skipped, prereleases aren't inspected unless requested, and each
 release gets one file inspected, a universal wheel or else the source archive.
