@@ -59,6 +59,24 @@
 </section>
 
 <section class="panel section">
+  <div class="panel-head"><h2>Metadata cache</h2></div>
+  <p class="muted panel-intro">How long Pratique reuses a package's list of releases before asking the registry again. Longer is faster and sends fewer requests, but new releases and removals show up later. Quarantine, rules and exceptions apply immediately either way.</p>
+  <div class="setting-rows">
+    <form action="/settings/metadata-cache" method="post" class="setting-row">
+      <div class="setting-name"><strong>All registries</strong>{{if .CacheManaged}} <span class="tag">In code</span>{{end}}
+        <div class="muted small">{{if .CacheManaged}}Set in the config file{{else}}From 1 minute up to 24 hours. The default is 5 minutes.{{end}}</div>
+      </div>
+      <div class="field"><label for="cache-value">Reuse for</label><input id="cache-value" name="value" type="number" min="1" max="1440" value="{{.CacheValue}}" {{if or (not $admin) .CacheManaged}}disabled{{end}}></div>
+      <div class="field"><label for="cache-unit">Unit</label><select id="cache-unit" name="unit" {{if or (not $admin) .CacheManaged}}disabled{{end}}>
+        <option value="minutes" {{if eq .CacheUnit "minutes"}}selected{{end}}>Minutes</option>
+        <option value="hours" {{if eq .CacheUnit "hours"}}selected{{end}}>Hours</option>
+      </select></div>
+      {{if and $admin (not .CacheManaged)}}<button type="submit" class="button">Save<span class="sr"> metadata cache</span></button>{{end}}
+    </form>
+  </div>
+</section>
+
+<section class="panel section">
   <div class="panel-head"><h2>Server configuration</h2></div>
   <p class="muted panel-intro">These come from environment variables, and changing them needs a restart.</p>
   <dl class="facts">

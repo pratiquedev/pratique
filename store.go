@@ -26,7 +26,9 @@ import (
 )
 
 const (
-	metaTTL            = 5 * time.Minute
+	metaTTL            = 5 * time.Minute // how long metadata is cached, unless a setting changes it
+	minMetadataCache   = time.Minute
+	maxMetadataCache   = 24 * time.Hour
 	metaRefreshTimeout = 5 * time.Minute
 	maxMetaBytes       = 512 << 20
 	maxBlobBytes       = 8 << 30
@@ -136,6 +138,9 @@ CREATE TABLE reviews (
 CREATE INDEX inspections_scanned ON inspections (scanned_at);
 `, `
 CREATE INDEX meta_seen ON meta (eco, name, fetched_at);
+`, `
+CREATE TABLE settings (
+  name TEXT PRIMARY KEY, seconds INTEGER NOT NULL, actor TEXT NOT NULL, updated_at INTEGER NOT NULL);
 `}
 
 type event struct {
@@ -214,8 +219,14 @@ func (s *Server) fetchMeta(ctx context.Context, eco, name string) ([]byte, error
 	if err != nil && !errors.Is(err, sql.ErrNoRows) {
 		return nil, err
 	}
-	if cached && (s.now().Sub(time.Unix(fetched, 0)) < metaTTL || cachedIsEnough(ctx)) {
-		return body, nil
+	if cached {
+		ttl, err := s.metadataCache(ctx)
+		if err != nil {
+			return nil, err
+		}
+		if s.now().Sub(time.Unix(fetched, 0)) < ttl || cachedIsEnough(ctx) {
+			return body, nil
+		}
 	}
 	// Clients asking at once share one request upstream. It's detached from whoever started it, so
 	// one client hanging up doesn't fail the others.
@@ -233,6 +244,23 @@ func (s *Server) fetchMeta(ctx context.Context, eco, name string) ([]byte, error
 		}
 		return r.Val.([]byte), nil
 	}
+}
+
+// metadataCache is how long metadata is reused before asking upstream again. It only decides when
+// news arrives: quarantine, rules and exceptions are checked on every request regardless.
+func (s *Server) metadataCache(ctx context.Context) (time.Duration, error) {
+	if s.cfg.Managed != nil && s.cfg.Managed.MetadataCache > 0 {
+		return s.cfg.Managed.MetadataCache, nil
+	}
+	var seconds int64
+	err := s.db.QueryRowContext(ctx, `SELECT seconds FROM settings WHERE name='metadata_cache'`).Scan(&seconds)
+	if errors.Is(err, sql.ErrNoRows) {
+		return metaTTL, nil
+	}
+	if err != nil {
+		return 0, err
+	}
+	return time.Duration(seconds) * time.Second, nil
 }
 
 type cachedIsEnoughKey struct{}

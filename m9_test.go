@@ -604,3 +604,113 @@ func TestOnlyDescriptivePagesPreferTheCache(t *testing.T) {
 		t.Fatal("a proxy request must refresh expired metadata")
 	}
 }
+
+func TestMetadataCacheIsASetting(t *testing.T) {
+	w := newWorld(t)
+	w.addNPM("steady", "1.0.0", map[string]string{"1.0.0": days(60)})
+	w.packument("steady")
+	calls := w.upstream.Load
+	admin := w.adminBrowser()
+
+	// The default applies until someone changes it.
+	before := calls()
+	w.advance(metaTTL - time.Second)
+	w.packument("steady")
+	if calls() != before {
+		t.Fatal("within the default, metadata should be reused")
+	}
+	if _, page := w.page(admin, "/settings"); !strings.Contains(page, `id="cache-value" name="value" type="number" min="1" max="1440" value="5"`) {
+		t.Fatal("settings should show the default")
+	}
+
+	// Only admins can change it, within limits, and the change is in the audit log.
+	w.s.cfg.Allowed = []string{"@example.com"}
+	save := func(c *http.Client, value, unit string) int {
+		t.Helper()
+		code, _, _ := w.form(c, "/settings/metadata-cache", url.Values{"value": {value}, "unit": {unit}})
+		return code
+	}
+	if code := save(w.sessionFor("dev@example.com"), "6", "hours"); code != http.StatusForbidden {
+		t.Fatalf("a viewer changed the cache: %d", code)
+	}
+	for _, bad := range [][2]string{{"0", "minutes"}, {"-1", "hours"}, {"25", "hours"}, {"1441", "minutes"}, {"99999999999999", "hours"}, {"soon", "minutes"}} {
+		if code := save(admin, bad[0], bad[1]); code != http.StatusBadRequest {
+			t.Errorf("%v should be refused: %d", bad, code)
+		}
+	}
+	if code := save(admin, "6", "hours"); code >= 400 {
+		t.Fatalf("saving: %d", code)
+	}
+	if _, page := w.page(admin, "/settings"); !strings.Contains(page, `max="1440" value="6"`) {
+		t.Fatal("settings should show the new value")
+	}
+	if got, _ := w.s.metadataCache(t.Context()); got != 6*time.Hour {
+		t.Fatalf("cache: %v", got)
+	}
+
+	// It applies to the next request, in both directions.
+	w.advance(6*time.Hour - 2*time.Second)
+	before = calls()
+	w.packument("steady")
+	if calls() != before {
+		t.Fatal("within 6 hours, metadata should be reused")
+	}
+	w.advance(6*time.Hour + time.Second)
+	w.packument("steady")
+	if calls() == before {
+		t.Fatal("after 6 hours, metadata should be refreshed")
+	}
+}
+
+// A long cache only delays news. Decisions stay live, and a release published while the list was
+// cached mustn't look backdated.
+func TestLongMetadataCacheDoesNotWeakenPolicy(t *testing.T) {
+	w := newWorld(t)
+	w.addNPM("slow", "1.0.0", map[string]string{"1.0.0": days(60), "1.1.0": days(30)})
+	w.packument("slow")
+	admin := w.adminBrowser()
+	w.form(admin, "/settings/metadata-cache", url.Values{"value": {"24"}, "unit": {"hours"}})
+
+	w.form(admin, "/overrides", url.Values{"eco": {"npm"}, "name": {"slow"}, "version": {"1.1.0"}, "action": {"block"}, "reason": {"no"}})
+	if _, ok := w.packument("slow")["versions"].(map[string]any)["1.1.0"]; ok {
+		t.Fatal("a block must apply during a long cache")
+	}
+
+	// Read the cached list for hours, then a real release appears, published during that time.
+	w.advance(20 * time.Hour)
+	w.packument("slow")
+	published := clock.Add(10 * time.Hour).Format(time.RFC3339)
+	w.addNPM("slow", "1.2.0", map[string]string{"1.0.0": days(60), "1.1.0": days(30), "1.2.0": published})
+	w.advance(25 * time.Hour)
+	w.packument("slow")
+	if w.incidents("backdated") != 0 {
+		t.Fatal("an ordinary release published during a long cache was reported as backdated")
+	}
+}
+
+func TestMetadataCacheInTheConfigFile(t *testing.T) {
+	for _, bad := range []string{"30s", "25h", "soon", "0"} {
+		p := writeConfig(t, "metadata_cache: "+bad+"\n")
+		if _, _, err := parseConfigFile(p); err == nil || !strings.Contains(err.Error(), "metadata_cache") {
+			t.Errorf("%q should be refused: %v", bad, err)
+		}
+	}
+	p := writeConfig(t, "metadata_cache: 30m\n")
+	_, m, err := parseConfigFile(p)
+	if err != nil {
+		t.Fatal(err)
+	}
+	w := newWorld(t)
+	admin := w.adminBrowser()
+	w.form(admin, "/settings/metadata-cache", url.Values{"value": {"2"}, "unit": {"hours"}})
+	w.s.cfg.Managed = m
+	if got, _ := w.s.metadataCache(t.Context()); got != 30*time.Minute {
+		t.Fatalf("the file should win: %v", got)
+	}
+	if code, _, _ := w.form(admin, "/settings/metadata-cache", url.Values{"value": {"1"}, "unit": {"hours"}}); code != http.StatusConflict {
+		t.Fatalf("a value from the file can't be changed in the UI: %d", code)
+	}
+	if _, page := w.page(admin, "/settings"); !strings.Contains(page, "Set in the config file") {
+		t.Fatal("the page should say where it's set")
+	}
+}

@@ -238,6 +238,7 @@ func (s *Server) uiRoutes() http.Handler {
 	mux.HandleFunc("POST /settings/quarantine", admin(s.uiSetQuarantine))
 	mux.HandleFunc("POST /settings/quarantine/delete", admin(s.uiDeleteQuarantine))
 	mux.HandleFunc("POST /settings/rules", admin(s.uiSetRule))
+	mux.HandleFunc("POST /settings/metadata-cache", admin(s.uiSetMetadataCache))
 
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Content-Security-Policy", "default-src 'none'; style-src 'self'; img-src 'self'; form-action 'self'; base-uri 'none'; frame-ancestors 'none'")
@@ -258,6 +259,7 @@ var notices = map[string]string{
 	"request-approved":   "Request approved, and the exception is now active.",
 	"request-denied":     "Request denied.",
 	"quarantine-saved":   "Quarantine setting saved. It applies to the next request.",
+	"cache-saved":        "Metadata cache saved. It applies to the next request.",
 	"quarantine-removed": "Quarantine rule removed.",
 	"rule-saved":         "Rule saved. It applies to the next request.",
 	"token-revoked":      "Token revoked. It stops working immediately.",
@@ -1406,7 +1408,17 @@ func (s *Server) uiSettings(w http.ResponseWriter, r *http.Request) {
 	if s.cfg.Managed != nil {
 		configFile = filepath.Base(s.cfg.Managed.File)
 	}
+	cache, err := s.metadataCache(ctx)
+	if err != nil {
+		s.serverError(w, r, err)
+		return
+	}
+	cacheValue, cacheUnit := int(cache/time.Minute), "minutes"
+	if cache%time.Hour == 0 {
+		cacheValue, cacheUnit = int(cache/time.Hour), "hours"
+	}
 	s.render(w, r, http.StatusOK, "settings", "Settings", map[string]any{
+		"CacheValue": cacheValue, "CacheUnit": cacheUnit, "CacheManaged": s.cfg.Managed != nil && s.cfg.Managed.MetadataCache > 0,
 		"Rules": ruleList, "FeedAt": feedTime, "ConfigFile": configFile,
 		"Registries": regs, "Default": s.cfg.Quarantine,
 		"Reserved": s.cfg.Reserved, "SSO": s.cfg.OIDCIssuer != "", "Issuer": s.cfg.OIDCIssuer,
@@ -1422,6 +1434,34 @@ func (s *Server) managedQuarantine(eco, name string) bool {
 	}
 	_, ok := s.cfg.Managed.Quarantine[eco+"\x00"+name]
 	return ok
+}
+
+func (s *Server) uiSetMetadataCache(w http.ResponseWriter, r *http.Request) {
+	if s.cfg.Managed != nil && s.cfg.Managed.MetadataCache > 0 {
+		s.managedConflict(w, r)
+		return
+	}
+	value, err := strconv.Atoi(r.PostFormValue("value"))
+	unit := time.Minute
+	if r.PostFormValue("unit") == "hours" {
+		unit = time.Hour
+	}
+	// Checked before multiplying, so a huge number can't overflow into something that looks valid.
+	if err != nil || value < 1 || value > int(maxMetadataCache/time.Minute) || time.Duration(value)*unit > maxMetadataCache {
+		s.message(w, r, http.StatusBadRequest, "That setting wasn't saved", "Enter a whole number from 1 minute up to 24 hours.")
+		return
+	}
+	d := time.Duration(value) * unit
+	ctx := r.Context()
+	_, err = s.db.ExecContext(ctx, `INSERT INTO settings (name, seconds, actor, updated_at) VALUES ('metadata_cache',?,?,?)
+		ON CONFLICT (name) DO UPDATE SET seconds=excluded.seconds, actor=excluded.actor, updated_at=excluded.updated_at`,
+		int64(d/time.Second), actorOf(r), s.now().Unix())
+	if err != nil {
+		s.serverError(w, r, err)
+		return
+	}
+	s.logEvent(ctx, event{Actor: actorOf(r), IP: s.clientIP(r), Action: "setting", Rule: "metadata-cache", Detail: "metadata cache set to " + d.String()})
+	noticeRedirect(w, r, "/settings", "cache-saved")
 }
 
 // quarantineBack returns to where the change was made. Registry settings live on the settings page,

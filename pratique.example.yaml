@@ -59,6 +59,10 @@ access:
   client_tokens:                        # bots defined here instead of in the UI
     ci: ${PRATIQUE_CI_TOKEN}
 
+# How long a package's list of releases is reused before asking the registry again, from 1m up to
+# 24h. Longer is faster, but new releases and removals show up later. Policy applies immediately.
+metadata_cache: 30m
+
 quarantine:
   default: 7d
   npm: 7d

@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"crypto/sha256"
+	"database/sql"
 	"encoding/hex"
 	"errors"
 	"fmt"
@@ -72,7 +73,8 @@ type fileConfig struct {
 		Composer string            `yaml:"composer,omitempty"`
 		Packages []quarantineEntry `yaml:"packages,omitempty"`
 	} `yaml:"quarantine,omitempty"`
-	AITriage struct {
+	MetadataCache string `yaml:"metadata_cache,omitempty"`
+	AITriage      struct {
 		Enabled    *bool  `yaml:"enabled,omitempty"`
 		APIKey     string `yaml:"api_key,omitempty"`
 		Model      string `yaml:"model,omitempty"`
@@ -121,13 +123,14 @@ type customFeed struct {
 
 // managedSettings is policy from the config file. It wins over the UI, which shows it read-only.
 type managedSettings struct {
-	File        string
-	Hash        string
-	Quarantine  map[string]time.Duration // "eco\x00name"; an empty name is the whole registry
-	Rules       map[string]rule
-	Exceptions  []override
-	Feeds       []customFeed
-	OSVDisabled bool
+	File          string
+	Hash          string
+	Quarantine    map[string]time.Duration // "eco\x00name"; an empty name is the whole registry
+	Rules         map[string]rule
+	Exceptions    []override
+	Feeds         []customFeed
+	OSVDisabled   bool
+	MetadataCache time.Duration
 }
 
 func registryToEco(r string) (string, bool) {
@@ -198,6 +201,13 @@ func parseConfigFile(path string) (*fileConfig, *managedSettings, error) {
 	sum := sha256.Sum256(raw)
 	m := &managedSettings{File: path, Hash: hex.EncodeToString(sum[:]), Quarantine: map[string]time.Duration{}, Rules: map[string]rule{}}
 
+	if f.MetadataCache != "" {
+		d, err := time.ParseDuration(f.MetadataCache)
+		if err != nil || d < minMetadataCache || d > maxMetadataCache {
+			return nil, nil, fmt.Errorf("metadata_cache: %q must be a duration such as 30m or 6h, from 1m up to 24h", f.MetadataCache)
+		}
+		m.MetadataCache = d
+	}
 	for eco, v := range map[string]string{"npm": f.Quarantine.NPM, "pypi": f.Quarantine.Python, "composer": f.Quarantine.Composer} {
 		if v == "" {
 			continue
@@ -496,6 +506,12 @@ func runConfigExport() error {
 	var f fileConfig
 	f.Quarantine.Default = cfg.Quarantine.String()
 	f.Access.Reserved = cfg.Reserved
+	var cacheSeconds int64
+	if err := db.QueryRowContext(ctx, `SELECT seconds FROM settings WHERE name='metadata_cache'`).Scan(&cacheSeconds); err == nil {
+		f.MetadataCache = (time.Duration(cacheSeconds) * time.Second).String()
+	} else if !errors.Is(err, sql.ErrNoRows) {
+		return err
+	}
 
 	rows, err := db.QueryContext(ctx, `SELECT eco, name, seconds FROM quarantine ORDER BY eco, name`)
 	if err != nil {

@@ -279,6 +279,17 @@ Set the window under **Settings**, or on a package's page. The most specific rul
 
 A value of 0 turns quarantine off for that scope. Known malware is refused either way.
 
+## Metadata cache
+
+Pratique reuses a package's list of releases for 5 minutes before asking the registry again. Change this
+under **Settings**, or with `metadata_cache: 30m` in the config file, from 1 minute up to 24 hours.
+
+A longer cache makes requests faster and sends fewer of them upstream, especially for large packages. In
+exchange, new releases and removals show up later. It doesn't weaken policy: quarantine, rules, exceptions
+and threat data are all checked on every request, downloads are still verified against their hash, and
+threat data has its own schedule. A release that first appears while the list is cached is judged by when
+the list was fetched, so it isn't mistaken for a backdated one.
+
 ## Risk rules
 
 Under **Settings**, each rule can be off, warn or block. Warn shows a flag on the package page and
