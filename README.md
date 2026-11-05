@@ -17,6 +17,7 @@ with a web UI, and needs no external services to get started.
 - **Teams:** give a group of tokens its own quarantine and rules, such as strict for production CI.
 - **Real provenance checks:** verifies each release's signed build record with Sigstore, and can hold a
   package to one repository, so a stolen publish token isn't enough.
+- **Compliance reports:** the policy in force and what it did, to print or export for an audit.
 - **Hard stop at download:** lockfiles and direct URLs are checked too, not just metadata.
 - **Release diff:** see exactly what changed between two versions before you allow one.
 - **Policy preview:** see what a rule would have done to your last 30 days of downloads before you

@@ -9,6 +9,7 @@ import (
 	"fmt"
 	"mime/multipart"
 	"net/http"
+	"net/http/httptest"
 	"net/url"
 	"os"
 	"slices"
@@ -1238,5 +1239,57 @@ func TestLiveProvenance(t *testing.T) {
 	digest, _ := sriSHA512("sha512-" + base64.StdEncoding.EncodeToString(make([]byte, 64)))
 	if status, _, _, err := w.s.verifyBundles([][]byte{tampered}, "sha512", digest); err != nil || status != "invalid" {
 		t.Fatalf("a tampered bundle: %s %v", status, err)
+	}
+}
+
+func TestComplianceReport(t *testing.T) {
+	w := newWorld(t)
+	w.addNPMSpec("reported", []npmSpec{{Version: "1.0.0", Time: days(60), Publisher: "a"}, {Version: "1.0.1", Time: days(1), Publisher: "a"}})
+	w.packument("reported")
+	w.get("/npm/reported/-/reported-1.0.0.tgz")
+	admin := w.adminBrowser()
+	w.form(admin, "/overrides", url.Values{"eco": {"npm"}, "name": {"reported"}, "version": {"1.0.1"}, "action": {"allow"}, "reason": {"<b>tested by hand</b>"}, "owner": {"lead@example.com"}, "expires_days": {"0"}})
+	w.form(admin, "/teams", url.Values{"name": {"prod"}})
+	w.saveTeam(admin, "prod", url.Values{"quarantine": {"custom"}, "value": {"14"}, "unit": {"days"}})
+	w.s.openIncident(t.Context(), "hash-changed", "npm", "reported", "1.0.0", "x")
+
+	code, page := w.page(admin, "/reports?days=90")
+	if code != http.StatusOK {
+		t.Fatalf("report: %d", code)
+	}
+	for _, want := range []string{"last 90 days", "lead@example.com", "1 allow has no end date", "prod", "Known vulnerabilities", "A published file changed upstream", "verify-log"} {
+		if !strings.Contains(page, want) {
+			t.Errorf("report lacks %q", want)
+		}
+	}
+	if strings.Contains(page, "<b>tested") {
+		t.Error("a reason is free text, so it should be escaped")
+	}
+	code, body := w.page(admin, "/reports/compliance.json?days=365")
+	if code != http.StatusOK {
+		t.Fatalf("json: %d", code)
+	}
+	var rep complianceReport
+	if err := json.Unmarshal([]byte(body), &rep); err != nil {
+		t.Fatal(err)
+	}
+	if rep.Days != 365 || rep.Cleared != 1 || rep.OpenIncidents != 1 || rep.Forever != 1 || len(rep.Exceptions) != 1 || len(rep.Teams) != 1 || rep.AuditHead == "" || len(rep.Rules) != len(ruleDefs) || len(rep.Quarantine) != 3 {
+		t.Fatalf("%+v", rep)
+	}
+	if rep.Exceptions[0].Owner != "lead@example.com" {
+		t.Fatalf("owner: %+v", rep.Exceptions[0])
+	}
+	if w.events("setting") == 0 {
+		t.Fatal("an export belongs in the audit log")
+	}
+	if got := reportDays(httptest.NewRequest(http.MethodGet, "/x?days=7", nil)); got != 30 {
+		t.Fatalf("an unknown period: %d", got)
+	}
+	w.s.cfg.Allowed = []string{"@example.com"}
+	viewer := w.sessionFor("dev@example.com")
+	for _, p := range []string{"/reports", "/reports/compliance.json"} {
+		if code, _ := w.page(viewer, p); code != http.StatusForbidden {
+			t.Errorf("a viewer read %s: %d", p, code)
+		}
 	}
 }

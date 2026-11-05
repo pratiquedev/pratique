@@ -155,6 +155,20 @@ people's identities. Each lookup is recorded in the audit log.
 **Automate it** by running your agent on a schedule, such as a Claude Code routine that runs the `triage`
 prompt every hour. Pratique doesn't start agents itself, and it runs the same without one.
 
+## Compliance reports
+
+**Reports** shows the policy in force and what it did over the last 30, 90 or 365 days: quarantine, rules,
+teams, every exception with its owner and reason, incidents, tokens, and the audit log's head. Print the page
+or save it as a PDF, or download it as JSON. Exports are recorded in the audit log, and only admins can see
+reports. To keep copies on a schedule, somewhere the server can't reach, run this from cron:
+
+```sh
+pratique report --days 90 > compliance-$(date +%F).json
+```
+
+Rules and exceptions show what's in force now. Counts and incidents cover the chosen period. To prove the
+log behind it hasn't been changed, run `pratique verify-log` and compare the head.
+
 ## Run more than one instance
 
 SQLite and local disk suit one instance. To run several, every replica needs the same database and

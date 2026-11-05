@@ -406,6 +406,8 @@ func main() {
 		err = runLockcheck(args)
 	case "inventory":
 		err = runInventory(args)
+	case "report":
+		err = runReport(configPath, args)
 	case "backup":
 		err = runBackup(args)
 	case "healthcheck":
@@ -427,7 +429,7 @@ func main() {
 		}
 		err = runConfig(args)
 	default:
-		fmt.Fprintln(os.Stderr, "usage: pratique [--config FILE] [serve | config check FILE | config export | lockcheck --registry URL [path...] | inventory --registry URL --project NAME [path...] | backup DIR | gc | audit-keygen | verify-log | healthcheck]")
+		fmt.Fprintln(os.Stderr, "usage: pratique [--config FILE] [serve | config check FILE | config export | lockcheck --registry URL [path...] | inventory --registry URL --project NAME [path...] | report [--days N] | backup DIR | gc | audit-keygen | verify-log | healthcheck]")
 		os.Exit(2)
 	}
 	if err != nil {
