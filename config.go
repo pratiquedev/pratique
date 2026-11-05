@@ -72,6 +72,13 @@ type fileConfig struct {
 		Composer string            `yaml:"composer,omitempty"`
 		Packages []quarantineEntry `yaml:"packages,omitempty"`
 	} `yaml:"quarantine,omitempty"`
+	AITriage struct {
+		Enabled    *bool  `yaml:"enabled,omitempty"`
+		APIKey     string `yaml:"api_key,omitempty"`
+		Model      string `yaml:"model,omitempty"`
+		BaseURL    string `yaml:"base_url,omitempty"`
+		DailyLimit string `yaml:"daily_limit,omitempty"`
+	} `yaml:"ai_triage,omitempty"`
 	Rules       map[string]ruleEntry `yaml:"rules,omitempty"`
 	Exceptions  []exceptionEntry     `yaml:"exceptions,omitempty"`
 	ThreatFeeds struct {
@@ -333,6 +340,11 @@ func applyConfigToEnv(f *fileConfig) error {
 		"PRATIQUE_AUDIT_KEY":          f.Server.AuditKey,
 		"PRATIQUE_METRICS_TOKEN":      f.Server.MetricsToken,
 		"PRATIQUE_WEBHOOK_URL":        f.Server.WebhookURL,
+		"PRATIQUE_AI_TRIAGE":          boolText(f.AITriage.Enabled),
+		"PRATIQUE_AI_API_KEY":         f.AITriage.APIKey,
+		"PRATIQUE_AI_MODEL":           f.AITriage.Model,
+		"PRATIQUE_AI_BASE_URL":        f.AITriage.BaseURL,
+		"PRATIQUE_AI_DAILY_LIMIT":     f.AITriage.DailyLimit,
 		"PRATIQUE_OIDC_ISSUER":        f.SSO.Issuer,
 		"PRATIQUE_OIDC_CLIENT_ID":     f.SSO.ClientID,
 		"PRATIQUE_OIDC_CLIENT_SECRET": f.SSO.ClientSecret,

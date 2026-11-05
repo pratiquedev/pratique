@@ -173,7 +173,34 @@ package's page, or allow the version, which replaces the hold.
 people's identities. Each lookup is recorded in the audit log.
 
 **Automate it** by running your agent on a schedule, such as a Claude Code routine that runs the `triage`
-prompt every hour. Pratique doesn't start agents itself, and it runs the same without one.
+prompt every hour, or let Pratique run one for you, as described next.
+
+### Built-in AI triage
+
+Everything flagged appears on the **Review** page, whether or not an AI is involved. A release stays
+there until a person marks it reviewed or sets an exception for it. Marking it reviewed changes nothing
+for clients.
+
+Pratique can also have an AI review each flagged release as it appears. This is off by default:
+
+```yaml
+ai_triage:
+  enabled: true
+  api_key: ${ANTHROPIC_API_KEY}
+  daily_limit: 50   # reviews in any 24 hours, to bound the cost
+```
+
+Every 5 minutes, Pratique sends up to 3 flagged releases to the Anthropic API, each with its findings and
+what changed since the previous version, up to 60 KB. **This sends the code of public packages to
+Anthropic.** Private packages are never sent. The model gets no tools, so text in a package can only
+influence the opinion it gives, and that opinion has the limits above: it can't let a package in. If it
+answers suspicious or malicious with high confidence, Pratique places a hold within the same limits,
+which you can lift on the package's page. If the model declines, or its answer can't be read, the release
+is recorded as "unsure" and isn't sent again.
+
+It works as the agent `bot:pratique-ai`, so its opinions and holds appear in the audit log like any other
+agent's. Turning it on also reviews anything still on the list from the past 30 days, up to the daily limit.
+`PRATIQUE_AI_BASE_URL` sends requests through a gateway, and `model` picks another Claude model.
 
 ## Run more than one instance
 

@@ -493,3 +493,6 @@ pre code { font-size: 0.8125rem; }
 @media (prefers-reduced-motion: reduce) {
   * { transition: none !important; scroll-behavior: auto !important; }
 }
+
+.review-snippet { margin-top: 0.25rem; overflow-wrap: anywhere; }
+.actions { display: flex; flex-wrap: wrap; gap: 0.5rem; align-items: center; }

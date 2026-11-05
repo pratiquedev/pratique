@@ -20,7 +20,8 @@ with a web UI, and needs no external services to get started.
   turn it on.
 - **Know who pulled what:** search every download by person, bot, package and version, and export it.
 - **Bring your own threat feeds:** add your own blocklist or a vendor's OSV feed alongside OSV.
-- **AI triage:** connect Claude or another AI over MCP to review what changed and record its opinion.
+- **Review queue:** every flagged release in one place, until a person has looked at it.
+- **AI triage:** turn it on to have Claude read what changed in each flagged release, or connect any AI over MCP. It records an opinion, and can never let a package in.
   It can raise concern, but it can never let a package in.
 - **Configuration as code:** keep every setting in `pratique.yaml`, and check it in CI.
 - **Integrity:** Pratique verifies each file's hash and pins it the first time it sees it, so it

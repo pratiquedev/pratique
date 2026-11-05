@@ -53,7 +53,7 @@ func newUI() (*uiT, error) {
 		return nil, err
 	}
 	u := &uiT{pages: map[string]*template.Template{}, bare: map[string]*template.Template{}}
-	for _, p := range []string{"overview", "packages", "package", "activity", "requests", "incidents", "tokens", "settings", "connect", "message", "diff", "simulate", "feeds", "exceptions"} {
+	for _, p := range []string{"overview", "packages", "package", "review", "activity", "requests", "incidents", "tokens", "settings", "connect", "message", "diff", "simulate", "feeds", "exceptions"} {
 		t, err := base.Clone()
 		if err != nil {
 			return nil, err
@@ -97,6 +97,8 @@ func eventLabel(e event) string {
 	switch e.Action {
 	case "cleared", "held", "refused", "incident", "published", "flagged":
 		return titleCase(e.Action)
+	case "review":
+		return "Review"
 	case "assessment":
 		return "AI assessment"
 	case "hold":
@@ -207,6 +209,7 @@ func (s *Server) uiRoutes() http.Handler {
 	mux.HandleFunc("GET /{$}", user(s.uiOverview))
 	mux.HandleFunc("GET /packages", user(s.uiPackages))
 	mux.HandleFunc("GET /packages/{eco}/{name...}", user(s.uiPackage))
+	mux.HandleFunc("GET /review", user(s.uiReview))
 	mux.HandleFunc("GET /activity", user(s.uiActivity))
 	mux.HandleFunc("GET /incidents", user(s.uiIncidents))
 	mux.HandleFunc("GET /requests", user(s.uiRequests))
@@ -225,6 +228,8 @@ func (s *Server) uiRoutes() http.Handler {
 	mux.HandleFunc("GET /feeds", user(s.uiFeeds))
 	mux.HandleFunc("GET /exceptions", user(s.uiExceptions))
 
+	mux.HandleFunc("POST /review/mark", admin(s.uiMarkReviewed))
+	mux.HandleFunc("POST /review/reopen", admin(s.uiReopenReview))
 	mux.HandleFunc("POST /overrides", admin(s.uiSetOverride))
 	mux.HandleFunc("POST /overrides/delete", admin(s.uiDeleteOverride))
 	mux.HandleFunc("POST /incidents/{id}/resolve", admin(s.uiResolveIncident))
@@ -245,6 +250,8 @@ func (s *Server) uiRoutes() http.Handler {
 // notices are fixed strings chosen by code, so a crafted link can't put words in the UI.
 var notices = map[string]string{
 	"exception-saved":    "Exception saved. It applies to the next request.",
+	"review-saved":       "Marked as reviewed.",
+	"review-reopened":    "Back in the review list.",
 	"exception-removed":  "Exception removed.",
 	"request-sent":       "Exception request sent. An admin will review it.",
 	"request-exists":     "A request for this version is already waiting for review.",
@@ -262,6 +269,7 @@ type pageData struct {
 	Nav             string
 	User            principal
 	OpenIncidents   int
+	ToReview        int
 	PendingRequests int
 	Notice          string
 	Data            any
@@ -279,7 +287,8 @@ func (s *Server) render(w http.ResponseWriter, r *http.Request, code int, page, 
 	}
 	err := s.db.QueryRowContext(r.Context(), `SELECT
 		(SELECT count(*) FROM incidents WHERE resolved_at IS NULL),
-		(SELECT count(*) FROM requests WHERE status='pending')`).Scan(&pd.OpenIncidents, &pd.PendingRequests)
+		(SELECT count(*) FROM requests WHERE status='pending'),
+		(SELECT count(*) FROM inspections i WHERE `+reviewWhere+`)`, s.reviewArgs()...).Scan(&pd.OpenIncidents, &pd.PendingRequests, &pd.ToReview)
 	if err != nil {
 		slog.Error("counting sidebar badges", "err", err)
 	}
@@ -759,7 +768,7 @@ var activityFilters = []activityFilter{
 	{"flagged", "Flagged", "'flagged'"},
 	{"refused", "Refused", "'refused'"},
 	{"incident", "Incidents", "'incident'"},
-	{"exceptions", "Exceptions", "'override','request'"},
+	{"exceptions", "Exceptions", "'override','request','review'"},
 	{"ai", "AI", "'assessment','hold','ai-access'"},
 	{"admin", "Admin", "'setting','token','login','published'"},
 }

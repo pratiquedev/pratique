@@ -1,0 +1,70 @@
+{{define "content"}}{{with .Data}}
+{{$admin := $.User.Admin}}
+<header class="page-head">
+  <div><h1>Review</h1><p class="page-sub">Releases where Pratique found new suspicious code, or an AI raised concern, waiting for a person to look. Reviewing doesn't change what clients can install.</p></div>
+</header>
+
+{{if .AIOn}}
+<p class="callout">AI triage is on, using <code>{{.AIModel}}</code>: {{.AIUsed}} of {{.AILimit}} reviews used in the past 24 hours. Its opinion helps you decide, and a "benign" verdict doesn't clear a release.</p>
+{{if .AIError}}<p class="callout callout-warn">{{.AIError}}</p>{{end}}
+{{else}}
+<p class="callout">AI triage is off. Turn it on with <code>ai_triage</code> in the config file, and an AI reads what changed in each flagged release and gives its opinion here. That sends the code of public packages to Anthropic, and private packages are never sent.</p>
+{{end}}
+
+{{if .Items}}
+<ul class="cards section">
+  {{range .Items}}
+  <li class="card">
+    <div class="card-head">
+      <div>
+        <h2><a class="code" href="{{pkgpath .Eco .Name}}">{{.Name}}</a> <span class="code">{{.Version}}</span></h2>
+        <p class="muted small">{{ecoLabel .Eco}}, flagged <span title="{{.Flagged.UTC.Format "2006-01-02 15:04 UTC"}}">{{ago .Flagged}}</span></p>
+      </div>
+      <div class="actions">
+        <a class="button" href="{{.DiffHref}}">See what changed</a>
+        {{if $admin}}
+        <form action="/overrides" method="post">
+          <input type="hidden" name="eco" value="{{.Eco}}"><input type="hidden" name="name" value="{{.Name}}"><input type="hidden" name="version" value="{{.Version}}"><input type="hidden" name="action" value="block"><input type="hidden" name="reason" value="Blocked after review">
+          <button type="submit" class="button">Block<span class="sr"> {{.Name}} {{.Version}}</span></button>
+        </form>
+        <form action="/review/mark" method="post">
+          <input type="hidden" name="eco" value="{{.Eco}}"><input type="hidden" name="name" value="{{.Name}}"><input type="hidden" name="version" value="{{.Version}}">
+          <button type="submit" class="button">Mark as reviewed<span class="sr"> {{.Name}} {{.Version}}</span></button>
+        </form>
+        {{end}}
+      </div>
+    </div>
+    {{if .Findings}}
+    <ul class="signals">
+      {{range .Findings}}<li><span class="tag">{{title .Severity}}</span> {{.Label}} in <code>{{.Path}}</code>{{if .Line}}, line {{.Line}}{{end}}{{if .Snippet}}<div class="code muted small review-snippet">{{.Snippet}}</div>{{end}}</li>{{end}}
+    </ul>
+    {{end}}
+    {{range .Assessments}}{{template "assessment" .}}{{end}}
+    {{if .Private}}<p class="muted small">This is a private package, so its code isn't sent to AI triage.</p>
+    {{else if .AIWaiting}}<p class="muted small">AI triage will review this release shortly.</p>{{end}}
+  </li>
+  {{end}}
+</ul>
+{{else}}
+<p class="empty panel section">Nothing to review. A release appears here when Pratique finds new suspicious code in it.</p>
+{{end}}
+
+{{if .Reviewed}}
+<section class="section">
+  <div class="section-head"><h2>Recently reviewed</h2></div>
+  <div class="table-wrap"><table>
+    <thead><tr><th scope="col">Release</th><th scope="col">Reviewed by</th><th scope="col">When</th>{{if $admin}}<th scope="col"><span class="sr">Action</span></th>{{end}}</tr></thead>
+    <tbody>
+    {{range .Reviewed}}
+      <tr>
+        <td><a class="code" href="{{pkgpath .Eco .Name}}">{{.Name}}</a> <span class="code">{{.Version}}</span></td>
+        <td>{{.Actor}}</td>
+        <td>{{ago .At}}</td>
+        {{if $admin}}<td><form action="/review/reopen" method="post"><input type="hidden" name="eco" value="{{.Eco}}"><input type="hidden" name="name" value="{{.Name}}"><input type="hidden" name="version" value="{{.Version}}"><button type="submit" class="button">Reopen<span class="sr"> {{.Name}} {{.Version}}</span></button></form></td>{{end}}
+      </tr>
+    {{end}}
+    </tbody>
+  </table></div>
+</section>
+{{end}}
+{{end}}{{end}}

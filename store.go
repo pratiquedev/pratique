@@ -128,6 +128,11 @@ CREATE TABLE assessments (
   eco TEXT NOT NULL, name TEXT NOT NULL, version TEXT NOT NULL, actor TEXT NOT NULL,
   verdict TEXT NOT NULL, confidence TEXT NOT NULL, reasoning TEXT NOT NULL, files TEXT NOT NULL,
   created_at INTEGER NOT NULL, PRIMARY KEY (eco, name, version, actor));
+`, `
+CREATE TABLE reviews (
+  eco TEXT NOT NULL, name TEXT NOT NULL, version TEXT NOT NULL, actor TEXT NOT NULL,
+  created_at INTEGER NOT NULL, PRIMARY KEY (eco, name, version));
+CREATE INDEX inspections_scanned ON inspections (scanned_at);
 `}
 
 type event struct {
