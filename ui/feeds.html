@@ -1,0 +1,59 @@
+{{define "content"}}{{with .Data}}
+<header class="page-head">
+  <div><h1>Threat feeds</h1><p class="page-sub">Where Pratique learns what to refuse. A version listed by any source here is refused.</p></div>
+</header>
+
+{{if .OSVOff}}
+<p class="callout callout-warn">OSV is turned off in the config file, so Pratique won't refuse reported malware unless a custom feed lists it.</p>
+{{end}}
+
+<div class="table-wrap"><table>
+  <thead><tr><th scope="col">Source</th><th scope="col">Type</th><th scope="col">Covers</th><th scope="col">Status</th><th scope="col">Last update</th></tr></thead>
+  <tbody>
+  {{range .Feeds}}
+    <tr>
+      <td class="cell-pkg"><strong>{{.Name}}</strong><div class="muted small code">{{.Source}}</div></td>
+      <td>{{.Type}}</td>
+      <td class="cell-why">{{.Covers}}{{if .HasEntries}}<div class="muted small">{{plural .Entries "package"}} listed</div>{{end}}{{with .Note}}<div class="muted small">{{.}}</div>{{end}}</td>
+      <td class="nowrap">
+        {{if not .Enabled}}<span class="pill pill-neutral"><span class="dot" aria-hidden="true"></span>Off</span>
+        {{else if .Error}}<span class="pill pill-refused"><span class="dot" aria-hidden="true"></span>Failing</span>
+        {{else if .LastOK.IsZero}}<span class="pill pill-neutral"><span class="dot" aria-hidden="true"></span>Waiting</span>
+        {{else}}<span class="pill pill-cleared"><span class="dot" aria-hidden="true"></span>Working</span>{{end}}
+        {{with .Error}}<div class="muted small">{{.}}. Using the last good copy.</div>{{end}}
+      </td>
+      <td class="nowrap muted">{{if .LastOK.IsZero}}Not yet{{else}}<span title="{{absolute .LastOK}}">{{ago .LastOK}}</span>{{end}}</td>
+    </tr>
+  {{end}}
+  </tbody>
+</table></div>
+
+<section class="panel section">
+  <h2>Add your own</h2>
+  <p class="muted">Add custom feeds in <code>pratique.yaml</code>{{if not .Managed}}, and start Pratique with <code>--config pratique.yaml</code>{{end}}. Each one refreshes every 15 minutes, and a failed refresh keeps the last good copy.</p>
+<pre><code>threat_feeds:
+  custom:
+    - name: security-team
+      url: https://intel.example.com/blocklist.txt?key=${INTEL_KEY}
+      format: blocklist
+    - name: vendor
+      url: https://vendor.example.com/osv.json
+      format: osv</code></pre>
+  <p class="muted">A <code>blocklist</code> has one package per line. Use <code>*</code> for every version:</p>
+<pre><code># registry  name             version  reason
+npm         left-padd        *        Typosquat seen in our incident 142
+python      requests-toolbox 1.2.3    Reported by the security team
+composer    acme/fake-lib    *        Not an approved vendor</code></pre>
+  <p class="muted"><code>osv</code> reads records in the <a href="https://ossf.github.io/osv-schema/" rel="noreferrer">OSV format</a>. Everything listed in a custom feed is refused, whatever its severity, so only add sources you trust.</p>
+</section>
+
+<section class="panel section">
+  <h2>Other checks Pratique does on its own</h2>
+  <dl class="facts">
+    <div><dt>Release inspection</dt><dd>Reads held and downloaded releases for suspicious new code</dd></div>
+    <div><dt>Typosquat list</dt><dd>{{.Popular}} popular package names, built in</dd></div>
+    <div><dt>Registry metadata</dt><dd>Install scripts, publishers, provenance and licenses</dd></div>
+  </dl>
+  <p class="muted small">You can tune these under <a href="/settings">Settings</a>.</p>
+</section>
+{{end}}{{end}}

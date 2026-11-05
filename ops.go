@@ -123,14 +123,11 @@ func (s *Server) handleReady(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "database unavailable", http.StatusServiceUnavailable)
 		return
 	}
-	f, err := os.CreateTemp(s.blobs, "ready-*")
-	if err != nil {
+	if err := s.store.Ready(r.Context()); err != nil {
 		slog.Error("readiness: storage", "err", err)
 		http.Error(w, "storage unavailable", http.StatusServiceUnavailable)
 		return
 	}
-	f.Close()
-	os.Remove(f.Name())
 	fmt.Fprintln(w, "ready")
 }
 
@@ -184,6 +181,9 @@ func runBackup(args []string) error {
 	if len(args) != 1 {
 		return errors.New("usage: pratique backup DIR")
 	}
+	if os.Getenv("PRATIQUE_DATABASE_URL") != "" {
+		return errors.New("this server uses Postgres, so back up with pg_dump. See docs/OPERATIONS.md")
+	}
 	src := env("PRATIQUE_DATA", "./data")
 	dst := args[0]
 	if err := os.MkdirAll(filepath.Join(dst, "blobs"), 0o700); err != nil {
@@ -222,7 +222,7 @@ func runBackup(args []string) error {
 		copied++
 		return nil
 	})
-	if err != nil {
+	if err != nil && !os.IsNotExist(err) {
 		return fmt.Errorf("copying blobs: %w", err)
 	}
 	fmt.Printf("Backed up the database and %d new files to %s\n", copied, dst)
@@ -251,6 +251,30 @@ func copyFile(from, to string) error {
 		return err
 	}
 	return os.Rename(out.Name(), to)
+}
+
+// runGC removes stored files nothing refers to. The server also does this daily.
+func runGC(configPath string) error {
+	managed, err := loadConfigFile(configPath)
+	if err != nil {
+		return err
+	}
+	cfg, err := configFromEnv()
+	if err != nil {
+		return err
+	}
+	cfg.Managed = managed
+	s, err := newServer(cfg)
+	if err != nil {
+		return err
+	}
+	defer s.db.Close()
+	n, err := s.gc(context.Background())
+	if err != nil {
+		return err
+	}
+	fmt.Printf("Removed %d unreferenced files\n", n)
+	return nil
 }
 
 // runHealthcheck is for container images with no shell or curl.

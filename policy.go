@@ -157,6 +157,7 @@ func releaseNumbers(v string) ([]int, bool) {
 type override struct {
 	Eco, Name, Version, Action, Reason, Actor string
 	CreatedAt, ExpiresAt                      time.Time
+	Managed                                   bool // set in the config file
 }
 
 type pkgPolicy struct {
@@ -167,6 +168,7 @@ type pkgPolicy struct {
 	rules       map[string]rule
 	typosquatOf string
 	overrides   map[string]override
+	findings    map[string][]finding
 }
 
 func (s *Server) reserved(name string) bool {
@@ -199,7 +201,16 @@ func (s *Server) policyFor(ctx context.Context, eco, name string) (*pkgPolicy, e
 	if err != nil {
 		return nil, err
 	}
-	p := &pkgPolicy{s: s, quarantine: q, mal: data.Malware, vulns: data.Vulns, rules: rules, overrides: m}
+	custom, err := s.customFeedEntries(ctx, eco, name)
+	if err != nil {
+		return nil, err
+	}
+	data.Malware = append(slices.Clip(data.Malware), custom...)
+	findings, err := s.inspectionsFor(ctx, eco, name)
+	if err != nil {
+		return nil, err
+	}
+	p := &pkgPolicy{s: s, quarantine: q, mal: data.Malware, vulns: data.Vulns, rules: rules, overrides: m, findings: findings}
 	if rules["typosquat"].Mode != modeOff {
 		p.typosquatOf = typosquatTarget(eco, name)
 	}
@@ -257,19 +268,30 @@ const maxQuarantine = 365 * 24 * time.Hour
 // quarantineFor returns the window for a package and where it came from: a rule for that package,
 // a rule for its registry, or the server default.
 func (s *Server) quarantineFor(ctx context.Context, eco, name string) (time.Duration, string, error) {
+	if m := s.cfg.Managed; m != nil {
+		if d, ok := m.Quarantine[eco+"\x00"+name]; ok && name != "" {
+			return d, "package", nil
+		}
+	}
 	var secs int64
 	var rule string
 	err := s.db.QueryRowContext(ctx,
 		`SELECT seconds, name FROM quarantine WHERE eco=? AND name IN (?, '') ORDER BY name DESC LIMIT 1`, eco, name).Scan(&secs, &rule)
 	switch {
-	case errors.Is(err, sql.ErrNoRows):
-		return s.cfg.Quarantine, "default", nil
-	case err != nil:
+	case err != nil && !errors.Is(err, sql.ErrNoRows):
 		return 0, "", err
-	case rule == "":
+	case err == nil && rule != "":
+		return time.Duration(secs) * time.Second, "package", nil
+	}
+	if m := s.cfg.Managed; m != nil {
+		if d, ok := m.Quarantine[eco+"\x00"]; ok {
+			return d, "registry", nil
+		}
+	}
+	if err == nil {
 		return time.Duration(secs) * time.Second, "registry", nil
 	}
-	return time.Duration(secs) * time.Second, "package", nil
+	return s.cfg.Quarantine, "default", nil
 }
 
 // exceptionHint tells a blocked developer where to ask for an exception.
@@ -285,6 +307,15 @@ func (s *Server) overridesFor(ctx context.Context, eco, name string) ([]override
 	}
 	defer rows.Close()
 	var out []override
+	managed := map[string]bool{}
+	if s.cfg.Managed != nil {
+		for _, m := range s.cfg.Managed.Exceptions {
+			if m.Eco == eco && m.Name == name && (m.ExpiresAt.IsZero() || m.ExpiresAt.After(s.now())) {
+				out = append(out, m)
+				managed[m.Version] = true
+			}
+		}
+	}
 	for rows.Next() {
 		o := override{Eco: eco, Name: name}
 		var ts, exp int64
@@ -295,7 +326,9 @@ func (s *Server) overridesFor(ctx context.Context, eco, name string) ([]override
 		if exp > 0 {
 			o.ExpiresAt = time.Unix(exp, 0)
 		}
-		out = append(out, o)
+		if !managed[o.Version] { // the file wins over the same exception made in the UI
+			out = append(out, o)
+		}
 	}
 	return out, rows.Err()
 }
@@ -316,6 +349,9 @@ func (s *Server) malware(ctx context.Context, eco, name string, force bool) ([]m
 // intel returns a package's OSV records. A stale copy is preferred to an outage, but a package with
 // no threat data at all is not served.
 func (s *Server) intel(ctx context.Context, eco, name string, force bool) (intelData, error) {
+	if s.cfg.Managed != nil && s.cfg.Managed.OSVDisabled {
+		return intelData{}, nil
+	}
 	var body []byte
 	var fetched int64
 	err := s.db.QueryRowContext(ctx, `SELECT body, fetched_at FROM intel WHERE eco=? AND name=?`, eco, name).Scan(&body, &fetched)
@@ -503,23 +539,8 @@ func eventsToRanges(events []map[string]string) []malRange {
 	return out
 }
 
-// recheckLoop reviews what has already been pulled, because a package can be reported as malware
-// long after it cleared quarantine.
-func (s *Server) recheckLoop(ctx context.Context) {
-	t := time.NewTicker(recheckEvery)
-	defer t.Stop()
-	for {
-		select {
-		case <-ctx.Done():
-			return
-		case <-t.C:
-			if err := s.recheck(ctx); err != nil && ctx.Err() == nil {
-				slog.Error("recheck failed", "err", err)
-			}
-		}
-	}
-}
-
+// recheck reviews what has already been pulled, because a package can be reported as malware long
+// after it cleared quarantine.
 func (s *Server) recheck(ctx context.Context) error {
 	rows, err := s.db.QueryContext(ctx, `SELECT DISTINCT eco, name, version FROM artifacts ORDER BY eco, name`)
 	if err != nil {
@@ -562,7 +583,13 @@ func (s *Server) recheckPackage(ctx context.Context, eco, name string) error {
 	if err != nil {
 		return err
 	}
-	rows, err := s.db.QueryContext(ctx, `SELECT DISTINCT version FROM artifacts WHERE eco=? AND name=?`, eco, name)
+	custom, err := s.customFeedEntries(ctx, eco, name)
+	if err != nil {
+		return err
+	}
+	mal = append(slices.Clip(mal), custom...)
+	// Only what a client actually received counts, since held releases are also fetched for inspection.
+	rows, err := s.db.QueryContext(ctx, `SELECT DISTINCT version FROM events WHERE eco=? AND name=? AND action='cleared'`, eco, name)
 	if err != nil {
 		return err
 	}

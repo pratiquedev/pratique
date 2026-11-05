@@ -1,0 +1,109 @@
+# Every Pratique setting can live in this file. Start the server with:
+#
+#   pratique --config pratique.yaml
+#
+# Check a change in CI before it ships:
+#
+#   pratique config check pratique.yaml
+#
+# Turn what's been set in the UI into a file:
+#
+#   pratique config export
+#
+# Anything set here is read-only in the UI, so this file stays the source of truth. Anything you leave
+# out keeps its default, or stays editable in the UI. An environment variable, such as
+# PRATIQUE_PUBLIC_URL, overrides the same server setting here. Keep secrets out of this file by using
+# ${VAR}, which is filled in from the environment.
+
+server:
+  listen: 0.0.0.0:8484
+  public_url: https://pratique.example.com
+  data_dir: /data
+  trust_proxy: true                     # only when a proxy is really in front
+  admin_token: ${PRATIQUE_ADMIN_TOKEN}  # break-glass sign-in; leave out to allow SSO only
+  audit_key: ${PRATIQUE_AUDIT_KEY}      # from: pratique audit-keygen
+  metrics_token: ${PRATIQUE_METRICS_TOKEN}
+  webhook_url: ${PRATIQUE_WEBHOOK_URL}
+
+sso:
+  issuer: https://idp.example.com
+  client_id: pratique
+  client_secret: ${OIDC_CLIENT_SECRET}
+  allowed: ["@example.com", contractor@partner.com]
+  admins: [alice@example.com, bob@example.com]
+  trust_email: false
+
+storage:
+  database_url: ${DATABASE_URL}         # leave out to use SQLite in data_dir
+  s3:                                   # leave out to use local disk
+    bucket: acme-pratique
+    region: eu-west-1
+    # endpoint: minio.example.com:9000
+    # prefix: pratique/
+    # access_key: ${S3_ACCESS_KEY}      # leave out to use the AWS credential chain
+    # secret_key: ${S3_SECRET_KEY}
+    # insecure: false
+
+upstreams:                              # these are the defaults
+  npm: https://registry.npmjs.org
+  pypi: https://pypi.org
+  pypi_files: https://files.pythonhosted.org
+  packagist: https://repo.packagist.org
+  packagist_api: https://packagist.org
+  composer_dist_hosts: [codeload.github.com, api.github.com, gitlab.com, bitbucket.org]
+
+access:
+  require_tokens: true                  # also require a token on a local address
+  reserved: ["@acme/*", "acme-*", "acme/*"]
+  client_tokens:                        # bots defined here instead of in the UI
+    ci: ${PRATIQUE_CI_TOKEN}
+
+quarantine:
+  default: 7d
+  npm: 7d
+  python: 3d
+  composer: 7d
+  packages:
+    - { registry: npm, name: typescript, hold: 1d }
+    - { registry: python, name: some-risky-package, hold: 30d }
+
+rules:                                  # action is off, warn or block
+  remote-dependency: { action: block }
+  suspicious-code: { action: warn, severity: high }
+  cve: { action: warn, severity: critical }
+  install-script: { action: warn }
+  install-script-added: { action: block }
+  composer-plugin: { action: warn }
+  new-publisher: { action: warn }
+  provenance-dropped: { action: warn }
+  typosquat: { action: block }
+  license: { action: block, deny: [AGPL-3.0, unknown] }
+
+exceptions:
+  - registry: npm
+    name: esbuild
+    version: "*"
+    action: allow
+    reason: Reviewed by the platform team, ticket SEC-142
+  - registry: npm
+    name: urgent-fix
+    version: 2.1.0
+    action: allow
+    reason: Needed for the 2026-11 security patch
+    expires: 2026-12-31                 # allows can expire; blocks last until removed
+  - registry: python
+    name: banned-package
+    version: "*"
+    action: block
+    reason: Not approved by legal
+
+threat_feeds:
+  osv:
+    enabled: true
+  custom:
+    - name: security-team
+      url: https://intel.example.com/blocklist.txt
+      format: blocklist                 # lines of: registry name version reason
+    - name: vendor
+      url: https://vendor.example.com/osv.json?key=${INTEL_KEY}
+      format: osv

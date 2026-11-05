@@ -12,6 +12,131 @@ terminate TLS, so put a proxy such as Caddy or nginx in front of it. The proxy m
 `Host` header and set `X-Forwarded-For`. Only set `PRATIQUE_TRUST_PROXY=true` when a proxy is
 actually in front, because otherwise clients can forge the addresses in your audit log.
 
+## Configuration as code
+
+Every setting can live in one file. [`pratique.example.yaml`](../pratique.example.yaml) shows them all.
+
+```sh
+pratique --config pratique.yaml            # or set PRATIQUE_CONFIG
+pratique config check pratique.yaml        # validate it, for example in CI
+pratique config export > pratique.yaml     # start from what's been set in the UI
+```
+
+- **The file wins.** Anything set in it shows as **In code** in the UI, which refuses to change it.
+  Anything you leave out stays editable in the UI.
+- **Changes need a restart.** Each new version of the file is recorded in the audit log, with its hash.
+- **Typos are errors.** An unknown key or rule stops the server from starting, so a typo can't quietly
+  weaken a policy.
+- **Secrets stay out of it.** Use `${VAR}` to fill a value from the environment. Export never includes
+  secrets.
+- **Environment variables win over the file** for server settings, so one deployment can differ from a
+  shared file.
+- **Replicas need the same file**, or they'll apply different policy.
+
+## Know who downloaded what
+
+Give each person and each bot their own token. **Downloads** then shows who pulled which package and
+version, when, and from what address, and you can filter it and export it as CSV. Create a bot's token
+as an admin by choosing **A bot or CI system**, so records name the system rather than whoever made
+the token. Tokens set in the config file count as bots too.
+
+Without a token, a client on a local address shows as `anonymous`. Set `access.require_tokens: true`
+to rule that out. Only files clients actually received count, so resolving a dependency doesn't.
+
+## Threat feeds
+
+**Threat feeds** shows every source and whether it's working. Pratique uses OSV by default, checked per
+package with changes picked up every 5 minutes. It can also read your own sources:
+
+```yaml
+threat_feeds:
+  custom:
+    - name: security-team
+      url: https://intel.example.com/blocklist.txt?key=${INTEL_KEY}
+      format: blocklist
+```
+
+A `blocklist` has lines of `registry name version reason`, where the version can be `*`. The `osv`
+format reads OSV records. Everything listed in a custom feed is refused, so only add sources you trust.
+Feeds refresh every 15 minutes. If a refresh fails or the file is malformed, Pratique keeps the last
+good copy and shows the feed as failing. A package newly listed after someone pulled it opens an
+incident. You can turn OSV off with `threat_feeds.osv.enabled: false`, but Pratique then won't refuse
+reported malware unless a custom feed lists it.
+
+## Release inspection
+
+When a release is held, or a client downloads one, Pratique fetches it in the background and reads the
+files inside. It never runs them or writes them out as files. **This means Pratique downloads held
+releases before anyone asks.** It looks for these signs, and most only count when the previous release
+didn't have them:
+
+| Sign | Severity | Counts even if the previous release had it |
+|---|---|---|
+| Runs code it decodes at runtime | High | Yes |
+| Downloads code and pipes it to a shell | High | Yes |
+| Contacts a host used to collect stolen data | High | Yes |
+| Python `.pth` file that runs code | High | Yes |
+| Install script runs a downloader or inline code | High | No |
+| Collects environment variables and has network access | Moderate | No |
+| Reads credential files | Moderate | No |
+| Heavily obfuscated code | Moderate | No |
+| Very long encoded data | Moderate | No |
+| Contains a compiled executable | Moderate | No |
+| `setup.py` overrides install commands | Moderate | No |
+
+A high-severity finding alerts your webhook. The **Suspicious code** rule starts on warn, and blocking
+with it refuses flagged versions. In a survey of 297 real releases, 3 packages (about 1%) had a
+high-severity finding counted, all benign, such as a secret scanner that mentions Telegram's API. So
+treat a flag as a reason to look, not as proof, and treat a clean result as "nothing found", not "safe".
+
+Limits: inspected releases stay in the cache, so storage grows with what clients request. Archives over 256 MB are skipped, prereleases aren't inspected unless requested, and each
+release gets one file inspected, a universal wheel or else the source archive.
+
+## Compare releases
+
+**See changes** on a package's page or an exception request shows what a release changed since the
+previous one, with suspicious files first. Package contents are shown as plain text, and never run.
+
+## Preview a change
+
+**Preview** next to a rule or quarantine setting shows what it would have done to the last 30 days of
+real downloads, including who would have been affected, without changing anything. Rules are judged
+with today's data, and quarantine by how old each release was when it was pulled. A preview of a
+longer quarantine also tells you which pulled versions were later reported as malware.
+
+## Blocked and allowed
+
+**Blocked and allowed** is the one place to see what's being kept out and why, every exception in force,
+and the requests waiting for a decision.
+
+## Run more than one instance
+
+SQLite and local disk suit one instance. To run several, every replica needs the same database and
+storage:
+
+```sh
+PRATIQUE_DATABASE_URL=postgres://pratique:PASSWORD@db.example.com:5432/pratique
+PRATIQUE_S3_BUCKET=acme-pratique
+PRATIQUE_S3_REGION=eu-west-1
+```
+
+- **Credentials:** without static S3 keys, Pratique uses the AWS environment variables, shared
+  config, then an instance or pod role.
+- **Other S3 services:** set `PRATIQUE_S3_ENDPOINT` as well.
+- **Moving data:** there's no migration from SQLite and local disk yet, so start fresh on the new
+  backends, or stay on one instance.
+- **Upgrades:** database migrations run at startup and take turns under a lock, so replicas can
+  start together. Upgrade them promptly, because older replicas aren't tested against a newer schema.
+- **Background jobs:** the threat feed, recheck and cleanup run on one replica at a time, and another
+  takes over if it stops.
+- **Temp files:** each replica still needs `PRATIQUE_DATA` for files being verified, with room for
+  your largest package.
+- **Load balancing:** any replica can serve any request, so no sticky sessions are needed.
+- **Login throttling:** this is per instance, so the limit multiplies with the number of replicas.
+
+Harden the bucket as well. Pratique hashes files from S3 as it serves them and aborts a download if
+they don't match, but a bucket should still be private, with versioning on.
+
 ## Single sign-on
 
 Create an OIDC application at your identity provider, with this redirect URL:
@@ -63,12 +188,17 @@ A value of 0 turns quarantine off for that scope. Known malware is refused eithe
 
 ## Risk rules
 
-Under **Settings**, each rule can be off, warn or block. They all start on warn, which shows a flag
-on the package page and logs a `flagged` event for each download, without stopping anything. Watch
-what a rule catches under **Activity**, then decide whether to block with it.
+Under **Settings**, each rule can be off, warn or block. Warn shows a flag on the package page and
+logs a `flagged` event for each download, without stopping anything. Watch what a rule catches under
+**Activity**, then decide whether to block with it.
+
+All rules start on warn except remote dependencies. npm fetches those straight from the URL, which
+skips every check here, so they start on block. In a sample of 291 popular packages, no latest version
+was affected, and 0.58% of all versions were, mostly old `pm2` releases.
 
 | Rule | Registries | Flags |
 |---|---|---|
+| Remote dependencies (starts on block) | npm | Dependencies on a URL or Git repository |
 | Known vulnerabilities | All | Versions affected by a CVE at or above your chosen severity |
 | Install scripts | npm | Versions that run code during install |
 | Install script newly added | npm | A recent version with a script when the one before had none |
@@ -90,6 +220,39 @@ Some things to expect before you block:
 
 `popular.txt` holds the names used for typosquat checks. Refresh it with
 `node scripts/gen-popular.mjs` now and then, and review the diff.
+
+## Audit log
+
+Each event's hash covers its contents and the previous hash, so editing, inserting or removing an
+event breaks the chain. To stop someone with database access from rebuilding it, sign it:
+
+```sh
+pratique audit-keygen   # prints PRATIQUE_AUDIT_KEY and a public key
+```
+
+Set `PRATIQUE_AUDIT_KEY` on every replica, and keep it out of the database and its backups. Keep the
+public key somewhere separate. Then check the log at any time, which needs only read access:
+
+```sh
+pratique verify-log --public-key PUBLIC_KEY --anchor HEAD
+```
+
+What it can and can't prove:
+
+| Change made with database access | Without the key | Detected by |
+|---|---|---|
+| Editing, inserting or removing an event | Can't re-sign the chain | `--public-key` |
+| Removing the newest events | Chain still looks valid | `--anchor` |
+| Clearing every hash, so the log looks older than the chain | Passes with a warning | `--anchor` |
+
+An anchor is the chain's head at a point in time. With `PRATIQUE_WEBHOOK_URL` set, Pratique posts one
+daily, so keep those messages somewhere the database's admins can't change. Without anchors, a
+warning about events "not protected by the chain" on a server that never ran an older version means
+the log was probably tampered with.
+
+Someone who has the signing key, such as a person with access to the running server, can forge
+events going forward. So this protects past records from database access, and doesn't protect
+against a full compromise of the server.
 
 ## Block direct access
 
@@ -216,9 +379,21 @@ Alert on `pratique_incidents_open > 0`, on `/readyz` failing, and on
 `pratique_feed_last_sync_timestamp_seconds` going stale. If the feed stops, the hourly recheck still
 runs, but new malware reports take longer to arrive.
 
+## Clean up storage
+
+The server removes unreferenced package files daily, and temp files left by interrupted requests.
+Those come from rejected uploads and interrupted requests. To run it by hand, use `pratique gc`.
+
+Cached packages are kept. The cache only grows for now, because a pinned file can't always be fetched
+again identically.
+
 ## Back up and restore
 
-Backups are safe while the server runs. Repeat runs copy only new package files.
+**Postgres and S3:** use `pg_dump` or your provider's snapshots, and bucket versioning or replication.
+`pratique backup` refuses to run on Postgres, so a backup can't silently miss your data.
+
+**SQLite and local disk:** backups are safe while the server runs. Repeat runs copy only new package
+files.
 
 ```sh
 PRATIQUE_DATA=/data pratique backup /backups/pratique

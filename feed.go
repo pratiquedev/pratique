@@ -20,28 +20,12 @@ const (
 	maxFeedRecord = 8 << 20
 )
 
-// feedLoop watches OSV's change feed, so a new report reaches cached packages within minutes
-// instead of waiting for the hourly recheck.
-func (s *Server) feedLoop(ctx context.Context) {
-	sync := func() {
-		if err := s.syncFeed(ctx); err != nil && ctx.Err() == nil {
-			slog.Warn("threat feed sync failed, will retry", "err", err)
-		}
-	}
-	sync()
-	t := time.NewTicker(feedEvery)
-	defer t.Stop()
-	for {
-		select {
-		case <-ctx.Done():
-			return
-		case <-t.C:
-			sync()
-		}
-	}
-}
-
+// syncFeed watches OSV's change feed, so a new report reaches cached packages within minutes instead
+// of waiting for the hourly recheck.
 func (s *Server) syncFeed(ctx context.Context) error {
+	if s.cfg.Managed != nil && s.cfg.Managed.OSVDisabled {
+		return nil
+	}
 	var errs []error
 	for _, eco := range []string{"npm", "pypi", "composer"} {
 		if err := s.syncFeedEcosystem(ctx, eco); err != nil {
@@ -111,6 +95,16 @@ func (s *Server) syncFeedEcosystem(ctx context.Context, eco string) error {
 	return err
 }
 
+// packageSeen reports whether this server has dealt with a package, which is the only time a feed
+// entry about it needs any work.
+func (s *Server) packageSeen(ctx context.Context, eco, name string) (bool, error) {
+	var seen int
+	err := s.db.QueryRowContext(ctx, `SELECT
+		(SELECT count(*) FROM meta WHERE eco=? AND name=?) + (SELECT count(*) FROM artifacts WHERE eco=? AND name=?)`,
+		eco, name, eco, name).Scan(&seen)
+	return seen > 0, err
+}
+
 func (s *Server) feedGet(ctx context.Context, u string) (io.ReadCloser, error) {
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet, u, nil)
 	if err != nil {
@@ -145,14 +139,11 @@ func (s *Server) handleFeedRecord(ctx context.Context, eco, base, id string) err
 			continue
 		}
 		name := normalizeForEco(eco, a.Package.Name)
-		var seen int
-		err := s.db.QueryRowContext(ctx, `SELECT
-			(SELECT count(*) FROM meta WHERE eco=? AND name=?) + (SELECT count(*) FROM artifacts WHERE eco=? AND name=?)`,
-			eco, name, eco, name).Scan(&seen)
+		seen, err := s.packageSeen(ctx, eco, name)
 		if err != nil {
 			return err
 		}
-		if seen == 0 {
+		if !seen {
 			continue
 		}
 		slog.Info("threat feed changed a known package", "id", id, "eco", eco, "name", name)

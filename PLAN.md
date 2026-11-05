@@ -13,10 +13,11 @@ public registries to developers and CI, and it decides what gets in.
    file all mean no package is served.
 2. **Enforce twice.** Metadata hides blocked versions so resolvers pick a safe one. The download
    path checks again, which catches lockfiles and direct URLs.
-3. **Never trust upstream content.** Pratique computes hashes itself, pins what it saw first and
-   never extracts or runs packages.
+3. **Never trust upstream content.** Pratique computes hashes itself and pins what it saw first. It
+   never runs a package. It reads inside archives only in memory, under hard limits, and treats every
+   name and size in them as untrusted.
 4. **Explain every decision.** Each block has a rule, a reason and a way to request an exception.
-5. **Stay small.** One Go binary with no external services or JS frameworks until they're needed.
+5. **Stay small.** One Go binary, with no external services required and no JS frameworks.
 
 ## Decisions
 
@@ -31,7 +32,7 @@ Each version ends up **cleared**, **held** (temporary) or **refused**. Rules run
 | 5 | A Composer release moved to a different commit | Refused |
 | 6 | Allow override, whole package | Cleared, but can't override rules 4 and 5 |
 | 7 | Missing publish time | Refused |
-| 8 | A risk rule set to block | Refused |
+| 8 | A risk rule set to block, including remote dependencies by default | Refused |
 | 9 | Newer than the quarantine window (default 7 days) | Held |
 | 10 | Otherwise | Cleared, with any warnings shown and logged |
 
@@ -43,7 +44,8 @@ npm / pip / uv ──▶ /npm, /pypi ──▶ policy ──▶ metadata + blob 
 browser ─────────▶ UI ───overrides───┘◀── OSV threat data, rechecked hourly
 ```
 
-- **Storage:** SQLite (WAL) for state and content-addressed files on disk for artifacts.
+- **Storage:** SQLite and local disk by default, or Postgres and S3 for more than one instance.
+  Package files are content-addressed in both.
 - **Network:** upstream hosts are fixed by config, so metadata can't send Pratique elsewhere.
 - **Auth:** OIDC sessions for people, hashed personal tokens for package clients, and an optional
   admin token for break-glass and scripts. Anonymous package access exists only on loopback.
@@ -62,7 +64,7 @@ browser ─────────▶ UI ───overrides───┘◀─�
 - [x] Audit log, overrides and web UI
 - [x] Tests, plus an end-to-end check with real `npm`, `pip` and `uv`
 
-### M2: Team-ready (current)
+### M2: Team-ready (done)
 - [x] Quarantine windows per registry and per package, set in the UI
 - [x] OIDC SSO with admin and viewer roles, sessions and personal access tokens
 - [x] Exception requests: developer asks, admin approves, optional expiry
@@ -71,13 +73,13 @@ browser ─────────▶ UI ───overrides───┘◀─�
 - [x] Bypass checks: `pratique lockcheck` for CI, and egress-blocking recipes
 - [x] Docker image, health checks, Prometheus metrics and backups
 - [x] Slack and webhook alerts for incidents and requests
-- [ ] Verify the Docker image builds and runs (needs a machine with Docker running)
+- [x] Verify the Docker image builds and runs
 - [ ] Verify SSO against a real identity provider (tested so far against a real OIDC flow with a
       fake issuer)
 
 **Done when:** a team of 20 can use it through SSO, and CI fails if a lockfile points elsewhere.
 
-### M3: Composer and deeper checks (current)
+### M3: Composer and deeper checks (done)
 - [x] Composer v2 metadata with download URLs rewritten and Git source fallback removed
 - [x] Commit and first-seen tracking, because Packagist has no file hashes and its dates can be forged
 - [x] Private Composer packages and `composer audit` forwarding
@@ -86,21 +88,39 @@ browser ─────────▶ UI ───overrides───┘◀─�
 - [x] Typosquat, new-publisher and install-script-added signals
 - [x] Provenance-dropped signal for npm and Python
 - [x] OSV change feed, so a new report reaches cached packages within minutes
-- [ ] Verify with the real Composer client (`scripts/e2e.sh` runs it once Composer is installed)
+- [x] Verify with the real Composer client
 - [ ] Cryptographic provenance verification (Sigstore), beyond checking that provenance is present
 
-**Done when:** Composer has the same guarantees as npm and Python.
+### M4: Production hardening (current)
+- [x] Postgres and S3 backends, verified by running the whole test suite on real servers
+- [x] Tamper-evident audit log: a signed hash chain, with anchors published outside the server
+- [x] Horizontal scaling: shared sessions and tokens, with leases for background jobs
+- [x] Storage cleanup for unreferenced files
+- [x] Automated security review, with its findings fixed
+- [ ] Independent security review by a human or firm
+- [ ] Verify against AWS S3 and IAM roles (tested so far on MinIO with static keys)
+- [ ] Verify SSO against a real identity provider (tested so far against a real OIDC flow with a
+      fake issuer)
 
-### M4: Production hardening
-- [ ] Postgres and S3 backends, once SQLite or local disk actually falls short
-- [ ] Signed, tamper-evident audit log
-- [ ] Horizontal scaling and storage cleanup
-- [ ] Independent security review
+**Done when:** an outside reviewer has signed off, and it has run under real load.
+
+### M5: Knowing what's inside, and running it as code (current)
+- [x] Release inspection: heuristics on held and downloaded releases, compared with the previous one
+- [x] Release diff in the UI, linked from packages and exception requests
+- [x] Policy preview against the last 30 days of real downloads
+- [x] Downloads page: who pulled what and when, with CSV export and separate bot tokens
+- [x] Custom threat feeds, and a page showing every source and its status
+- [x] Every setting in `pratique.yaml`, read-only in the UI when set there
+- [x] One page for what's blocked, why, and every exception
 
 ## Known limits
 
 - Registries often delete malware before Pratique sees it, so the quarantine does most of the
   work during an attack, and the malware rule mostly covers the gap until the deletion.
+- Someone with database write access can still remove the newest audit events, or clear every hash
+  so the log looks older than the chain. Only an anchor published outside the server can prove that.
+- The cache only grows. Unreferenced files are cleaned up, but there's no eviction by age yet.
+- Login throttling is per instance, so its limit multiplies with the number of replicas.
 - Composer has weaker integrity than npm and Python. Packagist publishes no file hashes, so the
   first download is trusted over TLS and pinned from then on.
 - The first time Pratique sees a Composer package, it has to accept upstream dates, so a backdated
@@ -112,6 +132,11 @@ browser ─────────▶ UI ───overrides───┘◀─�
   the filtered result if that becomes a bottleneck.
 - Malware matching relies on OSV wording for older records, and version ranges compare only the
   numeric release. Anything ambiguous, such as a prerelease at a range boundary, gets blocked.
+- Inspection is a set of heuristics, not a verdict. It reads one file per release (a universal wheel
+  or the source archive), so a malicious platform-specific wheel isn't examined, and neither are
+  prereleases unless someone asks. A clean result doesn't mean a package is safe.
+- Inspection happens in the background. With a very short quarantine, a client can get a release
+  before it's been inspected.
 - OSV only knows about reported malware, so an attack that outlasts the quarantine gets through.
 - A proxy protects only those who can't bypass it, so egress blocking is required for real
   enforcement. See [docs/OPERATIONS.md](docs/OPERATIONS.md).

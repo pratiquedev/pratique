@@ -58,7 +58,7 @@ func (s *Server) insertPrivate(ctx context.Context, tx interface {
 	ExecContext(context.Context, string, ...any) (sql.Result, error)
 }, eco, name, version, file, sum string, size int64, meta []byte, publisher string) (bool, error) {
 	res, err := tx.ExecContext(ctx,
-		`INSERT OR IGNORE INTO private_files (eco, name, version, file, sha256, size, meta, publisher, published_at) VALUES (?,?,?,?,?,?,?,?,?)`,
+		`INSERT INTO private_files (eco, name, version, file, sha256, size, meta, publisher, published_at) VALUES (?,?,?,?,?,?,?,?,?) ON CONFLICT DO NOTHING`,
 		eco, name, version, file, sum, size, meta, publisher, s.now().Unix())
 	if err != nil {
 		return false, err
@@ -148,7 +148,7 @@ func (s *Server) npmPublish(w http.ResponseWriter, r *http.Request, name string)
 		return
 	}
 
-	sum, size, err := s.storeBlob(bytes.NewReader(tarball))
+	sum, size, err := s.storeBlob(ctx, bytes.NewReader(tarball), nil)
 	if err != nil {
 		s.unavailable(w, err)
 		return
@@ -176,7 +176,7 @@ func (s *Server) npmPublish(w http.ResponseWriter, r *http.Request, name string)
 		if v != version {
 			continue
 		}
-		if _, err := tx.ExecContext(ctx, `INSERT OR REPLACE INTO private_tags (name, tag, version) VALUES (?,?,?)`, name, tag, version); err != nil {
+		if _, err := tx.ExecContext(ctx, `INSERT INTO private_tags (name, tag, version) VALUES (?,?,?) ON CONFLICT (name, tag) DO UPDATE SET version=excluded.version`, name, tag, version); err != nil {
 			s.unavailable(w, err)
 			return
 		}
@@ -339,7 +339,7 @@ func (s *Server) pypiUpload(w http.ResponseWriter, r *http.Request) {
 		s.unavailable(w, err)
 		return
 	}
-	sum, size, err := s.storeBlob(f)
+	sum, size, err := s.storeBlob(r.Context(), f, nil)
 	if err != nil {
 		s.unavailable(w, err)
 		return

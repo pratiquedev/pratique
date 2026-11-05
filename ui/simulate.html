@@ -1,0 +1,48 @@
+{{define "content"}}{{with .Data}}
+<nav class="crumbs" aria-label="Breadcrumb"><a href="/settings">Settings</a></nav>
+<header class="page-head">
+  <div>
+    <h1>{{if .RuleLabel}}Preview: {{.RuleLabel}} on {{.Mode}}{{else}}Preview: {{.RegistryLabel}} quarantine of {{window .Window}}{{end}}</h1>
+    <p class="page-sub">What this would have done to the last 30 days of real downloads. Nothing has been changed.{{if .Param}} Setting: {{.Param}}.{{end}}</p>
+  </div>
+</header>
+
+{{if and .RuleLabel (ne .Mode "block")}}
+<p class="callout">Only blocking stops downloads, so this setting wouldn't have stopped any. Choose block to preview its effect.</p>
+{{end}}
+
+<dl class="metrics metrics-3">
+  <div><dt>{{if .RuleLabel}}Versions it would stop{{else}}Versions it would hold{{end}}</dt><dd>{{.Total}}</dd></div>
+  <div><dt>Downloads affected</dt><dd>{{.Downloads}}</dd></div>
+  <div><dt>People and systems affected</dt><dd>{{len .Actors}}</dd></div>
+</dl>
+
+{{if .CaughtMalware}}
+<p class="callout callout-good">This window would have held {{plural .CaughtMalware "version"}} that were later reported as malware.</p>
+{{end}}
+{{if .Truncated}}<p class="callout">This covers the {{.Limit}} packages with the most versions pulled, out of more.</p>{{end}}
+{{if .Unreadable}}<p class="callout callout-warn">{{plural .Unreadable "package"}} couldn't be checked, because the registry or threat data was unavailable.</p>{{end}}
+
+{{if .Rows}}
+<div class="table-wrap"><table>
+  <thead><tr><th scope="col">Package</th><th scope="col">Why</th><th scope="col" class="num">Downloads</th><th scope="col">Who</th><th scope="col">Last pulled</th></tr></thead>
+  <tbody>
+  {{range .Rows}}
+    <tr>
+      <td class="cell-pkg"><a class="code" href="{{pkgpath .Eco .Name}}">{{.Name}}</a> <span class="code muted">{{.Version}}</span><div class="muted small">{{ecoLabel .Eco}}</div></td>
+      <td class="cell-why">{{.Reason}}</td>
+      <td class="num">{{.Downloads}}</td>
+      <td class="cell-who">{{join .Actors ", "}}</td>
+      <td class="nowrap muted" title="{{absolute .Last}}">{{ago .Last}}</td>
+    </tr>
+  {{end}}
+  </tbody>
+</table></div>
+{{if lt (len .Rows) .Total}}<p class="muted small table-note">Showing the 200 with the most downloads, of {{.Total}}.</p>{{end}}
+{{else if .Pulled}}
+<p class="empty panel">This wouldn't have affected any of the {{plural .Pulled "version"}} pulled in the last 30 days.</p>
+{{else}}
+<p class="empty panel">Nothing has been pulled in the last 30 days, so there's no history to preview against.</p>
+{{end}}
+<p class="pager"><a class="button" href="/settings">Back to settings</a></p>
+{{end}}{{end}}

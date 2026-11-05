@@ -1,0 +1,65 @@
+{{define "content"}}{{with .Data}}
+{{$days := .Filter.Days}}
+<header class="page-head">
+  <div><h1>Downloads</h1><p class="page-sub">Who downloaded which package and version, and when. Each person or bot is identified by their access token.</p></div>
+</header>
+
+{{if .Anonymous}}
+<p class="callout callout-warn">Some downloads show as “anonymous”, because a client on this machine connected without a token. Set <code>access.require_tokens: true</code> to require one everywhere.</p>
+{{end}}
+
+<form class="toolbar toolbar-wide" action="/downloads" method="get" role="search">
+  <div class="field field-grow"><label for="package">Package</label><input id="package" name="package" value="{{.Filter.Package}}" autocomplete="off" spellcheck="false"></div>
+  <div class="field"><label for="version">Version</label><input id="version" name="version" value="{{.Filter.Version}}" autocomplete="off" spellcheck="false" class="input-mid"></div>
+  <div class="field"><label for="actor">Who</label><input id="actor" name="actor" value="{{.Filter.Actor}}" autocomplete="off" spellcheck="false"></div>
+  <div class="field"><label for="days">Period</label>
+    <select id="days" name="days">{{range .Windows}}<option value="{{.}}" {{if eq . $days}}selected{{end}}>{{if eq . 1}}Last day{{else}}Last {{.}} days{{end}}</option>{{end}}</select></div>
+  <button type="submit" class="button">Search</button>
+</form>
+
+{{if .Actors}}
+<section class="section section-first">
+  <div class="section-head"><h2>Who</h2></div>
+  <div class="table-wrap"><table>
+    <thead><tr><th scope="col">Person or bot</th><th scope="col">Type</th><th scope="col" class="num">Downloads</th><th scope="col" class="num">Packages</th><th scope="col">Last download</th></tr></thead>
+    <tbody>
+    {{range .Actors}}
+      <tr>
+        <td class="cell-who"><a href="/downloads?actor={{.Actor}}&amp;days={{$days}}">{{.Actor}}</a></td>
+        <td>{{if .Bot}}<span class="tag">Bot</span>{{else if eq .Actor "anonymous"}}<span class="tag">No token</span>{{else}}Person{{end}}</td>
+        <td class="num">{{.Downloads}}</td>
+        <td class="num">{{.Packages}}</td>
+        <td class="nowrap muted" title="{{absolute .Last}}">{{ago .Last}}</td>
+      </tr>
+    {{end}}
+    </tbody>
+  </table></div>
+</section>
+{{end}}
+
+<section class="section">
+  <div class="section-head">
+    <h2>{{plural .Total "download"}}</h2>
+    <a class="small" href="/downloads.csv?{{.Query}}">Export CSV</a>
+  </div>
+  {{if .Events}}
+  <div class="table-wrap"><table>
+    <thead><tr><th scope="col">Package</th><th scope="col">Version</th><th scope="col">Who</th><th scope="col">Address</th><th scope="col">When</th></tr></thead>
+    <tbody>
+    {{range .Events}}
+      <tr>
+        <td class="cell-pkg"><a class="code" href="{{pkgpath .Eco .Name}}">{{.Name}}</a><div class="muted small">{{ecoLabel .Eco}}</div></td>
+        <td class="code nowrap" title="{{.Detail}}">{{.Version}}</td>
+        <td class="cell-who">{{.Actor}}</td>
+        <td class="code muted nowrap">{{.IP}}</td>
+        <td class="nowrap muted" title="{{absolute .TS}}">{{ago .TS}}</td>
+      </tr>
+    {{end}}
+    </tbody>
+  </table></div>
+  {{if .Next}}<p class="pager"><a class="button" href="/downloads?{{if .HasQuery}}{{.Query}}&amp;{{end}}before={{.Next}}">Show older downloads</a></p>{{end}}
+  {{else}}
+  <p class="empty panel">No downloads match this search. Metadata lookups aren't counted, only files clients actually received.</p>
+  {{end}}
+</section>
+{{end}}{{end}}

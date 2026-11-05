@@ -1,4 +1,6 @@
-# Put a TLS proxy in front of this. PRATIQUE_PUBLIC_URL must be the address clients use.
+# One instance on SQLite and local disk. Put a TLS proxy in front of this.
+# PRATIQUE_PUBLIC_URL must be the address clients use.
+# To run several replicas, see "Run more than one instance" in docs/OPERATIONS.md.
 services:
   pratique:
     build: .

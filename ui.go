@@ -12,6 +12,7 @@ import (
 	"log/slog"
 	"net/http"
 	"net/url"
+	"path/filepath"
 	"regexp"
 	"sort"
 	"strconv"
@@ -32,25 +33,26 @@ const maxVersionsShown = 100
 
 func newUI() (*uiT, error) {
 	funcs := template.FuncMap{
-		"ago":        ago,
-		"absolute":   func(t time.Time) string { return t.UTC().Format("2006-01-02 15:04 UTC") },
-		"plural":     plural,
-		"pkgpath":    func(eco, name string) string { return "/packages/" + eco + "/" + name },
-		"ecoLabel":   ecoLabel,
-		"join":       strings.Join,
-		"bytes":      humanBytes,
-		"title":      titleCase,
-		"eventLabel": eventLabel,
-		"eventClass": eventClass,
-		"window":     quarantineLabel,
-		"ruleLabel":  ruleLabel,
+		"ago":          ago,
+		"absolute":     func(t time.Time) string { return t.UTC().Format("2006-01-02 15:04 UTC") },
+		"plural":       plural,
+		"pkgpath":      func(eco, name string) string { return "/packages/" + eco + "/" + name },
+		"ecoLabel":     ecoLabel,
+		"join":         strings.Join,
+		"bytes":        humanBytes,
+		"title":        titleCase,
+		"eventLabel":   eventLabel,
+		"eventClass":   eventClass,
+		"window":       quarantineLabel,
+		"ruleLabel":    ruleLabel,
+		"inspectLabel": inspectRuleLabel,
 	}
 	base, err := template.New("layout.html").Funcs(funcs).ParseFS(uiFS, "ui/layout.html")
 	if err != nil {
 		return nil, err
 	}
 	u := &uiT{pages: map[string]*template.Template{}, bare: map[string]*template.Template{}}
-	for _, p := range []string{"overview", "packages", "package", "activity", "requests", "incidents", "tokens", "settings", "connect", "message"} {
+	for _, p := range []string{"overview", "packages", "package", "activity", "requests", "incidents", "tokens", "settings", "connect", "message", "diff", "simulate", "downloads", "feeds", "exceptions"} {
 		t, err := base.Clone()
 		if err != nil {
 			return nil, err
@@ -207,6 +209,12 @@ func (s *Server) uiRoutes() http.Handler {
 	mux.HandleFunc("POST /tokens/{id}/revoke", user(s.uiRevokeToken))
 	mux.HandleFunc("GET /connect", user(s.uiConnect))
 	mux.HandleFunc("GET /settings", user(s.uiSettings))
+	mux.HandleFunc("GET /diff/{eco}/{name...}", user(s.uiDiff))
+	mux.HandleFunc("GET /simulate", user(s.uiSimulate))
+	mux.HandleFunc("GET /downloads", user(s.uiDownloads))
+	mux.HandleFunc("GET /downloads.csv", user(s.uiDownloadsCSV))
+	mux.HandleFunc("GET /feeds", user(s.uiFeeds))
+	mux.HandleFunc("GET /exceptions", user(s.uiExceptions))
 
 	mux.HandleFunc("POST /overrides", admin(s.uiSetOverride))
 	mux.HandleFunc("POST /overrides/delete", admin(s.uiDeleteOverride))
@@ -252,8 +260,13 @@ type pageData struct {
 
 func (s *Server) render(w http.ResponseWriter, r *http.Request, code int, page, title string, data any) {
 	pd := pageData{Title: title, Nav: page, User: principalOf(r), Data: data, Notice: notices[r.URL.Query().Get("notice")]}
-	if pd.Nav == "package" {
+	switch pd.Nav {
+	case "package", "diff":
 		pd.Nav = "packages"
+	case "simulate":
+		pd.Nav = "settings"
+	case "requests":
+		pd.Nav = "exceptions"
 	}
 	err := s.db.QueryRowContext(r.Context(), `SELECT
 		(SELECT count(*) FROM incidents WHERE resolved_at IS NULL),
@@ -467,7 +480,7 @@ func (s *Server) uiOverview(w http.ResponseWriter, r *http.Request) {
 	err = s.db.QueryRowContext(ctx, `SELECT
 		(SELECT count(*) FROM meta WHERE eco<>'pypi-json') + (SELECT count(DISTINCT eco||name) FROM private_files),
 		(SELECT count(*) FROM artifacts),
-		(SELECT coalesce(sum(size),0) FROM artifacts),
+		(SELECT CAST(coalesce(sum(size),0) AS BIGINT) FROM artifacts),
 		(SELECT coalesce(max(fetched_at),0) FROM intel)`).Scan(&pkgs, &files, &stored, &intelAt)
 	if err != nil {
 		s.serverError(w, r, err)
@@ -515,7 +528,7 @@ func (s *Server) uiPackages(w http.ResponseWriter, r *http.Request) {
 		SELECT eco, name, private, seen_at,
 		  (SELECT count(*) FROM events e WHERE e.eco=seen.eco AND e.name=seen.name AND e.action='cleared'),
 		  (SELECT count(*) FROM events e WHERE e.eco=seen.eco AND e.name=seen.name AND e.action IN ('held','refused'))
-		FROM seen WHERE ?='' OR instr(lower(name), lower(?))>0
+		FROM seen WHERE ?='' OR lower(name) LIKE '%' || lower(?) || '%'
 		ORDER BY seen_at DESC LIMIT 200`, q, q)
 	if err != nil {
 		s.serverError(w, r, err)
@@ -568,53 +581,14 @@ func (s *Server) releases(ctx context.Context, eco, name string) ([]release, err
 	if err != nil {
 		return nil, err
 	}
-	published := map[string]time.Time{}
-	facts := map[string]versionFacts{}
-	switch eco {
-	case "composer":
-		versions, err := s.composerLoad(ctx, name)
-		if err != nil {
-			return nil, err
-		}
-		for _, v := range versions {
-			published[v.Version], facts[v.Version] = v.Published, v.Facts
-		}
-	case "npm":
-		body, err := s.fetchMeta(ctx, eco, name)
-		if err != nil {
-			return nil, err
-		}
-		doc, err := parseNPM(body)
-		if err != nil {
-			return nil, err
-		}
-		for v := range doc.versions {
-			published[v] = doc.published(v)
-		}
-		facts = npmFacts(doc, s.now())
-	default:
-		body, err := s.fetchMeta(ctx, eco, name)
-		if err != nil {
-			return nil, err
-		}
-		doc, err := parsePyPI(body)
-		if err != nil {
-			return nil, err
-		}
-		for _, f := range doc.Files {
-			v := pypiVersion(f.Filename)
-			if t := f.uploaded(); t.After(published[v]) {
-				published[v] = t
-			} else if _, ok := published[v]; !ok {
-				published[v] = t
-			}
-		}
-		facts = pypiFacts(doc, s.pypiLicense(ctx, name, pol), s.now())
+	versions, err := s.packageVersions(ctx, eco, name)
+	if err != nil {
+		return nil, err
 	}
-	out := make([]release, 0, len(published))
-	for v, t := range published {
-		vd := pol.check(v, t, facts[v])
-		out = append(out, release{Version: v, Published: t, Verdict: vd, Status: vd.Status()})
+	out := make([]release, 0, len(versions))
+	for v, info := range versions {
+		vd := pol.check(v, info.Published, info.Facts)
+		out = append(out, release{Version: v, Published: info.Published, Verdict: vd, Status: vd.Status()})
 	}
 	sort.Slice(out, func(i, j int) bool {
 		if !out[i].Published.Equal(out[j].Published) {
@@ -932,10 +906,32 @@ func (s *Server) saveOverride(ctx context.Context, tx interface {
 	return err
 }
 
+// managedConflict stops the UI changing a setting the config file owns. The file would silently win
+// anyway, so the person is told where the setting really lives.
+func (s *Server) managedConflict(w http.ResponseWriter, r *http.Request) {
+	s.message(w, r, http.StatusConflict, "This is set in the config file", "Change it in "+filepath.Base(s.cfg.Managed.File)+" and restart Pratique, so the file stays the source of truth.")
+}
+
+func (s *Server) managedException(eco, name, version string) bool {
+	if s.cfg.Managed == nil {
+		return false
+	}
+	for _, m := range s.cfg.Managed.Exceptions {
+		if m.Eco == eco && m.Name == name && m.Version == version {
+			return true
+		}
+	}
+	return false
+}
+
 func (s *Server) uiSetOverride(w http.ResponseWriter, r *http.Request) {
 	eco, name := r.PostFormValue("eco"), normalizeForEco(r.PostFormValue("eco"), r.PostFormValue("name"))
 	version, action := r.PostFormValue("version"), r.PostFormValue("action")
 	reason := strings.TrimSpace(r.PostFormValue("reason"))
+	if s.managedException(eco, name, version) {
+		s.managedConflict(w, r)
+		return
+	}
 	if !validName(eco, name) || !versionRe.MatchString(version) || (action != "allow" && action != "block") {
 		s.message(w, r, http.StatusBadRequest, "That exception wasn't saved", "The package, version or action isn't valid. Go back to the package and try again.")
 		return
@@ -968,6 +964,10 @@ func (s *Server) uiDeleteOverride(w http.ResponseWriter, r *http.Request) {
 	eco, name, version := r.PostFormValue("eco"), normalizeForEco(r.PostFormValue("eco"), r.PostFormValue("name")), r.PostFormValue("version")
 	if !validName(eco, name) {
 		s.message(w, r, http.StatusBadRequest, "That exception wasn't removed", "The package name isn't valid.")
+		return
+	}
+	if s.managedException(eco, name, version) {
+		s.managedConflict(w, r)
 		return
 	}
 	if _, err := s.db.ExecContext(r.Context(), `DELETE FROM overrides WHERE eco=? AND name=? AND version=?`, eco, name, version); err != nil {
@@ -1052,12 +1052,14 @@ func (s *Server) uiCreateRequest(w http.ResponseWriter, r *http.Request) {
 	}
 	ctx := r.Context()
 	res, err := s.db.ExecContext(ctx,
-		`INSERT OR IGNORE INTO requests (eco, name, version, reason, requester, created_at, status) VALUES (?,?,?,?,?,?,'pending')`,
+		`INSERT INTO requests (eco, name, version, reason, requester, created_at, status) VALUES (?,?,?,?,?,?,'pending') ON CONFLICT DO NOTHING`,
 		eco, name, version, reason, actorOf(r), s.now().Unix())
 	if err != nil {
 		s.serverError(w, r, err)
 		return
 	}
+	// Whoever reviews this should be able to see what the release changes.
+	s.enqueueInspections(ctx, eco, name, []string{version})
 	back := "/packages/" + eco + "/" + name
 	if n, _ := res.RowsAffected(); n == 0 {
 		noticeRedirect(w, r, back, "request-exists")
@@ -1141,12 +1143,12 @@ func (s *Server) uiDenyRequest(w http.ResponseWriter, r *http.Request) {
 type tokenRow struct {
 	ID                             int64
 	Name, Owner                    string
-	Publish                        bool
+	Publish, Bot                   bool
 	CreatedAt, LastUsed, ExpiresAt time.Time
 }
 
 func (s *Server) tokenList(ctx context.Context, p principal) ([]tokenRow, error) {
-	q := `SELECT id, name, owner, publish, created_at, coalesce(last_used,0), coalesce(expires_at,0) FROM tokens`
+	q := `SELECT id, name, owner, publish, bot, created_at, coalesce(last_used,0), coalesce(expires_at,0) FROM tokens`
 	args := []any{}
 	if !p.Admin {
 		q += ` WHERE owner=?`
@@ -1161,7 +1163,7 @@ func (s *Server) tokenList(ctx context.Context, p principal) ([]tokenRow, error)
 	for rows.Next() {
 		var t tokenRow
 		var created, used, exp int64
-		if err := rows.Scan(&t.ID, &t.Name, &t.Owner, &t.Publish, &created, &used, &exp); err != nil {
+		if err := rows.Scan(&t.ID, &t.Name, &t.Owner, &t.Publish, &t.Bot, &created, &used, &exp); err != nil {
 			return nil, err
 		}
 		t.CreatedAt = time.Unix(created, 0)
@@ -1209,12 +1211,17 @@ func (s *Server) uiCreateToken(w http.ResponseWriter, r *http.Request) {
 		s.message(w, r, http.StatusBadRequest, "That token wasn't created", "Choose one of the offered expiry options.")
 		return
 	}
-	plain, err := s.createToken(r.Context(), p.Actor, name, publish, time.Duration(days)*24*time.Hour)
+	bot := r.PostFormValue("kind") == "bot"
+	if bot && !p.Admin {
+		s.message(w, r, http.StatusForbidden, "Admin access required", "Only admins can create tokens for bots. Ask an admin to create one.")
+		return
+	}
+	plain, err := s.createToken(r.Context(), p.Actor, name, publish, bot, time.Duration(days)*24*time.Hour)
 	if err != nil {
 		s.serverError(w, r, err)
 		return
 	}
-	s.logEvent(r.Context(), event{Actor: p.Actor, IP: s.clientIP(r), Action: "token", Rule: "created", Detail: fmt.Sprintf("created token %q (publish access: %t)", name, publish)})
+	s.logEvent(r.Context(), event{Actor: p.Actor, IP: s.clientIP(r), Action: "token", Rule: "created", Detail: fmt.Sprintf("created token %q (publish access: %t, bot: %t)", name, publish, bot)})
 	// Rendered directly, not redirected, so the secret never appears in a URL. It's shown once.
 	s.renderTokens(w, r, plain)
 }
@@ -1279,17 +1286,23 @@ func (s *Server) uiSettings(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 	type regView struct {
-		Eco    string
-		Window time.Duration
-		Rule   *quarantineRule
-		Value  int
-		Hours  bool
+		Eco     string
+		Window  time.Duration
+		Rule    *quarantineRule
+		Value   int
+		Hours   bool
+		Managed bool
 	}
 	var regs []regView
 	for _, eco := range []string{"npm", "pypi", "composer"} {
 		v := regView{Eco: eco, Window: s.cfg.Quarantine, Rule: registry[eco]}
 		if v.Rule != nil {
 			v.Window = v.Rule.Window
+		}
+		if s.cfg.Managed != nil {
+			if d, ok := s.cfg.Managed.Quarantine[eco+"\x00"]; ok {
+				v.Window, v.Managed, v.Rule = d, true, nil
+			}
 		}
 		if v.Window%(24*time.Hour) == 0 {
 			v.Value = int(v.Window / (24 * time.Hour))
@@ -1316,18 +1329,43 @@ func (s *Server) uiSettings(w http.ResponseWriter, r *http.Request) {
 	if feedAt > 0 {
 		feedTime = time.Unix(feedAt, 0)
 	}
+	var managedPackages []quarantineRule
+	configFile := ""
+	if s.cfg.Managed != nil {
+		configFile = filepath.Base(s.cfg.Managed.File)
+		for key, d := range s.cfg.Managed.Quarantine {
+			eco, name, _ := strings.Cut(key, "\x00")
+			if name != "" {
+				managedPackages = append(managedPackages, quarantineRule{Eco: eco, Name: name, Actor: "config file", Window: d})
+			}
+		}
+		sort.Slice(managedPackages, func(i, j int) bool { return managedPackages[i].Name < managedPackages[j].Name })
+	}
 	s.render(w, r, http.StatusOK, "settings", "Settings", map[string]any{
-		"Rules": ruleList, "FeedAt": feedTime,
+		"Rules": ruleList, "FeedAt": feedTime, "ManagedPackages": managedPackages, "ConfigFile": configFile,
 		"Registries": regs, "Packages": packages, "Default": s.cfg.Quarantine,
 		"Reserved": s.cfg.Reserved, "SSO": s.cfg.OIDCIssuer != "", "Issuer": s.cfg.OIDCIssuer,
+		"AuditSigned": s.cfg.AuditKey != nil, "Database": databaseLabel(s.db), "Storage": storageLabel(s.store),
 		"Webhook": s.cfg.WebhookURL != "", "Metrics": s.cfg.MetricsToken != "", "Anonymous": s.cfg.AllowAnonymous,
 		"AdminToken": s.cfg.AdminToken != "", "PublicURL": s.cfg.PublicURL,
 	})
 }
 
+func (s *Server) managedQuarantine(eco, name string) bool {
+	if s.cfg.Managed == nil {
+		return false
+	}
+	_, ok := s.cfg.Managed.Quarantine[eco+"\x00"+name]
+	return ok
+}
+
 func (s *Server) uiSetQuarantine(w http.ResponseWriter, r *http.Request) {
 	eco := r.PostFormValue("eco")
 	name := normalizeForEco(eco, strings.TrimSpace(r.PostFormValue("name")))
+	if s.managedQuarantine(eco, name) {
+		s.managedConflict(w, r)
+		return
+	}
 	if ecoLabel(eco) == "" || (name != "" && !validName(eco, name)) {
 		s.message(w, r, http.StatusBadRequest, "That setting wasn't saved", "The registry or package name isn't valid.")
 		return
@@ -1370,6 +1408,10 @@ func (s *Server) uiDeleteQuarantine(w http.ResponseWriter, r *http.Request) {
 		s.message(w, r, http.StatusBadRequest, "That rule wasn't removed", "The registry isn't valid.")
 		return
 	}
+	if s.managedQuarantine(eco, name) {
+		s.managedConflict(w, r)
+		return
+	}
 	if _, err := s.db.ExecContext(r.Context(), `DELETE FROM quarantine WHERE eco=? AND name=?`, eco, name); err != nil {
 		s.serverError(w, r, err)
 		return
@@ -1380,6 +1422,20 @@ func (s *Server) uiDeleteQuarantine(w http.ResponseWriter, r *http.Request) {
 		back = "/packages/" + eco + "/" + name
 	}
 	noticeRedirect(w, r, back, "quarantine-removed")
+}
+
+func databaseLabel(d *dbT) string {
+	if d.pg {
+		return "Postgres"
+	}
+	return "SQLite"
+}
+
+func storageLabel(b blobStore) string {
+	if s3, ok := b.(*s3Store); ok {
+		return "S3 bucket " + s3.bucket
+	}
+	return "Local disk"
 }
 
 // --- Connect

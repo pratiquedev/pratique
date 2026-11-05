@@ -157,7 +157,8 @@ func (s *Server) pypiProject(w http.ResponseWriter, r *http.Request, rawName str
 		return
 	}
 
-	facts := pypiFacts(doc, s.pypiLicense(ctx, name, pol), s.now())
+	facts := pypiFacts(doc, s.pypiLicense(ctx, name, pol.rules["license"].Param), s.now())
+	held := map[string]time.Time{}
 	kept := []pypiFile{}
 	versions := map[string]bool{}
 	withheld := 0
@@ -168,6 +169,9 @@ func (s *Server) pypiProject(w http.ResponseWriter, r *http.Request, rawName str
 		ver := pypiVersion(f.Filename)
 		// Evaluated per file: a new wheel added to an old release gets its own quarantine.
 		v := pol.check(ver, f.uploaded(), facts[ver])
+		if v.Rule == "quarantine" && ver != "" && f.uploaded().After(held[ver]) {
+			held[ver] = f.uploaded()
+		}
 		if !v.OK || f.Hashes["sha256"] == "" {
 			if v.OK {
 				v = verdict{Rule: "no-hash", Reason: "the registry declares no sha256 for this file"}
@@ -183,6 +187,7 @@ func (s *Server) pypiProject(w http.ResponseWriter, r *http.Request, rawName str
 		versions[ver] = true
 	}
 
+	s.enqueueHeld(ctx, "pypi", name, held)
 	if withheld > 0 {
 		s.logEventOnce(ctx, event{
 			Actor: actorOf(r), IP: s.clientIP(r), Eco: "pypi", Name: name, Version: newest,
@@ -270,7 +275,7 @@ func (s *Server) pypiFileGet(w http.ResponseWriter, r *http.Request, rawName, fi
 		s.unavailable(w, err)
 		return
 	}
-	facts := pypiFacts(doc, s.pypiLicense(r.Context(), name, pol), s.now())
+	facts := pypiFacts(doc, s.pypiLicense(r.Context(), name, pol.rules["license"].Param), s.now())
 	for _, f := range doc.Files {
 		if f.Filename != dist {
 			continue

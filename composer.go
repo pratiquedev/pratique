@@ -175,6 +175,7 @@ func (s *Server) composerSeen(ctx context.Context, name string, versions []compo
 		return err
 	}
 	baseline := len(known) == 0
+	var moved []*composerVersion
 	tx, err := s.db.BeginTx(ctx, nil)
 	if err != nil {
 		return err
@@ -188,7 +189,7 @@ func (s *Server) composerSeen(ctx context.Context, name string, versions []compo
 			if baseline {
 				first = 0
 			}
-			if _, err := tx.ExecContext(ctx, `INSERT OR IGNORE INTO seen_versions (eco, name, version, ref, first_seen) VALUES ('composer',?,?,?,?)`, name, v.Version, v.Reference, first); err != nil {
+			if _, err := tx.ExecContext(ctx, `INSERT INTO seen_versions (eco, name, version, ref, first_seen) VALUES ('composer',?,?,?,?) ON CONFLICT DO NOTHING`, name, v.Version, v.Reference, first); err != nil {
 				return err
 			}
 			e = seen{ref: v.Reference, first: first}
@@ -198,10 +199,18 @@ func (s *Server) composerSeen(ctx context.Context, name string, versions []compo
 		}
 		if e.ref != "" && v.Reference != "" && e.ref != v.Reference {
 			v.Facts.Refuse = "this release moved from commit " + e.ref + " to " + v.Reference + " after it was published"
-			s.openIncident(ctx, "hash-changed", "composer", name, v.Version, v.Facts.Refuse)
+			moved = append(moved, v)
 		}
 	}
-	return tx.Commit()
+	if err := tx.Commit(); err != nil {
+		return err
+	}
+	// After the commit: opening an incident writes on another connection, and on SQLite it would
+	// wait on this transaction's lock until it gave up, losing the incident.
+	for _, v := range moved {
+		s.openIncident(ctx, "hash-changed", "composer", name, v.Version, v.Facts.Refuse)
+	}
+	return nil
 }
 
 func composerDeclared(v composerVersion) string {
@@ -322,6 +331,7 @@ func (s *Server) composerMetadata(w http.ResponseWriter, r *http.Request, name s
 		shas[f] = h
 	}
 
+	held := map[string]time.Time{}
 	kept := []map[string]json.RawMessage{}
 	withheld := 0
 	var newest string
@@ -329,6 +339,9 @@ func (s *Server) composerMetadata(w http.ResponseWriter, r *http.Request, name s
 	var newestVerdict verdict
 	for _, v := range versions {
 		vd := pol.check(v.Version, v.Published, v.Facts)
+		if vd.Rule == "quarantine" {
+			held[v.Version] = v.Published
+		}
 		if vd.OK && v.DistURL == "" {
 			vd = verdict{Rule: "no-dist", Reason: "this release has no downloadable archive, and installing from Git isn't allowed"}
 		}
@@ -358,10 +371,13 @@ func (s *Server) composerMetadata(w http.ResponseWriter, r *http.Request, name s
 		}
 		out["dist"] = dist
 		// Without a source, Composer can't fall back to cloning from Git and skipping this proxy.
-		delete(out, "source")
-		delete(out, "notification-url")
+		// The other keys are ways a package entry could send a download somewhere else.
+		for _, k := range []string{"source", "source-mirrors", "dist-mirrors", "transport-options", "notification-url"} {
+			delete(out, k)
+		}
 		kept = append(kept, out)
 	}
+	s.enqueueHeld(ctx, "composer", name, held)
 	if withheld > 0 {
 		s.logEventOnce(ctx, event{
 			Actor: actorOf(r), IP: s.clientIP(r), Eco: "composer", Name: name, Version: newest,
@@ -465,26 +481,39 @@ func (s *Server) composerUpload(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "pratique: publishing needs a token with publish access. An admin can create one at "+s.cfg.PublicURL+"/tokens", http.StatusForbidden)
 		return
 	}
+	var manifest map[string]json.RawMessage
 	h := sha1.New()
-	sum, size, err := s.storeBlob(io.TeeReader(http.MaxBytesReader(w, r.Body, maxPublishBytes), h))
+	// The manifest decides whether this upload is allowed, so it's read before anything is stored.
+	sum, size, err := s.storeBlob(ctx, io.TeeReader(http.MaxBytesReader(w, r.Body, maxPublishBytes), h), func(path string) error {
+		var err error
+		manifest, err = readComposerManifest(path)
+		if err != nil {
+			return errUploadRejected{err.Error()}
+		}
+		name := rawString(manifest, "name")
+		if !composerNameRe.MatchString(name) {
+			return errUploadRejected{"composer.json needs a valid lowercase name, such as acme/core"}
+		}
+		if !s.reserved(name) {
+			return errUploadRejected{name + " doesn't match PRATIQUE_RESERVED. Only reserved names can be published, so a private package can't shadow a public one"}
+		}
+		return nil
+	})
+	var rejected errUploadRejected
+	if errors.As(err, &rejected) {
+		code := http.StatusBadRequest
+		if strings.Contains(rejected.msg, "PRATIQUE_RESERVED") {
+			code = http.StatusForbidden
+		}
+		http.Error(w, "pratique: "+rejected.msg, code)
+		return
+	}
 	if err != nil {
 		http.Error(w, "pratique: could not read the upload", http.StatusBadRequest)
 		return
 	}
 	shasum := hex.EncodeToString(h.Sum(nil))
-	manifest, err := readComposerManifest(s.blobPath(sum))
-	if err != nil {
-		http.Error(w, "pratique: "+err.Error(), http.StatusBadRequest)
-		return
-	}
 	name := rawString(manifest, "name")
-	if !composerNameRe.MatchString(name) {
-		http.Error(w, "pratique: composer.json needs a valid lowercase name, such as acme/core", http.StatusBadRequest)
-		return
-	}
-	if !s.publishAllowed(w, r, name) {
-		return
-	}
 	manifest["version"], _ = json.Marshal(version)
 	manifest["time"], _ = json.Marshal(s.now().UTC().Format(time.RFC3339))
 	meta, err := json.Marshal(struct {
@@ -508,6 +537,10 @@ func (s *Server) composerUpload(w http.ResponseWriter, r *http.Request) {
 	s.recordPublish(ctx, r, "composer", name, version, file, sum)
 	writeJSON(w, http.StatusCreated, map[string]any{"ok": true, "name": name, "version": version})
 }
+
+type errUploadRejected struct{ msg string }
+
+func (e errUploadRejected) Error() string { return e.msg }
 
 // readComposerManifest reads composer.json from a zip's root or its single top-level folder. It
 // only ever reads that one small file, so an uploaded archive is never unpacked.

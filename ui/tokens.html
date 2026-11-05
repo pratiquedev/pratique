@@ -1,7 +1,7 @@
 {{define "content"}}{{with .Data}}
 {{$admin := $.User.Admin}}{{$me := $.User.Actor}}
 <header class="page-head">
-  <div><h1>Access tokens</h1><p class="page-sub">Tokens let npm, pip, uv and CI use Pratique, and show who pulled each package in the audit log.</p></div>
+  <div><h1>Access tokens</h1><p class="page-sub">Tokens let npm, pip, uv, Composer and CI use Pratique, and are how <a href="/downloads">Downloads</a> knows who pulled each package. Give each person and each bot their own.</p></div>
 </header>
 
 {{with .Created}}
@@ -18,7 +18,8 @@
   <form action="/tokens" method="post" class="inline-form">
     <div class="field field-grow"><label for="name">Name</label><input id="name" name="name" required maxlength="60" placeholder="laptop"></div>
     <div class="field"><label for="exp">Expires</label><select id="exp" name="expires_days">{{range .Expiries}}<option value="{{.Days}}">{{.Label}}</option>{{end}}</select></div>
-    {{if $admin}}<label class="check"><input type="checkbox" name="publish"> Can publish private packages</label>{{end}}
+    {{if $admin}}<div class="field"><label for="kind">For</label><select id="kind" name="kind"><option value="person">Me</option><option value="bot">A bot or CI system</option></select></div>
+    <label class="check"><input type="checkbox" name="publish"> Can publish private packages</label>{{end}}
     <button type="submit" class="button button-primary">Create token</button>
   </form>
 </section>
@@ -31,7 +32,7 @@
     <tbody>
     {{range .List}}
       <tr>
-        <td>{{.Name}}</td>
+        <td>{{.Name}}{{if .Bot}} <span class="tag">Bot</span>{{end}}</td>
         <td class="cell-who">{{.Owner}}</td>
         <td>{{if .Publish}}<span class="tag">Read and publish</span>{{else}}Read{{end}}</td>
         <td class="nowrap muted">{{if .LastUsed.IsZero}}Never{{else}}<span title="{{absolute .LastUsed}}">{{ago .LastUsed}}</span>{{end}}</td>

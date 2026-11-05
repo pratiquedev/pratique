@@ -3,8 +3,8 @@ package main
 
 import (
 	"context"
+	"crypto/ed25519"
 	"crypto/rand"
-	"database/sql"
 	"encoding/hex"
 	"errors"
 	"fmt"
@@ -42,6 +42,17 @@ type Config struct {
 
 	WebhookURL   string
 	MetricsToken string
+	AuditKey     ed25519.PrivateKey
+	Managed      *managedSettings // policy from the config file, if there is one
+
+	DatabaseURL string // Postgres, for running more than one instance
+	S3Bucket    string
+	S3Endpoint  string
+	S3Region    string
+	S3Prefix    string
+	S3AccessKey string
+	S3SecretKey string
+	S3Insecure  bool
 
 	NPMUpstream       string
 	PyPIUpstream      string
@@ -55,13 +66,15 @@ type Config struct {
 
 type Server struct {
 	cfg     Config
-	db      *sql.DB
-	blobs   string
+	db      *dbT
+	store   blobStore
+	scratch string // local temp files, on the same filesystem as a local store
 	http    *http.Client
 	plain   *http.Client // webhooks and the identity provider, which pick their own hosts
 	now     func() time.Time
 	ui      *uiT
 	limiter loginLimiter
+	holder  string // identifies this instance for leases
 
 	oidcMu       sync.Mutex
 	oidcProvider *oidc.Provider
@@ -93,6 +106,14 @@ func configFromEnv() (Config, error) {
 		Allowed:           csvList(strings.ToLower(os.Getenv("PRATIQUE_OIDC_ALLOWED"))),
 		WebhookURL:        os.Getenv("PRATIQUE_WEBHOOK_URL"),
 		MetricsToken:      os.Getenv("PRATIQUE_METRICS_TOKEN"),
+		DatabaseURL:       os.Getenv("PRATIQUE_DATABASE_URL"),
+		S3Bucket:          os.Getenv("PRATIQUE_S3_BUCKET"),
+		S3Endpoint:        env("PRATIQUE_S3_ENDPOINT", "s3.amazonaws.com"),
+		S3Region:          os.Getenv("PRATIQUE_S3_REGION"),
+		S3Prefix:          os.Getenv("PRATIQUE_S3_PREFIX"),
+		S3AccessKey:       os.Getenv("PRATIQUE_S3_ACCESS_KEY"),
+		S3SecretKey:       os.Getenv("PRATIQUE_S3_SECRET_KEY"),
+		S3Insecure:        os.Getenv("PRATIQUE_S3_INSECURE") == "true",
 		NPMUpstream:       env("PRATIQUE_NPM_UPSTREAM", "https://registry.npmjs.org"),
 		PyPIUpstream:      env("PRATIQUE_PYPI_UPSTREAM", "https://pypi.org"),
 		PyPIFiles:         env("PRATIQUE_PYPI_FILES", "https://files.pythonhosted.org"),
@@ -104,6 +125,14 @@ func configFromEnv() (Config, error) {
 	}
 
 	var err error
+	if v := os.Getenv("PRATIQUE_AUDIT_KEY"); v != "" {
+		if c.AuditKey, err = parseAuditKey(v); err != nil {
+			return c, err
+		}
+	}
+	if c.DatabaseURL != "" && !strings.HasPrefix(c.DatabaseURL, "postgres://") && !strings.HasPrefix(c.DatabaseURL, "postgresql://") {
+		return c, errors.New("PRATIQUE_DATABASE_URL must be a postgres:// URL")
+	}
 	if c.Quarantine, err = time.ParseDuration(env("PRATIQUE_QUARANTINE", "168h")); err != nil || c.Quarantine < 0 || c.Quarantine > maxQuarantine {
 		return c, fmt.Errorf("PRATIQUE_QUARANTINE must be a duration from 0h to %s", maxQuarantine)
 	}
@@ -133,7 +162,7 @@ func configFromEnv() (Config, error) {
 	}
 	ip := net.ParseIP(host)
 	loopback := host == "localhost" || (ip != nil && ip.IsLoopback())
-	c.AllowAnonymous = loopback && len(c.ClientTokens) == 0
+	c.AllowAnonymous = loopback && len(c.ClientTokens) == 0 && os.Getenv("PRATIQUE_REQUIRE_TOKENS") != "true"
 
 	c.PublicURL = strings.TrimRight(os.Getenv("PRATIQUE_PUBLIC_URL"), "/")
 	if c.PublicURL == "" {
@@ -153,11 +182,21 @@ func env(k, def string) string {
 }
 
 func newServer(cfg Config) (*Server, error) {
-	blobs := filepath.Join(cfg.DataDir, "blobs")
-	if err := os.MkdirAll(blobs, 0o700); err != nil {
+	scratch := filepath.Join(cfg.DataDir, "blobs")
+	if err := os.MkdirAll(scratch, 0o700); err != nil {
 		return nil, err
 	}
-	db, err := openDB(filepath.Join(cfg.DataDir, "pratique.db"))
+	db, err := openDatabase(cfg.DatabaseURL, filepath.Join(cfg.DataDir, "pratique.db"))
+	if err != nil {
+		return nil, err
+	}
+	var store blobStore = &localStore{dir: scratch}
+	if cfg.S3Bucket != "" {
+		if store, err = newS3Store(cfg); err != nil {
+			return nil, err
+		}
+	}
+	holder, err := randomHex(8)
 	if err != nil {
 		return nil, err
 	}
@@ -165,7 +204,7 @@ func newServer(cfg Config) (*Server, error) {
 	if err != nil {
 		return nil, err
 	}
-	s := &Server{cfg: cfg, db: db, blobs: blobs, now: time.Now, ui: ui, plain: &http.Client{Timeout: 15 * time.Second}}
+	s := &Server{cfg: cfg, db: db, store: store, scratch: scratch, holder: holder, now: time.Now, ui: ui, plain: &http.Client{Timeout: 15 * time.Second}}
 	s.http = &http.Client{
 		Timeout: 10 * time.Minute,
 		// Metadata must not be able to walk Pratique to arbitrary hosts through a redirect.
@@ -216,23 +255,104 @@ func (s *Server) clientIP(r *http.Request) string {
 	return host
 }
 
+// jobTick is how often each replica checks whether a job is due, which is also how quickly another
+// replica takes over from one that stopped.
+const jobTick = time.Minute
+
+// runJob runs a background job once per interval across all replicas: whichever replica first finds
+// the lease expired does the work, so the schedule survives restarts and crashes.
+func (s *Server) runJob(ctx context.Context, name string, every time.Duration, job func(context.Context) error) {
+	run := func() {
+		ok, err := s.acquireLease(ctx, name, every)
+		if err != nil {
+			if ctx.Err() == nil {
+				slog.Warn("could not check a job lease", "job", name, "err", err)
+			}
+			return
+		}
+		if !ok {
+			return
+		}
+		if err := job(ctx); err != nil && ctx.Err() == nil {
+			slog.Warn("background job failed, will retry", "job", name, "err", err)
+		}
+	}
+	run()
+	t := time.NewTicker(min(every, jobTick))
+	defer t.Stop()
+	for {
+		select {
+		case <-ctx.Done():
+			return
+		case <-t.C:
+			run()
+		}
+	}
+}
+
+func (s *Server) acquireLease(ctx context.Context, name string, ttl time.Duration) (bool, error) {
+	now := s.now().Unix()
+	if _, err := s.db.ExecContext(ctx, `INSERT INTO leases (name, holder, expires_at) VALUES (?,'',0) ON CONFLICT DO NOTHING`, name); err != nil {
+		return false, err
+	}
+	res, err := s.db.ExecContext(ctx, `UPDATE leases SET holder=?, expires_at=? WHERE name=? AND expires_at<=?`,
+		s.holder, now+int64(ttl/time.Second), name, now)
+	if err != nil {
+		return false, err
+	}
+	n, err := res.RowsAffected()
+	return n > 0, err
+}
+
+// releaseLeases lets a restarted server pick its jobs up straight away, for example to load a feed
+// added to the config file. After a crash, they wait for the lease to expire instead.
+func (s *Server) releaseLeases() {
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
+	if _, err := s.db.ExecContext(ctx, `UPDATE leases SET expires_at=0 WHERE holder=?`, s.holder); err != nil {
+		slog.Warn("could not release job leases", "err", err)
+	}
+}
+
 func main() {
 	var err error
+	args := os.Args[1:]
+	configPath := ""
+	if len(args) >= 2 && args[0] == "--config" {
+		configPath, args = args[1], args[2:]
+	}
 	cmd := "serve"
-	if len(os.Args) > 1 {
-		cmd = os.Args[1]
+	if len(args) > 0 {
+		cmd = args[0]
+		args = args[1:]
 	}
 	switch cmd {
 	case "serve":
-		err = run()
+		err = run(configPath)
 	case "lockcheck":
-		err = runLockcheck(os.Args[2:])
+		err = runLockcheck(args)
 	case "backup":
-		err = runBackup(os.Args[2:])
+		err = runBackup(args)
 	case "healthcheck":
 		err = runHealthcheck()
+	case "gc":
+		err = runGC(configPath)
+	case "audit-keygen":
+		err = runAuditKeygen()
+	case "verify-log":
+		_, err = loadConfigFile(configPath)
+		if err == nil {
+			err = runVerifyLog(args)
+		}
+	case "config":
+		if configPath != "" {
+			if _, err = loadConfigFile(configPath); err != nil {
+				break
+			}
+		}
+		err = runConfig(args)
 	default:
-		fmt.Fprintln(os.Stderr, "usage: pratique [serve | lockcheck --registry URL [path...] | backup DIR | healthcheck]")
+		fmt.Fprintln(os.Stderr, "usage: pratique [--config FILE] [serve | config check FILE | config export | lockcheck --registry URL [path...] | backup DIR | gc | audit-keygen | verify-log | healthcheck]")
 		os.Exit(2)
 	}
 	if err != nil {
@@ -241,11 +361,16 @@ func main() {
 	}
 }
 
-func run() error {
+func run(configPath string) error {
+	managed, err := loadConfigFile(configPath)
+	if err != nil {
+		return err
+	}
 	cfg, err := configFromEnv()
 	if err != nil {
 		return err
 	}
+	cfg.Managed = managed
 	if cfg.AdminToken == "" && cfg.OIDCIssuer == "" {
 		b := make([]byte, 24)
 		if _, err := rand.Read(b); err != nil {
@@ -260,8 +385,15 @@ func run() error {
 	}
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
-	go s.recheckLoop(ctx)
-	go s.feedLoop(ctx)
+	s.recordConfigLoad(ctx)
+	go s.runJob(ctx, "feed", feedEvery, s.syncFeed)
+	go s.runJob(ctx, "custom-feeds", customFeedEvery, s.syncCustomFeeds)
+	go s.runJob(ctx, "recheck", recheckEvery, s.recheck)
+	go s.runJob(ctx, "inspect", inspectEvery, s.runInspections)
+	go s.runJob(ctx, "daily", 24*time.Hour, func(ctx context.Context) error {
+		_, err := s.gc(ctx)
+		return errors.Join(err, s.publishAnchor(ctx))
+	})
 
 	srv := &http.Server{
 		Addr:              cfg.Listen,
@@ -273,6 +405,7 @@ func run() error {
 		shutdown, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 		defer cancel()
 		srv.Shutdown(shutdown)
+		s.releaseLeases()
 	}()
 	slog.Info("pratique listening", "url", cfg.PublicURL, "quarantine", cfg.Quarantine.String(), "sso", cfg.OIDCIssuer != "")
 	if err := srv.ListenAndServe(); !errors.Is(err, http.ErrServerClosed) {

@@ -115,17 +115,17 @@ func (s *Server) lookupClientToken(ctx context.Context, tok string) (principal, 
 	}
 	for name, want := range s.cfg.ClientTokens {
 		if tokenEqual(tok, want) {
-			return principal{Actor: name}, true, nil
+			return principal{Actor: botPrefix + name}, true, nil
 		}
 	}
 	var id int64
 	var name, owner string
-	var publish bool
+	var publish, bot bool
 	var lastUsed int64
 	// The lookup is by hash, so timing reveals nothing useful about the token.
 	err := s.db.QueryRowContext(ctx,
-		`SELECT id, name, owner, publish, coalesce(last_used, 0) FROM tokens
-		 WHERE hash=? AND (expires_at IS NULL OR expires_at>?)`, hashSecret(tok), s.now().Unix()).Scan(&id, &name, &owner, &publish, &lastUsed)
+		`SELECT id, name, owner, publish, bot, coalesce(last_used, 0) FROM tokens
+		 WHERE hash=? AND (expires_at IS NULL OR expires_at>?)`, hashSecret(tok), s.now().Unix()).Scan(&id, &name, &owner, &publish, &bot, &lastUsed)
 	if errors.Is(err, sql.ErrNoRows) {
 		return principal{}, false, nil
 	}
@@ -137,11 +137,25 @@ func (s *Server) lookupClientToken(ctx context.Context, tok string) (principal, 
 			slog.Warn("could not update token last_used", "err", err)
 		}
 	}
+	if bot {
+		return principal{Actor: botPrefix + name, Email: owner, Publish: publish}, true, nil
+	}
 	return principal{Actor: owner + " (" + name + ")", Email: owner, Publish: publish}, true, nil
 }
 
+// botPrefix marks a token for a CI system or service, so the record names the system, not whoever
+// happened to create its token.
+const botPrefix = "bot:"
+
+func boolInt(b bool) int {
+	if b {
+		return 1
+	}
+	return 0
+}
+
 // createToken returns the plaintext once; only its hash is stored.
-func (s *Server) createToken(ctx context.Context, owner, name string, publish bool, ttl time.Duration) (string, error) {
+func (s *Server) createToken(ctx context.Context, owner, name string, publish, bot bool, ttl time.Duration) (string, error) {
 	secret, err := randomHex(24)
 	if err != nil {
 		return "", err
@@ -152,8 +166,8 @@ func (s *Server) createToken(ctx context.Context, owner, name string, publish bo
 		expires = s.now().Add(ttl).Unix()
 	}
 	_, err = s.db.ExecContext(ctx,
-		`INSERT INTO tokens (hash, name, owner, publish, created_at, expires_at) VALUES (?,?,?,?,?,?)`,
-		hashSecret(plain), name, owner, publish, s.now().Unix(), expires)
+		`INSERT INTO tokens (hash, name, owner, publish, bot, created_at, expires_at) VALUES (?,?,?,?,?,?,?)`,
+		hashSecret(plain), name, owner, publish, boolInt(bot), s.now().Unix(), expires)
 	return plain, err
 }
 
@@ -202,12 +216,10 @@ func (s *Server) emailAllowed(email string) bool {
 }
 
 func (s *Server) currentUser(r *http.Request) (principal, bool) {
-	if tok := requestToken(r); tok != "" {
-		// Scripts authenticate on each request. A wrong token never falls through to the cookie.
-		if tokenEqual(tok, s.cfg.AdminToken) {
-			return s.userFor(adminActor)
-		}
-		return principal{}, false
+	// Scripts authenticate on each request. A token that doesn't match still falls through to the
+	// cookie, because browsers keep resending old Basic credentials for an address.
+	if tok := requestToken(r); tok != "" && tokenEqual(tok, s.cfg.AdminToken) {
+		return s.userFor(adminActor)
 	}
 	c, err := r.Cookie(sessionCookie)
 	if err != nil {
@@ -230,7 +242,8 @@ func (s *Server) requireUser(next http.HandlerFunc) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
 		p, ok := s.currentUser(r)
 		if !ok {
-			if r.Method == http.MethodGet && r.Header.Get("Authorization") == "" {
+			// Browsers always get the login page, even when sending stale credentials. Scripts get a 401.
+			if r.Method == http.MethodGet && (r.Header.Get("Authorization") == "" || strings.Contains(r.Header.Get("Accept"), "text/html")) {
 				http.Redirect(w, r, "/login?next="+url.QueryEscape(r.URL.RequestURI()), http.StatusSeeOther)
 				return
 			}
@@ -253,6 +266,11 @@ func (s *Server) requireAdmin(next http.HandlerFunc) http.HandlerFunc {
 
 // safeNext keeps post-login redirects on this site.
 func safeNext(next string) string {
+	// url.Parse rejects control characters, which browsers strip, turning /<tab>/host into //host.
+	u, err := url.Parse(next)
+	if err != nil || u.Scheme != "" || u.Host != "" || u.User != nil {
+		return "/"
+	}
 	if !strings.HasPrefix(next, "/") || strings.HasPrefix(next, "//") || strings.Contains(next, "\\") {
 		return "/"
 	}
@@ -293,7 +311,7 @@ func (l *loginLimiter) fail(ip string, now time.Time) {
 }
 
 func (s *Server) uiLogin(w http.ResponseWriter, r *http.Request) {
-	if _, ok := s.currentUser(r); ok && requestToken(r) == "" {
+	if _, ok := s.currentUser(r); ok {
 		http.Redirect(w, r, safeNext(r.URL.Query().Get("next")), http.StatusSeeOther)
 		return
 	}

@@ -15,12 +15,10 @@ import (
 	"net/http"
 	"net/url"
 	"os"
-	"path/filepath"
 	"slices"
+	"strconv"
 	"strings"
 	"time"
-
-	_ "modernc.org/sqlite"
 )
 
 const (
@@ -56,7 +54,8 @@ CREATE TABLE IF NOT EXISTS incidents (
   UNIQUE (kind, eco, name, version));
 `
 
-// migrations run in order, once each, tracked by PRAGMA user_version. Never edit a shipped entry.
+// migrations run in order, once each. Write them in SQLite's dialect: pgSchema translates them for
+// Postgres. Never edit a shipped entry.
 var migrations = []string{schema, `
 ALTER TABLE overrides ADD COLUMN expires_at INTEGER;
 CREATE TABLE sessions (
@@ -90,51 +89,39 @@ CREATE TABLE rules (
   updated_at INTEGER NOT NULL);
 CREATE TABLE feed_cursor (
   eco TEXT PRIMARY KEY, cursor TEXT NOT NULL, synced_at INTEGER NOT NULL);
+`, `
+ALTER TABLE events ADD COLUMN prev TEXT;
+ALTER TABLE events ADD COLUMN hash TEXT;
+ALTER TABLE events ADD COLUMN sig TEXT;
+CREATE TABLE chain_head (id INTEGER PRIMARY KEY, hash TEXT NOT NULL);
+INSERT INTO chain_head (id, hash) VALUES (1, '');
+CREATE TABLE leases (
+  name TEXT PRIMARY KEY, holder TEXT NOT NULL, expires_at INTEGER NOT NULL);
+`, `
+CREATE TABLE inspections (
+  eco TEXT NOT NULL, name TEXT NOT NULL, version TEXT NOT NULL, status TEXT NOT NULL,
+  file TEXT NOT NULL DEFAULT '', previous TEXT NOT NULL DEFAULT '', findings TEXT NOT NULL,
+  new_findings TEXT NOT NULL, attempts INTEGER NOT NULL, error TEXT NOT NULL DEFAULT '',
+  queued_at INTEGER NOT NULL, scanned_at INTEGER, PRIMARY KEY (eco, name, version));
+CREATE INDEX inspections_status ON inspections (status, queued_at);
+`, `
+ALTER TABLE tokens ADD COLUMN bot INTEGER NOT NULL DEFAULT 0;
+CREATE INDEX events_action ON events (action, ts);
+CREATE INDEX events_actor ON events (actor, ts);
+CREATE TABLE feed_entries (
+  feed TEXT NOT NULL, eco TEXT NOT NULL, name TEXT NOT NULL, body TEXT NOT NULL,
+  PRIMARY KEY (feed, eco, name));
+CREATE INDEX feed_entries_pkg ON feed_entries (eco, name);
+CREATE TABLE feed_status (
+  feed TEXT PRIMARY KEY, entries INTEGER NOT NULL, last_ok INTEGER NOT NULL, last_try INTEGER NOT NULL,
+  last_error TEXT NOT NULL);
 `}
-
-func openDB(path string) (*sql.DB, error) {
-	db, err := sql.Open("sqlite", "file:"+path+"?_pragma=busy_timeout(10000)&_pragma=journal_mode(WAL)&_pragma=synchronous(NORMAL)")
-	if err != nil {
-		return nil, err
-	}
-	var version int
-	if err := db.QueryRow(`PRAGMA user_version`).Scan(&version); err != nil {
-		return nil, err
-	}
-	for i := version; i < len(migrations); i++ {
-		tx, err := db.Begin()
-		if err != nil {
-			return nil, err
-		}
-		if _, err := tx.Exec(migrations[i]); err != nil {
-			tx.Rollback()
-			return nil, fmt.Errorf("migration %d: %w", i+1, err)
-		}
-		if _, err := tx.Exec(fmt.Sprintf(`PRAGMA user_version = %d`, i+1)); err != nil {
-			tx.Rollback()
-			return nil, fmt.Errorf("migration %d: %w", i+1, err)
-		}
-		if err := tx.Commit(); err != nil {
-			return nil, fmt.Errorf("migration %d: %w", i+1, err)
-		}
-	}
-	return db, nil
-}
 
 type event struct {
 	ID                                  int64
 	TS                                  time.Time
 	Actor, IP, Eco, Name, Version, File string
 	Action, Rule, Detail                string
-}
-
-func (s *Server) logEvent(ctx context.Context, e event) {
-	_, err := s.db.ExecContext(ctx,
-		`INSERT INTO events (ts, actor, ip, eco, name, version, file, action, rule, detail) VALUES (?,?,?,?,?,?,?,?,?,?)`,
-		s.now().Unix(), e.Actor, e.IP, e.Eco, e.Name, e.Version, e.File, e.Action, e.Rule, e.Detail)
-	if err != nil {
-		slog.Error("audit log write failed", "err", err, "action", e.Action, "name", e.Name)
-	}
 }
 
 // logEventOnce records an event unless the same one was recorded in the past hour, so repeated
@@ -153,7 +140,7 @@ func (s *Server) logEventOnce(ctx context.Context, e event) {
 // openIncident returns true only the first time an incident is recorded.
 func (s *Server) openIncident(ctx context.Context, kind, eco, name, version, detail string) bool {
 	res, err := s.db.ExecContext(ctx,
-		`INSERT OR IGNORE INTO incidents (ts, kind, eco, name, version, detail) VALUES (?,?,?,?,?,?)`,
+		`INSERT INTO incidents (ts, kind, eco, name, version, detail) VALUES (?,?,?,?,?,?) ON CONFLICT DO NOTHING`,
 		s.now().Unix(), kind, eco, name, version, detail)
 	if err != nil {
 		slog.Error("incident write failed", "err", err, "kind", kind, "name", name)
@@ -272,6 +259,7 @@ type artifactReq struct {
 	Published                time.Time
 	Sidecar                  bool // a PEP 658 metadata file, audited with its parent file
 	Facts                    versionFacts
+	Size                     int64 // when the registry states it
 }
 
 // serveArtifact is the hard stop. Policy runs again here because lockfiles and direct URLs never
@@ -338,26 +326,58 @@ func (s *Server) serveArtifact(w http.ResponseWriter, r *http.Request, a artifac
 			e.Action, e.Rule, e.Detail = "flagged", v.Signals[0].Code, "served with warnings. "+strings.Join(details, "; ")
 			s.logEvent(ctx, e)
 		}
+		if !isPrerelease(a.Eco, a.Version) {
+			s.enqueueInspections(ctx, a.Eco, a.Name, []string{a.Version})
+		}
 	}
 	s.serveBlob(w, r, sum)
 }
 
+// serveBlob sends a stored file. A remote store can't seek, and it's outside this server's control,
+// so its bytes are hashed on the way through and the connection is cut if they don't match.
 func (s *Server) serveBlob(w http.ResponseWriter, r *http.Request, sum string) {
-	f, err := os.Open(s.blobPath(sum))
+	rc, size, err := s.store.Open(r.Context(), sum)
 	if err != nil {
 		s.unavailable(w, err)
 		return
 	}
-	defer f.Close()
+	defer rc.Close()
 	w.Header().Set("Content-Type", "application/octet-stream")
 	w.Header().Set("X-Content-Type-Options", "nosniff")
 	w.Header().Set("Cache-Control", "no-store")
-	http.ServeContent(w, r, "", time.Time{}, f)
+	if f, ok := rc.(*os.File); ok {
+		http.ServeContent(w, r, "", time.Time{}, f)
+		return
+	}
+	w.Header().Set("Content-Length", strconv.FormatInt(size, 10))
+	if r.Method == http.MethodHead {
+		return
+	}
+	// The last byte is held back until the hash checks out. Everything before it may already be on
+	// the wire, so this is what guarantees a client never receives a complete tampered file.
+	h := sha256.New()
+	if size > 1 {
+		if _, err := io.CopyN(io.MultiWriter(w, h), rc, size-1); err != nil {
+			slog.Warn("download interrupted", "sha256", sum, "err", err)
+			panic(http.ErrAbortHandler)
+		}
+	}
+	tail, err := io.ReadAll(io.LimitReader(rc, 2))
+	if err != nil {
+		slog.Warn("download interrupted", "sha256", sum, "err", err)
+		panic(http.ErrAbortHandler)
+	}
+	h.Write(tail)
+	if hex.EncodeToString(h.Sum(nil)) != sum {
+		slog.Error("a stored file doesn't match its hash, so the download was aborted", "sha256", sum)
+		panic(http.ErrAbortHandler)
+	}
+	w.Write(tail)
 }
 
-// storeBlob writes content to the content-addressed store and returns its sha256 and size.
-func (s *Server) storeBlob(src io.Reader) (string, int64, error) {
-	tmp, err := os.CreateTemp(s.blobs, "incoming-*")
+// storeBlob spools content to a temp file, lets inspect reject it, and only then stores it.
+func (s *Server) storeBlob(ctx context.Context, src io.Reader, inspect func(path string) error) (string, int64, error) {
+	tmp, err := os.CreateTemp(s.scratch, "incoming-*")
 	if err != nil {
 		return "", 0, err
 	}
@@ -371,11 +391,13 @@ func (s *Server) storeBlob(src io.Reader) (string, int64, error) {
 	if err := tmp.Close(); err != nil {
 		return "", 0, err
 	}
-	sum := hex.EncodeToString(h.Sum(nil))
-	if err := os.MkdirAll(filepath.Dir(s.blobPath(sum)), 0o700); err != nil {
-		return "", 0, err
+	if inspect != nil {
+		if err := inspect(tmp.Name()); err != nil {
+			return "", 0, err
+		}
 	}
-	return sum, n, os.Rename(tmp.Name(), s.blobPath(sum))
+	sum := hex.EncodeToString(h.Sum(nil))
+	return sum, n, s.store.Put(ctx, sum, tmp.Name(), n)
 }
 
 func (s *Server) refuse(w http.ResponseWriter, r *http.Request, e event, rule, reason string) {
@@ -399,10 +421,6 @@ func publicErr(err error) string {
 
 var errHashMismatch = errors.New("hash mismatch")
 
-func (s *Server) blobPath(sum string) string {
-	return filepath.Join(s.blobs, sum[:2], sum)
-}
-
 // download streams a file to disk, verifies it against the declared hash and only then publishes
 // it to the content-addressed store.
 func (s *Server) download(ctx context.Context, a artifactReq) (string, error) {
@@ -420,7 +438,7 @@ func (s *Server) download(ctx context.Context, a artifactReq) (string, error) {
 		return "", fmt.Errorf("upstream returned %d", resp.StatusCode)
 	}
 
-	tmp, err := os.CreateTemp(s.blobs, "incoming-*")
+	tmp, err := os.CreateTemp(s.scratch, "incoming-*")
 	if err != nil {
 		return "", err
 	}
@@ -459,18 +477,14 @@ func (s *Server) download(ctx context.Context, a artifactReq) (string, error) {
 	}
 
 	sum := hex.EncodeToString(h256.Sum(nil))
-	dst := s.blobPath(sum)
-	if err := os.MkdirAll(filepath.Dir(dst), 0o700); err != nil {
-		return "", err
-	}
 	if err := tmp.Close(); err != nil {
 		return "", err
 	}
-	if err := os.Rename(tmp.Name(), dst); err != nil {
+	if err := s.store.Put(ctx, sum, tmp.Name(), n); err != nil {
 		return "", err
 	}
 	_, err = s.db.ExecContext(ctx,
-		`INSERT OR IGNORE INTO artifacts (eco, name, version, file, sha256, declared, size, first_seen, sha1) VALUES (?,?,?,?,?,?,?,?,?)`,
+		`INSERT INTO artifacts (eco, name, version, file, sha256, declared, size, first_seen, sha1) VALUES (?,?,?,?,?,?,?,?,?) ON CONFLICT DO NOTHING`,
 		a.Eco, a.Name, a.Version, a.File, sum, a.Declared, n, s.now().Unix(), hex.EncodeToString(h1.Sum(nil)))
 	return sum, err
 }

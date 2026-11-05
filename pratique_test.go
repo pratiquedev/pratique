@@ -83,10 +83,12 @@ func newWorld(t *testing.T) *world {
 		NPMUpstream: w.up.URL, PyPIUpstream: w.up.URL, PyPIFiles: w.up.URL, OSVURL: w.up.URL,
 		OSVFeedURL: w.up.URL, PackagistURL: w.up.URL, PackagistAPI: w.up.URL,
 	}
+	applyTestBackends(t, &cfg)
 	s, err := newServer(cfg)
 	if err != nil {
 		t.Fatal(err)
 	}
+	t.Cleanup(func() { s.db.Close() })
 	s.now = func() time.Time { return clock }
 	w.s = s
 	w.front = httptest.NewServer(s.routes())
@@ -219,7 +221,8 @@ func TestMalwareAndOverrideOrder(t *testing.T) {
 		t.Fatalf("malware download: %d %s", code, body)
 	}
 	set := func(version, action string) {
-		_, err := w.s.db.Exec(`INSERT OR REPLACE INTO overrides VALUES ('npm','hijacked',?,?,'test','admin',0,NULL)`, version, action)
+		_, err := w.s.db.Exec(`INSERT INTO overrides (eco, name, version, action, reason, actor, created_at) VALUES ('npm','hijacked',?,?,'test','admin',0)
+			 ON CONFLICT (eco, name, version) DO UPDATE SET action=excluded.action`, version, action)
 		if err != nil {
 			t.Fatal(err)
 		}

@@ -48,9 +48,14 @@ type ruleDef struct {
 	Applies           string
 	ParamLabel        string // empty when the rule takes no parameter
 	DefaultParam      string
+	DefaultMode       string // warn unless a rule says otherwise
 }
 
 var ruleDefs = []ruleDef{
+	{Code: "suspicious-code", Label: "Suspicious code", Help: "Pratique reads inside held and downloaded releases, without running them, and found something at or above this severity that the previous release didn't have. These are clues to review, and can be false alarms.",
+		Applies: "npm, Python, Composer", ParamLabel: "Minimum severity", DefaultParam: "high"},
+	{Code: "remote-dependency", Label: "Remote dependencies", Help: "The package depends on a URL or Git repository. npm fetches those directly, skipping every check here, which is why this rule starts on block.",
+		Applies: "npm", DefaultMode: modeBlock},
 	{Code: "cve", Label: "Known vulnerabilities", Help: "The version is affected by a published vulnerability at or above this severity. Blocking steers installs to a patched version, but refuses lockfiles pinned to an affected one.",
 		Applies: "npm, Python, Composer", ParamLabel: "Minimum severity", DefaultParam: "high"},
 	{Code: "install-script", Label: "Install scripts", Help: "The package runs code during install. Many legitimate packages do this, and so does most npm malware.",
@@ -80,16 +85,21 @@ func ruleLabel(code string) string {
 
 type rule struct {
 	ruleDef
-	Mode  string
-	Param string
-	Actor string
-	Saved bool
+	Mode    string
+	Param   string
+	Actor   string
+	Saved   bool
+	Managed bool // set in the config file, so read-only in the UI
 }
 
 func (s *Server) rules(ctx context.Context) (map[string]rule, error) {
 	out := make(map[string]rule, len(ruleDefs))
 	for _, d := range ruleDefs {
-		out[d.Code] = rule{ruleDef: d, Mode: modeWarn, Param: d.DefaultParam}
+		mode := d.DefaultMode
+		if mode == "" {
+			mode = modeWarn
+		}
+		out[d.Code] = rule{ruleDef: d, Mode: mode, Param: d.DefaultParam}
 	}
 	rows, err := s.db.QueryContext(ctx, `SELECT code, mode, param, actor FROM rules`)
 	if err != nil {
@@ -106,7 +116,15 @@ func (s *Server) rules(ctx context.Context) (map[string]rule, error) {
 			out[code] = r
 		}
 	}
-	return out, rows.Err()
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	if s.cfg.Managed != nil {
+		for code, r := range s.cfg.Managed.Rules {
+			out[code] = r
+		}
+	}
+	return out, nil
 }
 
 var severityRank = map[string]int{"low": 1, "moderate": 2, "medium": 2, "high": 3, "critical": 4}
@@ -131,6 +149,18 @@ func (p *pkgPolicy) signalsFor(version string, facts versionFacts) []riskSignal 
 				detail += fmt.Sprintf(", and %d more", len(hits)-1)
 			}
 			all = append(all, riskSignal{Code: "cve", Detail: detail})
+		}
+	}
+	if r := p.rules["suspicious-code"]; r.Mode != modeOff {
+		min := severityRank[r.Param]
+		var hits []string
+		for _, f := range p.findings[version] {
+			if severityRank[f.Severity] >= min {
+				hits = append(hits, inspectRuleLabel(f.Rule)+" ("+f.Path+")")
+			}
+		}
+		if len(hits) > 0 {
+			all = append(all, riskSignal{Code: "suspicious-code", Detail: strings.Join(hits, "; ")})
 		}
 	}
 	if r := p.rules["license"]; r.Param != "" && licenseDenied(facts.License, r.Param) {
@@ -282,6 +312,9 @@ func npmFacts(doc *npmDoc, now time.Time) map[string]versionFacts {
 	for _, e := range list {
 		var m struct {
 			Scripts          map[string]string `json:"scripts"`
+			Dependencies     map[string]string `json:"dependencies"`
+			Optional         map[string]string `json:"optionalDependencies"`
+			Peer             map[string]string `json:"peerDependencies"`
 			HasInstallScript bool              `json:"hasInstallScript"`
 			License          json.RawMessage   `json:"license"`
 			NPMUser          struct {
@@ -296,6 +329,18 @@ func npmFacts(doc *npmDoc, now time.Time) map[string]versionFacts {
 			continue
 		}
 		f := versionFacts{License: npmLicense(m.License)}
+		for _, deps := range []map[string]string{m.Dependencies, m.Optional, m.Peer} {
+			names := make([]string, 0, len(deps))
+			for name := range deps {
+				names = append(names, name)
+			}
+			sort.Strings(names)
+			for _, name := range names {
+				if remoteDependency(deps[name]) {
+					f.Signals = append(f.Signals, riskSignal{Code: "remote-dependency", Detail: name + " is fetched from " + deps[name]})
+				}
+			}
+		}
 		_, pre := m.Scripts["preinstall"]
 		_, ins := m.Scripts["install"]
 		_, post := m.Scripts["postinstall"]
@@ -321,6 +366,16 @@ func npmFacts(doc *npmDoc, now time.Time) map[string]versionFacts {
 		out[e.version] = f
 	}
 	return out
+}
+
+// remoteDependency recognizes dependency specs npm fetches from outside the registry. Registry specs
+// are version ranges, tags and npm: aliases, none of which contain a slash outside an alias.
+func remoteDependency(spec string) bool {
+	spec = strings.TrimSpace(spec)
+	if strings.HasPrefix(spec, "npm:") || strings.HasPrefix(spec, "workspace:") {
+		return false
+	}
+	return strings.Contains(spec, "/") || strings.Contains(spec, "://") || strings.HasPrefix(spec, "file:") || strings.HasPrefix(spec, "git")
 }
 
 // npmLicense reads the modern string form and the legacy {"type": ...} form.
@@ -382,8 +437,8 @@ func pypiFacts(doc *pypiDoc, license string, now time.Time) map[string]versionFa
 }
 
 // pypiLicense looks up the license only when a deny list needs it, since the simple index omits it.
-func (s *Server) pypiLicense(ctx context.Context, name string, pol *pkgPolicy) string {
-	if pol.rules["license"].Param == "" {
+func (s *Server) pypiLicense(ctx context.Context, name, denyList string) string {
+	if denyList == "" {
 		return ""
 	}
 	body, err := s.fetchMeta(ctx, "pypi-json", name)
@@ -415,6 +470,12 @@ func (s *Server) pypiLicense(ctx context.Context, name string, pol *pkgPolicy) s
 func (s *Server) uiSetRule(w http.ResponseWriter, r *http.Request) {
 	code, mode := r.PostFormValue("code"), r.PostFormValue("mode")
 	param := strings.TrimSpace(r.PostFormValue("param"))
+	if s.cfg.Managed != nil {
+		if _, ok := s.cfg.Managed.Rules[code]; ok {
+			s.managedConflict(w, r)
+			return
+		}
+	}
 	known := false
 	var def ruleDef
 	for _, d := range ruleDefs {
@@ -429,7 +490,7 @@ func (s *Server) uiSetRule(w http.ResponseWriter, r *http.Request) {
 	if def.ParamLabel == "" {
 		param = ""
 	}
-	if code == "cve" {
+	if code == "cve" || code == "suspicious-code" {
 		param = strings.ToLower(param)
 		if _, ok := severityRank[param]; !ok || param == "medium" {
 			s.message(w, r, http.StatusBadRequest, "That rule wasn't saved", "Choose a severity of low, moderate, high or critical.")

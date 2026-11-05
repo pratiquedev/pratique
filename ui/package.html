@@ -40,11 +40,11 @@
     {{range .Overrides}}
       <li>
         <div>
-          <strong>{{if eq .Action "allow"}}Allow{{else}}Block{{end}} {{if eq .Version "*"}}all versions{{else}}<span class="code">{{.Version}}</span>{{end}}</strong>
+          <strong>{{if eq .Action "allow"}}Allow{{else}}Block{{end}} {{if eq .Version "*"}}all versions{{else}}<span class="code">{{.Version}}</span>{{end}}</strong>{{if .Managed}} <span class="tag">In code</span>{{end}}
           <div class="muted small">{{.Reason}}</div>
-          <div class="muted small">Set by {{.Actor}} {{ago .CreatedAt}}. {{if .ExpiresAt.IsZero}}No expiry.{{else}}Expires <span title="{{absolute .ExpiresAt}}">{{ago .ExpiresAt}}</span>.{{end}}</div>
+          <div class="muted small">{{if .Managed}}Set in the config file. {{else}}Set by {{.Actor}} {{ago .CreatedAt}}. {{end}}{{if .ExpiresAt.IsZero}}No expiry.{{else}}Expires <span title="{{absolute .ExpiresAt}}">{{ago .ExpiresAt}}</span>.{{end}}</div>
         </div>
-        {{if $admin}}
+        {{if and $admin (not .Managed)}}
         <form action="/overrides/delete" method="post">
           <input type="hidden" name="eco" value="{{$eco}}"><input type="hidden" name="name" value="{{$name}}"><input type="hidden" name="version" value="{{.Version}}">
           <button type="submit" class="button button-small">Remove</button>
@@ -90,6 +90,7 @@
         <td class="cell-who">{{if .PulledBy}}{{join .PulledBy ", "}}{{else}}<span class="muted">Not pulled</span>{{end}}</td>
         {{if not $private}}
         <td class="cell-actions">
+          {{if .Version}}<a class="row-link" href="/diff/{{$eco}}/{{$name}}?to={{.Version}}">See changes<span class="sr"> in {{.Version}}</span></a>{{end}}
           {{if $admin}}
           <details class="disclosure disclosure-row">
             <summary>Set exception<span class="sr"> for {{.Version}}</span></summary>

@@ -1,0 +1,72 @@
+{{define "content"}}{{with .Data}}
+<header class="page-head">
+  <div><h1>Blocked and allowed</h1><p class="page-sub">What Pratique is keeping out, why, and every exception people have made to that.</p></div>
+</header>
+{{template "exception-tabs" "overview"}}
+
+<section class="panel">
+  <h2>How decisions work</h2>
+  <dl class="decision-key">
+    <div><dt><span class="pill pill-held"><span class="dot" aria-hidden="true"></span>Held</span></dt><dd>Too new. It clears on its own when quarantine ends, unless it's reported first.</dd></div>
+    <div><dt><span class="pill pill-refused"><span class="dot" aria-hidden="true"></span>Refused</span></dt><dd>Stays out until something changes, such as known malware, a rule set to block, or a manual block.</dd></div>
+    <div><dt><span class="pill pill-cleared"><span class="dot" aria-hidden="true"></span>Exception</span></dt><dd>A person's decision that overrides the above. An allow can expire, and a block lasts until it's removed.</dd></div>
+  </dl>
+  <p class="muted small">Need a version that's held or refused? Open it below, check what changed, and choose <strong>Request exception</strong>. Admins can allow it directly.</p>
+</section>
+
+<section class="section">
+  <div class="section-head"><h2>Refused in the last 30 days</h2></div>
+  {{if .Refused}}{{template "blocked-table" .Refused}}{{else}}<p class="empty panel">Nothing has been refused.</p>{{end}}
+</section>
+
+<section class="section">
+  <div class="section-head"><h2>Held in the last 30 days</h2></div>
+  {{if .Held}}{{template "blocked-table" .Held}}{{else}}<p class="empty panel">Nothing has been held.</p>{{end}}
+  <p class="muted small table-note">A row shows the most recent decision. A held version may have cleared since then, and the package's page always shows its current state.</p>
+</section>
+
+<section class="section">
+  <div class="section-head"><h2>Allowed by exception</h2></div>
+  {{if .Allows}}{{template "exception-table" .Allows}}{{else}}<p class="empty panel">No exceptions are allowing anything. Every package follows the standard rules.</p>{{end}}
+</section>
+
+<section class="section">
+  <div class="section-head"><h2>Blocked by hand</h2></div>
+  {{if .Blocks}}{{template "exception-table" .Blocks}}{{else}}<p class="empty panel">Nobody has blocked a package by hand. To do that, open the package and choose <strong>Set exception</strong>.</p>{{end}}
+</section>
+{{end}}{{end}}
+
+{{define "blocked-table"}}
+<div class="table-wrap"><table>
+  <thead><tr><th scope="col">Package</th><th scope="col">Why</th><th scope="col">Last tried by</th><th scope="col" class="num">Times</th><th scope="col">When</th><th scope="col"><span class="sr">Actions</span></th></tr></thead>
+  <tbody>
+  {{range .}}
+    <tr>
+      <td class="cell-pkg"><a class="code" href="{{pkgpath .Eco .Name}}">{{.Name}}</a> <span class="code muted">{{.Version}}</span><div class="muted small">{{ecoLabel .Eco}}</div></td>
+      <td class="cell-why">{{title .Detail}}{{with .Scope}}<div class="muted small">{{.}}</div>{{end}}</td>
+      <td class="cell-who">{{.LastActor}}</td>
+      <td class="num">{{.Attempts}}</td>
+      <td class="nowrap muted" title="{{absolute .Last}}">{{ago .Last}}</td>
+      <td class="cell-actions"><a class="row-link" href="{{pkgpath .Eco .Name}}">Open package<span class="sr"> {{.Name}}</span></a>{{if .Version}}<a class="row-link" href="/diff/{{.Eco}}/{{.Name}}?to={{.Version}}">See changes<span class="sr"> in {{.Version}}</span></a>{{end}}</td>
+    </tr>
+  {{end}}
+  </tbody>
+</table></div>
+{{end}}
+
+{{define "exception-table"}}
+<div class="table-wrap"><table>
+  <thead><tr><th scope="col">Package</th><th scope="col">Versions</th><th scope="col">Reason</th><th scope="col">Set by</th><th scope="col">Expires</th></tr></thead>
+  <tbody>
+  {{range .}}
+    <tr>
+      <td class="cell-pkg"><a class="code" href="{{pkgpath .Eco .Name}}">{{.Name}}</a><div class="muted small">{{ecoLabel .Eco}}</div></td>
+      <td class="code nowrap">{{if eq .Version "*"}}All versions{{else}}{{.Version}}{{end}}</td>
+      <td class="cell-why">{{.Reason}}</td>
+      <td class="cell-who">{{.Actor}}{{if .Managed}} <span class="tag">In code</span>{{else}}<div class="muted small" title="{{absolute .CreatedAt}}">{{ago .CreatedAt}}</div>{{end}}</td>
+      <td class="nowrap muted">{{if .ExpiresAt.IsZero}}Never{{else}}<span title="{{absolute .ExpiresAt}}">{{ago .ExpiresAt}}</span>{{end}}</td>
+    </tr>
+  {{end}}
+  </tbody>
+</table></div>
+{{end}}

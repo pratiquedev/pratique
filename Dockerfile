@@ -4,6 +4,7 @@ WORKDIR /src
 COPY go.mod go.sum ./
 RUN go mod download && go mod verify
 COPY *.go ./
+COPY popular.txt ./
 COPY ui ./ui
 RUN CGO_ENABLED=0 go build -trimpath -ldflags="-s -w" -o /pratique . && mkdir /data
 

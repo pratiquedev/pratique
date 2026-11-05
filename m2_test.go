@@ -777,6 +777,9 @@ func TestOpsEndpoints(t *testing.T) {
 }
 
 func TestBackupRestores(t *testing.T) {
+	if os.Getenv(testDatabaseEnv) != "" || os.Getenv(testS3Env) != "" {
+		t.Skip("backup only handles SQLite and local disk; other backends use their own tools")
+	}
 	w := newWorld(t)
 	w.addNPM("demo", "1.0.0", map[string]string{"1.0.0": oldTime})
 	w.get("/npm/demo/-/demo-1.0.0.tgz")
@@ -799,13 +802,21 @@ func TestBackupRestores(t *testing.T) {
 	if err := restored.db.QueryRow(`SELECT sha256 FROM artifacts WHERE name='demo'`).Scan(&sum); err != nil {
 		t.Fatal(err)
 	}
-	b, err := os.ReadFile(restored.blobPath(sum))
-	if err != nil || string(b) != "tarball demo1.0.0" {
-		t.Fatalf("restored blob: %q %v", b, err)
+	rc, _, err := restored.store.Open(t.Context(), sum)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer rc.Close()
+	b, _ := io.ReadAll(rc)
+	if string(b) != "tarball demo1.0.0" {
+		t.Fatalf("restored blob: %q", b)
 	}
 }
 
 func TestMigratesExistingDatabase(t *testing.T) {
+	if os.Getenv(testDatabaseEnv) != "" {
+		t.Skip("exercises SQLite's upgrade path")
+	}
 	path := filepath.Join(t.TempDir(), "old.db")
 	db, err := openDB(path) // brings it fully up to date, then rewinds to the M1 shape
 	if err != nil {

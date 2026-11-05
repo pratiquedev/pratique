@@ -4,6 +4,7 @@
   <div><h1>Exception requests</h1><p class="page-sub">Requests to allow a version that's held or refused. To make one, open the package and choose the version.</p></div>
 </header>
 
+{{template "exception-tabs" "requests"}}
 <section class="section section-first">
   <div class="section-head"><h2>Waiting for a decision</h2></div>
   {{if .Pending}}
@@ -15,7 +16,7 @@
         <span class="muted small nowrap" title="{{absolute .CreatedAt}}">{{ago .CreatedAt}}</span>
       </div>
       <p class="card-body">{{.Reason}}</p>
-      <p class="muted small">Requested by {{.Requester}}</p>
+      <p class="muted small">Requested by {{.Requester}}. <a href="/diff/{{.Eco}}/{{.Name}}?to={{.Version}}">See what this release changes</a></p>
       {{with .MalwareWarning}}<p class="form-error">{{.}}</p>{{end}}
       {{if $admin}}
       <div class="decide">

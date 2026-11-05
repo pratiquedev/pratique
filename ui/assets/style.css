@@ -271,7 +271,7 @@ td { padding: 0.6rem 0.85rem; border-bottom: 1px solid var(--border); vertical-a
 tbody tr:last-child td { border-bottom: 0; }
 .cell-pkg { min-width: 11rem; overflow-wrap: anywhere; }
 .cell-why { min-width: 15rem; overflow-wrap: anywhere; }
-.cell-who { overflow-wrap: anywhere; min-width: 7rem; }
+.cell-who { overflow-wrap: anywhere; min-width: 9rem; }
 .cell-actions { text-align: right; white-space: nowrap; width: 1%; }
 .table-note { margin-top: 0.5rem; }
 .pager { margin-top: 0.85rem; }
@@ -404,6 +404,32 @@ pre code { font-size: 0.8125rem; }
 .token-created { margin-bottom: 1rem; padding: 1rem 1.1rem; background: var(--cleared-bg); border: 1px solid color-mix(in srgb, var(--cleared) 30%, transparent); border-radius: 8px; }
 .token-created pre { background: var(--surface); user-select: all; }
 
+.toolbar-wide { max-width: none; }
+.input-mid { max-width: 9rem; }
+.decision-key > div { display: grid; grid-template-columns: 7rem minmax(0, 1fr); gap: 0.75rem; padding: 0.4rem 0; align-items: start; }
+.decision-key { margin: 0.5rem 0 0.75rem; }
+
+/* Release comparison */
+.row-link { display: block; font-size: 0.8125rem; font-weight: 500; }
+.cell-actions .disclosure-row { margin-top: 0.15rem; }
+.snippet { margin: 0.35rem 0 0; max-width: 100%; white-space: pre-wrap; overflow-wrap: anywhere; }
+.metrics-3 { grid-template-columns: repeat(3, minmax(0, 1fr)); }
+.callout-good { background: var(--cleared-bg); color: var(--cleared); }
+.diff-files { display: flex; flex-direction: column; gap: 0.5rem; }
+.diff-file { background: var(--surface); border: 1px solid var(--border); border-radius: 8px; }
+.diff-file summary { display: flex; align-items: center; flex-wrap: wrap; gap: 0.5rem; padding: 0.55rem 0.85rem; cursor: pointer; }
+.diff-path { flex: 1 1 12rem; overflow-wrap: anywhere; }
+.diff-note { padding: 0 0.85rem 0.55rem; }
+.tag-added { color: var(--cleared); border-color: var(--cleared); }
+.tag-removed { color: var(--refused); border-color: var(--refused); }
+.diff-body { overflow-x: auto; border-top: 1px solid var(--border); }
+.diff-table { width: 100%; border-collapse: collapse; font-family: var(--mono); font-size: 0.78125rem; line-height: 1.5; }
+.diff-table td { padding: 0 0.5rem; border: 0; white-space: pre-wrap; overflow-wrap: anywhere; }
+.diff-table .ln { width: 1%; min-width: 3rem; color: var(--muted); text-align: right; white-space: nowrap; user-select: none; }
+.line-add { background: var(--cleared-bg); }
+.line-del { background: var(--refused-bg); }
+.line-gap td { color: var(--muted); text-align: center; background: var(--surface-2); }
+
 /* Login */
 .login { display: grid; place-items: center; min-height: 100vh; padding: 1rem; }
 .login-panel { width: min(100%, 24rem); padding: 1.75rem; max-width: none; background: var(--surface); border: 1px solid var(--border); border-radius: 10px; display: flex; flex-direction: column; gap: 1rem; }
@@ -419,9 +445,9 @@ pre code { font-size: 0.8125rem; }
 
 @media (max-width: 48rem) {
   .app { grid-template-columns: minmax(0, 1fr); }
-  .sidebar { position: static; height: auto; padding: 0.75rem 0.75rem 0.5rem; }
+  .sidebar { position: static; height: auto; padding: 0.75rem 0.75rem 0.5rem; min-width: 0; }
   .brand { margin-bottom: 0.5rem; }
-  .sidebar nav { flex-direction: row; overflow-x: auto; }
+  .sidebar nav { position: relative; flex-direction: row; overflow-x: auto; min-width: 0; flex: none; width: 100%; }
   .sidebar nav a { white-space: nowrap; }
   .sidebar nav .icon, .nav-gap { display: none; }
   .badge { margin-left: 0.15rem; }
@@ -434,6 +460,14 @@ pre code { font-size: 0.8125rem; }
 
   /* Rows become stacks, so every action stays on screen without sideways scrolling. */
   .table-wrap { overflow: visible; }
+  .diff-table, .diff-table tbody { display: table-row-group; }
+  .diff-table { display: table; }
+  .diff-table tr { display: table-row; padding: 0; border: 0; }
+  .diff-table td { display: table-cell; padding: 0 0.3rem; }
+  .diff-table .ln { min-width: 2rem; }
+  .metrics-3 { grid-template-columns: minmax(0, 1fr); }
+  .metrics-3 > div { border-left: 0; }
+  .decision-key > div { grid-template-columns: minmax(0, 1fr); gap: 0.25rem; }
   thead { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); }
   table, tbody, tr, td { display: block; }
   tr { padding: 0.65rem 0.85rem; border-bottom: 1px solid var(--border); }
