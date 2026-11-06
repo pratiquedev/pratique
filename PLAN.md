@@ -74,8 +74,8 @@ browser ─────────▶ UI ───overrides───┘◀─�
 - [x] Docker image, health checks, Prometheus metrics and backups
 - [x] Slack and webhook alerts for incidents and requests
 - [x] Verify the Docker image builds and runs
-- [ ] Verify SSO against a real identity provider (tested so far against a real OIDC flow with a
-      fake issuer)
+- [x] Verify SSO against a real identity provider: OIDC and SAML with Keycloak, in `scripts/e2e-keycloak.sh`
+- [ ] Verify SSO against Microsoft Entra ID and Okta, which many companies use and which differ in the details
 
 **Done when:** a team of 20 can use it through SSO, and CI fails if a lockfile points elsewhere.
 
@@ -99,8 +99,8 @@ browser ─────────▶ UI ───overrides───┘◀─�
 - [x] Automated security review, with its findings fixed
 - [ ] Independent security review by a human or firm
 - [ ] Verify against AWS S3 and IAM roles (tested so far on MinIO with static keys)
-- [ ] Verify SSO against a real identity provider (tested so far against a real OIDC flow with a
-      fake issuer)
+- [x] Verify SSO against a real identity provider: OIDC and SAML with Keycloak, in `scripts/e2e-keycloak.sh`
+- [ ] Verify SSO against Microsoft Entra ID and Okta, which many companies use and which differ in the details
 
 **Done when:** an outside reviewer has signed off, and it has run under real load.
 

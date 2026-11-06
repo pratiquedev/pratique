@@ -100,6 +100,7 @@ These environment variables override the same setting in `pratique.yaml`.
 ```sh
 go test ./...            # policy, protocols, auth and failure cases, against fake services
 scripts/e2e.sh           # real npm, pip, uv and twine against the live registries and OSV
+scripts/e2e-keycloak.sh  # OIDC and SAML sign-in through a real Keycloak on this machine. Needs Java 21
 scripts/e2e-cluster.sh   # two replicas from the Docker image on Postgres and MinIO, with real
                          # Composer and npm clients. Needs Docker
 ```
