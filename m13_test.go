@@ -13,6 +13,7 @@ import (
 	"net"
 	"net/http"
 	"net/http/httptest"
+	"net/url"
 	"os"
 	"path/filepath"
 	"slices"
@@ -160,6 +161,41 @@ func TestRepeatedWarningsAreGrouped(t *testing.T) {
 	}
 	if len(rels[0].Repeated) != 1 || len(rels[0].Unique) != 1 || rels[0].Unique[0].Detail != "only here" {
 		t.Fatalf("different details must stay on their rows: %+v", rels[0])
+	}
+}
+
+func TestGoProxyMayOnlyRedirectToItsOwnBucket(t *testing.T) {
+	w := newWorld(t)
+	w.s.cfg.GoProxy = "https://proxy.golang.org"
+	const goFile = "https://proxy.golang.org/github.com/a/b/@v/v1.0.0.zip"
+	const bucket = "https://storage.googleapis.com/proxy-golang-org-prod/abc-github.com:a:b-v1.0.0.zip?Expires=1"
+	for _, c := range []struct {
+		name, from, to string
+		ok             bool
+	}{
+		{"the Go proxy's bucket", goFile, bucket, true},
+		{"someone else's bucket", goFile, "https://storage.googleapis.com/evil/x.zip", false},
+		{"a bucket with a similar name", goFile, "https://storage.googleapis.com/proxy-golang-org-prod-evil/x.zip", false},
+		{"climbing out of the bucket", goFile, "https://storage.googleapis.com/proxy-golang-org-prod/../evil/x.zip", false},
+		{"climbing out, encoded", goFile, "https://storage.googleapis.com/proxy-golang-org-prod/%2e%2e/evil/x.zip", false},
+		{"plain http", goFile, "http://storage.googleapis.com/proxy-golang-org-prod/x.zip", false},
+		{"credentials in the URL", goFile, "https://u:p@storage.googleapis.com/proxy-golang-org-prod/x.zip", false},
+		{"a lookalike host", goFile, "https://storage.googleapis.com.evil.example/proxy-golang-org-prod/x.zip", false},
+		{"not from the Go proxy", "https://registry.npmjs.org/a/-/a-1.0.0.tgz", bucket, false},
+		{"from another bucket", "https://storage.googleapis.com/evil/x", bucket, false},
+	} {
+		to, err := url.Parse(c.to)
+		if err != nil {
+			t.Fatal(err)
+		}
+		from, err := url.Parse(c.from)
+		if err != nil {
+			t.Fatal(err)
+		}
+		err = w.s.http.CheckRedirect(&http.Request{URL: to}, []*http.Request{{URL: from}})
+		if (err == nil) != c.ok {
+			t.Errorf("%s: allowed=%v, want %v (%v)", c.name, err == nil, c.ok, err)
+		}
 	}
 }
 

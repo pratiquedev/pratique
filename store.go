@@ -537,6 +537,19 @@ func (s *Server) upstreamAllowed(raw string) bool {
 	return u.Scheme == "https" && slices.Contains(s.cfg.ComposerDistHosts, u.Host)
 }
 
+// goProxyStorage allows the one redirect proxy.golang.org makes for larger modules, to its own bucket.
+// Anyone can host a bucket on this host, so it's limited to that bucket and to a redirect straight from
+// the Go proxy. The file is still checked against the checksum database before it's served.
+// ponytail: the bucket's name is hard-coded, so these modules fail with a 502 if Google renames it.
+func (s *Server) goProxyStorage(to, from *url.URL) bool {
+	g, err := url.Parse(s.cfg.GoProxy)
+	if err != nil || from.Scheme != g.Scheme || from.Host != g.Host {
+		return false
+	}
+	return to.Scheme == "https" && to.User == nil && to.Host == "storage.googleapis.com" &&
+		strings.HasPrefix(to.Path, "/proxy-golang-org-prod/") && !strings.Contains(to.Path, "..")
+}
+
 // artifactReq describes one file a client wants, already resolved from trusted metadata.
 type artifactReq struct {
 	Eco, Name, Version, File string
