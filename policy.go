@@ -70,6 +70,7 @@ type malEntry struct {
 	Summary  string
 	Severity string   `json:",omitempty"`
 	CVEs     []string `json:",omitempty"` // CVE ids OSV lists as the same issue
+	Reported string   `json:",omitempty"` // when OSV published the report, RFC 3339
 	Versions []string
 	Ranges   []malRange
 	All      bool // the record names no versions at all, so it covers the whole package
@@ -517,6 +518,7 @@ type osvVuln struct {
 	ID               string        `json:"id"`
 	Aliases          []string      `json:"aliases"`
 	Summary          string        `json:"summary"`
+	Published        string        `json:"published"`
 	Withdrawn        string        `json:"withdrawn"`
 	Affected         []osvAffected `json:"affected"`
 	DatabaseSpecific struct {
@@ -625,7 +627,7 @@ var cveIDRe = regexp.MustCompile(`^CVE-[0-9]{4}-[0-9]{4,}$`)
 func (e malEntry) Sev() string { return strings.ToLower(e.Severity) }
 
 func affectedEntry(v osvVuln, name, ecosystem string) (malEntry, bool) {
-	e := malEntry{ID: v.ID, Summary: v.Summary}
+	e := malEntry{ID: v.ID, Summary: v.Summary, Reported: v.Published}
 	for _, a := range v.Aliases {
 		if a != v.ID && cveIDRe.MatchString(a) {
 			e.CVEs = append(e.CVEs, a)

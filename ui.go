@@ -56,7 +56,7 @@ func newUI() (*uiT, error) {
 		return nil, err
 	}
 	u := &uiT{pages: map[string]*template.Template{}, bare: map[string]*template.Template{}}
-	for _, p := range []string{"overview", "packages", "package", "projects", "project", "teams", "team", "reports", "people", "builds", "build", "storage", "activity", "requests", "incidents", "tokens", "settings", "connect", "message", "diff", "simulate", "feeds", "exceptions"} {
+	for _, p := range []string{"overview", "threats", "packages", "package", "projects", "project", "teams", "team", "reports", "people", "builds", "build", "storage", "activity", "requests", "incidents", "tokens", "settings", "connect", "message", "diff", "simulate", "feeds", "exceptions"} {
 		t, err := base.Clone()
 		if err != nil {
 			return nil, err
@@ -241,6 +241,7 @@ func (s *Server) uiRoutes() http.Handler {
 	mux.HandleFunc("GET /builds/{id}", user(s.uiBuild))
 	mux.HandleFunc("GET /activity", user(s.uiActivity))
 	mux.HandleFunc("GET /incidents", user(s.uiIncidents))
+	mux.HandleFunc("GET /threats", user(s.uiThreats))
 	mux.HandleFunc("GET /requests", user(s.uiRequests))
 	mux.HandleFunc("POST /requests", user(s.uiCreateRequest))
 	mux.HandleFunc("GET /tokens", user(s.uiTokens))

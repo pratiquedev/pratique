@@ -1,0 +1,64 @@
+{{define "content"}}{{with .Data}}
+<header class="page-head">
+  <div><h1>Threats stopped</h1><p class="page-sub">Releases Pratique blocked that were reported as malware, and no client ever downloaded. Covers the last 90 days.</p></div>
+</header>
+
+<dl class="metrics">
+  <div><dt>Malicious releases kept out</dt><dd>{{len .Rows}}</dd></div>
+  <div><dt>Blocked before the report</dt><dd>{{.Before}}</dd></div>
+  <div><dt>Requested by a client</dt><dd>{{.Requested}}</dd></div>
+  <div><dt><span class="dot dot-refused" aria-hidden="true"></span>Reached clients</dt><dd><a href="/incidents">{{.Reached}}</a></dd></div>
+</dl>
+
+{{if .Unchecked}}<p class="callout section-gap">{{plural .Unchecked "blocked release"}} couldn't be checked for reports, so {{if eq .Unchecked 1}}it isn't{{else}}they aren't{{end}} counted. Check that OSV is reachable.</p>{{end}}
+
+{{if .Rows}}
+<section class="section">
+  <div class="section-head"><h2>Attack timeline</h2></div>
+  <div class="table-wrap"><table>
+    <thead><tr><th scope="col">Release</th><th scope="col">Report</th><th scope="col">Stopped by</th><th scope="col">Client</th><th scope="col">First blocked</th><th scope="col">Reported</th><th scope="col">Margin</th></tr></thead>
+    <tbody>
+    {{range .Rows}}
+      <tr>
+        <td class="code" data-label="Release"><a href="/packages/{{.Eco}}/{{.Name}}">{{.Name}}</a> {{.Version}}</td>
+        <td class="cell-why" data-label="Report">{{if .ReportLink}}<a href="https://osv.dev/vulnerability/{{.Report}}" target="_blank" rel="noopener noreferrer">{{.Report}}</a>{{else}}{{.Report}}{{end}}{{with .Summary}}<div class="muted small">{{.}}</div>{{end}}</td>
+        <td class="nowrap" data-label="Stopped by">{{.How}}</td>
+        <td class="nowrap" data-label="Client">{{if .Requested}}Requested the file{{else}}<span class="muted">Hidden from a listing</span>{{end}}</td>
+        <td class="nowrap muted" data-label="First blocked"><span title="{{absolute .Blocked}}">{{ago .Blocked}}</span></td>
+        <td class="nowrap muted" data-label="Reported">{{if .Reported.IsZero}}Unknown{{else}}<span title="{{absolute .Reported}}">{{ago .Reported}}</span>{{end}}</td>
+        <td class="nowrap" data-label="Margin">{{if .Margin}}<strong>{{.Margin}} early</strong>{{else if .Reported.IsZero}}<span class="muted">Unknown</span>{{else}}<span class="muted">Already reported</span>{{end}}</td>
+      </tr>
+    {{end}}
+    </tbody>
+  </table></div>
+  <p class="muted small table-note">Margin is how long before OSV published its report that Pratique first blocked the release. A listing only records its newest hidden version, so this can undercount.</p>
+</section>
+
+<div class="columns columns-even section">
+  <section class="panel">
+    <div class="panel-head"><h2>Who was protected</h2></div>
+    <table class="threat-bars">
+      <thead><tr><th scope="col">Client</th><th scope="col"><span class="sr">Share</span></th><th scope="col" class="num">Blocks</th></tr></thead>
+      <tbody>{{range .Actors}}<tr><td>{{.Label}}</td><td class="threat-bar-cell"><svg class="threat-bar" viewBox="0 0 100 8" preserveAspectRatio="none" aria-hidden="true"><rect class="track" width="100" height="8"/><rect class="fill-held" width="{{.W}}" height="8"/></svg></td><td class="num">{{.N}}</td></tr>{{end}}</tbody>
+    </table>
+  </section>
+
+  <section class="panel">
+    <div class="panel-head"><h2>Which quarantine would have caught them</h2></div>
+    {{if .Quarantines}}
+    <table class="threat-bars">
+      <thead><tr><th scope="col">Quarantine</th><th scope="col"><span class="sr">Share</span></th><th scope="col" class="num">Caught</th></tr></thead>
+      <tbody>{{$total := .DatedRelease}}{{range .Quarantines}}<tr><td>{{.Label}}</td><td class="threat-bar-cell"><svg class="threat-bar" viewBox="0 0 100 8" preserveAspectRatio="none" aria-hidden="true"><rect class="track" width="100" height="8"/><rect class="fill-cleared" width="{{.W}}" height="8"/></svg></td><td class="num">{{.N}} of {{$total}}</td></tr>{{end}}</tbody>
+    </table>
+    <p class="muted small panel-note">Whether each release would still have been held when its report came out. Only releases with a known release date and report date are counted.</p>
+    {{else}}
+    <p class="empty">This needs a known release date and report date. Registries often remove the date along with a malicious release.</p>
+    {{end}}
+  </section>
+</div>
+{{else if .Checked}}
+<p class="empty panel section">None of the {{plural .Checked "release"}} Pratique blocked in the last 90 days has been reported as malware so far. That isn't proof they were safe, because reports can arrive later.</p>
+{{else}}
+<p class="empty panel section">Pratique hasn't blocked anything in the last 90 days. <a href="/connect">Connect npm, pip, uv or Composer</a> to send packages through it.</p>
+{{end}}
+{{end}}{{end}}

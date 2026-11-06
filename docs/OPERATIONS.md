@@ -612,6 +612,19 @@ lockfiles, the same files `pratique inventory` reads. Reporting the same name an
 CI reports these records, so they're only as true as CI. To prove where a release was built, use
 [provenance](#risk-rules), which is signed.
 
+## Threats stopped
+
+**Threats stopped** lists releases from the last 90 days that Pratique blocked, that were reported as malware,
+and that no client ever downloaded. A version a client downloaded isn't counted as stopped. It shows under
+**Reached clients** instead, as an incident.
+
+- **Requested or hidden.** A client either requested the file, or was only shown a listing without that version.
+  A listing records only its newest hidden version, so the page can undercount.
+- **Margin.** How long before OSV published its report that Pratique first blocked the release. It uses OSV's
+  date, not when Pratique learned of the report, and is blank if the report came first.
+- **Quarantine chart.** Whether each release would still have been held when its report came out. A release
+  whose date the registry has removed is left out.
+
 ## Check lockfiles in CI
 
 `pratique lockcheck` fails when a lockfile would fetch from anywhere but Pratique, including Git

@@ -600,3 +600,13 @@ select { background-color: var(--surface); color: var(--text); }
 .vuln-list { margin-top: 0.5rem; overflow-wrap: anywhere; }
 .vuln-list li { padding: 0.4rem 0 0; }
 .vuln-list li::before { content: none; }
+.threat-bars { width: 100%; }
+.threat-bars th { color: var(--muted); font-size: 0.8125rem; font-weight: 500; text-align: left; }
+.threat-bars th.num { text-align: right; }
+.threat-bars td { padding: 0.3rem 0; overflow-wrap: anywhere; }
+.threat-bars td.num { text-align: right; white-space: nowrap; font-variant-numeric: tabular-nums; }
+.threat-bar-cell { width: 45%; padding-inline: 0.75rem !important; }
+.threat-bar { display: block; width: 100%; height: 0.5rem; }
+.threat-bar .track { fill: var(--border); }
+.threat-bar .fill-held { fill: var(--chart-held); }
+.threat-bar .fill-cleared { fill: var(--chart-cleared); }
