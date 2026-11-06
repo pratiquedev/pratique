@@ -153,6 +153,8 @@ func eventLabel(e event) string {
 		return "Request " + e.Rule
 	case "setting":
 		return "Setting changed"
+	case "write-refused":
+		return "Report refused"
 	case "token":
 		return "Token " + e.Rule
 	case "login":
@@ -168,7 +170,7 @@ func eventClass(action string) string {
 	switch action {
 	case "cleared", "held", "refused":
 		return action
-	case "incident":
+	case "incident", "write-refused":
 		return "refused"
 	case "flagged", "hold":
 		return "held"
@@ -249,6 +251,7 @@ func (s *Server) uiRoutes() http.Handler {
 	mux.HandleFunc("GET /projects/{id}", user(s.uiProject))
 	mux.HandleFunc("POST /projects/upload", user(s.uiUploadLockfile))
 	mux.HandleFunc("POST /projects/{id}/delete", admin(s.uiDeleteProject))
+	mux.HandleFunc("POST /ownership", admin(s.uiSetOwner))
 	mux.HandleFunc("GET /teams", user(s.uiTeams))
 	mux.HandleFunc("GET /teams/{name}", user(s.uiTeam))
 	mux.HandleFunc("POST /teams", admin(s.uiCreateTeam))
@@ -316,6 +319,7 @@ var notices = map[string]string{
 	"request-denied":     "Request denied.",
 	"quarantine-saved":   "Quarantine setting saved. It applies to the next request.",
 	"project-saved":      "Project saved.",
+	"owner-set":          "Owner changed. It applies to the next report.",
 	"cleanup-saved":      "Cleanup policy saved.",
 	"cleanup-ran":        "Cleanup finished.",
 	"repo-saved":         "Required repository saved. It applies to releases published from now on.",
@@ -1091,7 +1095,7 @@ var activityFilters = []activityFilter{
 	{"incident", "Incidents", "'incident'"},
 	{"exceptions", "Exceptions", "'override','request'"},
 	{"ai", "AI", "'assessment','hold','ai-access'"},
-	{"admin", "Admin", "'setting','token','login','published','inventory','person','build'"},
+	{"admin", "Admin", "'setting','token','login','published','inventory','person','build','write-refused'"},
 }
 
 // --- Incidents

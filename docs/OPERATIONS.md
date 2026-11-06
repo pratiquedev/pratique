@@ -375,6 +375,22 @@ Anything a team doesn't set follows the Settings page. **What a team can't do:**
 To check a team's policy, open a package and choose the team next to **Decisions for**. People's sign-ins
 and AI agents use the default policy.
 
+### Who can report a project or build
+
+A project or build name belongs to one owner, so a token can't rewrite what another team reported. That
+matters because these records decide who gets a malware alert and what cleanup keeps.
+
+- **The first report claims the name.** It goes to the token's team, or to the person or bot if there's no team.
+- **After that,** only the owner or an admin can report under that name, and anything else gets a 403 and shows
+  as **Report refused** under **Activity**. Projects and builds share one set of names.
+- **Moving a token into a team** moves the names it owns to that team on its next report.
+- **To reassign a name,** open the project or build and use **Owner**. "Whoever reports next" frees it for its
+  rightful owner to claim.
+
+Records from before this change belong to whoever last reported them. If a different token reports them from
+now on, such as a rotated bot with a new name, reassign the name first. A name nobody owns yet can be taken by
+anyone with a token, so report your important projects early.
+
 ## Risk rules
 
 Under **Settings**, each rule can be off, warn or block. Warn shows a flag on the package page and

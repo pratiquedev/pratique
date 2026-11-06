@@ -206,6 +206,12 @@ ALTER TABLE artifacts ADD COLUMN evicted_at INTEGER NOT NULL DEFAULT 0;
 CREATE TABLE cleanup_policy (
   id INTEGER PRIMARY KEY, enabled INTEGER NOT NULL, unused_days INTEGER NOT NULL, keep_newest INTEGER NOT NULL,
   undelivered_days INTEGER NOT NULL, max_gb INTEGER NOT NULL, build_days INTEGER NOT NULL, actor TEXT NOT NULL, updated_at INTEGER NOT NULL);
+`, `
+ALTER TABLE projects ADD COLUMN owner TEXT NOT NULL DEFAULT '';
+ALTER TABLE builds ADD COLUMN owner TEXT NOT NULL DEFAULT '';
+UPDATE projects SET owner='actor:'||updated_by;
+UPDATE builds SET owner='actor:'||recorded_by;
+CREATE INDEX builds_name ON builds (name, created_at);
 `}
 
 type event struct {

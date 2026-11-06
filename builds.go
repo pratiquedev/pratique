@@ -77,7 +77,8 @@ func safeWebURL(raw string) string {
 	return u.String()
 }
 
-func (s *Server) saveBuild(ctx context.Context, actor string, in buildInput) (buildResult, error) {
+func (s *Server) saveBuild(ctx context.Context, p principal, in buildInput) (buildResult, error) {
+	actor := p.Actor
 	res := buildResult{KnownMalware: []malwareInUse{}, Mismatches: []string{}}
 	in.Name, in.Number = strings.TrimSpace(in.Name), strings.TrimSpace(in.Number)
 	if !validProjectName(in.Name) || in.Number == "" || len(in.Number) > 100 {
@@ -119,9 +120,19 @@ func (s *Server) saveBuild(ctx context.Context, actor string, in buildInput) (bu
 	}
 	defer tx.Rollback()
 	now := s.now().Unix()
-	if _, err := tx.ExecContext(ctx, `INSERT INTO builds (name, number, commit_sha, repo, branch, url, status, recorded_by, created_at) VALUES (?,?,?,?,?,?,?,?,?)
-		ON CONFLICT (name, number) DO UPDATE SET commit_sha=excluded.commit_sha, repo=excluded.repo, branch=excluded.branch, url=excluded.url, status=excluded.status, recorded_by=excluded.recorded_by, created_at=excluded.created_at`,
-		in.Name, in.Number, clampField(in.Commit), clampField(in.Repo), clampField(in.Branch), safeWebURL(in.URL), in.Status, actor, now); err != nil {
+	owner, err := claimName(ctx, tx, p, in.Name)
+	var refused ownerError
+	if errors.As(err, &refused) {
+		tx.Rollback()
+		s.logRefusedWrite(ctx, p, "build", refused)
+		return res, err
+	}
+	if err != nil {
+		return res, err
+	}
+	if _, err := tx.ExecContext(ctx, `INSERT INTO builds (name, number, commit_sha, repo, branch, url, status, recorded_by, created_at, owner) VALUES (?,?,?,?,?,?,?,?,?,?)
+		ON CONFLICT (name, number) DO UPDATE SET commit_sha=excluded.commit_sha, repo=excluded.repo, branch=excluded.branch, url=excluded.url, status=excluded.status, recorded_by=excluded.recorded_by, created_at=excluded.created_at, owner=excluded.owner`,
+		in.Name, in.Number, clampField(in.Commit), clampField(in.Repo), clampField(in.Branch), safeWebURL(in.URL), in.Status, actor, now, owner); err != nil {
 		return res, err
 	}
 	if err := tx.QueryRowContext(ctx, `SELECT id FROM builds WHERE name=? AND number=?`, in.Name, in.Number).Scan(&res.ID); err != nil {
@@ -262,7 +273,12 @@ func (s *Server) handleBuildReport(w http.ResponseWriter, r *http.Request) {
 		writeJSON(w, http.StatusBadRequest, map[string]string{"error": "pratique: that isn't a valid build record"})
 		return
 	}
-	res, err := s.saveBuild(r.Context(), actorOf(r), in)
+	res, err := s.saveBuild(r.Context(), principalOf(r), in)
+	var refused ownerError
+	if errors.As(err, &refused) {
+		writeJSON(w, http.StatusForbidden, map[string]string{"error": "pratique: the build wasn't saved: " + err.Error()})
+		return
+	}
 	if err != nil {
 		slog.Warn("a build record wasn't saved", "err", err)
 		writeJSON(w, http.StatusBadRequest, map[string]string{"error": "pratique: the build wasn't saved: " + err.Error()})
@@ -486,7 +502,12 @@ func (s *Server) uiBuild(w http.ResponseWriter, r *http.Request) {
 		s.serverError(w, r, err)
 		return
 	}
-	s.render(w, r, http.StatusOK, "build", b.Name+" #"+b.Number, map[string]any{"Build": b, "Produced": produced, "Consumed": consumed, "Bad": bad, "Q": q, "Pager": page, "ConsumedTotal": total})
+	own, err := s.ownershipOf(ctx, principalOf(r), b.Name)
+	if err != nil {
+		s.serverError(w, r, err)
+		return
+	}
+	s.render(w, r, http.StatusOK, "build", b.Name+" #"+b.Number, map[string]any{"Ownership": own, "Build": b, "Produced": produced, "Consumed": consumed, "Bad": bad, "Q": q, "Pager": page, "ConsumedTotal": total})
 }
 
 // --- The command CI runs

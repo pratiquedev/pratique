@@ -125,6 +125,24 @@ browser ─────────▶ UI ───overrides───┘◀─�
 **The rule:** an AI can raise concern, but it can never let a package in. Adding a tool is a security
 decision, and a test fails if the tool list changes.
 
+### M7: A company of 1000+ developers (current)
+People sign in, make their own tokens and see their team's work. Security runs policy and sees everything.
+
+**Decided:** "my team" is the default view and people's names are hidden from other teams. Package safety
+data, policy and project names stay visible to everyone, because a developer benefits from seeing who else
+uses a package. Strict isolation between teams isn't a goal unless a customer's compliance rules require it.
+
+- [x] Ownership and write protection: a project or build belongs to a team, or to whoever reported it first,
+      and only an admin can change that
+- [ ] Teams from the identity provider: groups map to teams, so people and their tokens get one automatically.
+      This also closes what write protection can't yet: a person with no team can claim a new name
+- [ ] OIDC groups: `admin_groups` and team mapping only read groups from SAML, LDAP and SCIM so far
+- [ ] Scoped views: "My activity", team views by default, and other people's names hidden
+- [ ] Team self-service: team leads manage their team's bot tokens, which survive someone leaving
+- [ ] Token rules: a company-wide maximum lifetime, and expiry reminders
+- [ ] Routing: alerts and exception requests go to the owning team
+- [ ] Load test at this scale, on Postgres and S3
+
 ### Later: one command for builds and projects
 Both read the same lockfiles today, and project reports overwrite each other across branches.
 - [ ] `build record` also records the default branch; `inventory` stays for a while as an alias
@@ -171,7 +189,8 @@ Both read the same lockfiles today, and project reports overwrite each other acr
 - A proxy protects only those who can't bypass it, so egress blocking is required for real
   enforcement. See [docs/OPERATIONS.md](docs/OPERATIONS.md).
 - Removing a person from the SSO allow list doesn't revoke their access tokens yet.
-- SSO roles come from an email list, not identity provider groups.
+- A project or build name is claimed by whoever reports it first, so a team can take a new name before its
+  rightful owner does. An admin can reassign it, and the audit log shows who claimed it.
 - Webhook retries are held in memory, so an alert can be lost on restart. Incidents themselves are
   stored.
 - GitHub Actions, IDE extensions and container images are not covered.

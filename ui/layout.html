@@ -69,6 +69,17 @@
 
 {{define "status"}}<span class="pill pill-{{.}}"><span class="dot" aria-hidden="true"></span>{{title .}}</span>{{end}}
 
+{{define "ownership"}}<section class="panel section">
+  <div class="panel-head"><h2>Owner</h2></div>
+  <p class="muted">Belongs to {{.Label}}. Only its owner or an admin can change what's reported under this name.</p>
+  {{if .Admin}}{{$team := .Team}}<form action="/ownership" method="post" class="row-form section-gap">
+    <input type="hidden" name="name" value="{{.Name}}">
+    <label class="sr" for="owner-team">New owner</label>
+    <select id="owner-team" name="team"><option value="">Whoever reports next</option>{{range .Teams}}<option value="{{.Name}}" {{if eq .Name $team}}selected{{end}}>{{.Name}}</option>{{end}}</select>
+    <button type="submit" class="button">Change owner</button>
+  </form>{{end}}
+</section>{{end}}
+
 {{define "eventrows"}}
 <div class="table-wrap"><table>
   <thead><tr><th scope="col">Event</th><th scope="col">Package</th><th scope="col">Details</th><th scope="col">Who</th><th scope="col">When</th></tr></thead>

@@ -4,7 +4,9 @@
   <div><h1>{{$b.Name}} #{{$b.Number}}</h1><p class="page-sub">Recorded <span title="{{absolute $b.Created}}">{{ago $b.Created}}</span> by {{$b.RecordedBy}}.{{if eq $b.Status "failure"}} This run failed.{{else if eq $b.Status "cancelled"}} This run was cancelled.{{end}}</p></div>
 </header>
 
-<section class="panel">
+{{template "ownership" .Ownership}}
+
+<section class="panel section">
   <dl class="facts">
     <div><dt>Commit</dt><dd class="code">{{if $b.Commit}}{{$b.Commit}}{{else}}Not reported{{end}}</dd></div>
     <div><dt>Repository</dt><dd>{{if $b.Repo}}{{$b.Repo}}{{else}}Not reported{{end}}</dd></div>

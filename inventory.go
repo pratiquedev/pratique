@@ -293,7 +293,8 @@ func validProjectName(name string) bool {
 }
 
 // saveInventory replaces what a project uses, so a package it dropped stops counting against it.
-func (s *Server) saveInventory(ctx context.Context, actor, project, source string, list []projectPackage) (inventoryResult, error) {
+func (s *Server) saveInventory(ctx context.Context, p principal, project, source string, list []projectPackage) (inventoryResult, error) {
+	actor := p.Actor
 	res := inventoryResult{Project: project, KnownMalware: []malwareInUse{}}
 	type key struct{ eco, name, version string }
 	seen := map[key]bool{}
@@ -319,8 +320,18 @@ func (s *Server) saveInventory(ctx context.Context, actor, project, source strin
 	}
 	defer tx.Rollback()
 	now := s.now().Unix()
-	if _, err := tx.ExecContext(ctx, `INSERT INTO projects (name, source, updated_by, updated_at) VALUES (?,?,?,?)
-		ON CONFLICT (name) DO UPDATE SET source=excluded.source, updated_by=excluded.updated_by, updated_at=excluded.updated_at`, project, source, actor, now); err != nil {
+	owner, err := claimName(ctx, tx, p, project)
+	var refused ownerError
+	if errors.As(err, &refused) {
+		tx.Rollback()
+		s.logRefusedWrite(ctx, p, "project", refused)
+		return res, err
+	}
+	if err != nil {
+		return res, err
+	}
+	if _, err := tx.ExecContext(ctx, `INSERT INTO projects (name, source, updated_by, updated_at, owner) VALUES (?,?,?,?,?)
+		ON CONFLICT (name) DO UPDATE SET source=excluded.source, updated_by=excluded.updated_by, updated_at=excluded.updated_at, owner=excluded.owner`, project, source, actor, now, owner); err != nil {
 		return res, err
 	}
 	var id int64
@@ -406,7 +417,12 @@ func (s *Server) handleInventory(w http.ResponseWriter, r *http.Request) {
 		writeJSON(w, http.StatusBadRequest, map[string]string{"error": fmt.Sprintf("pratique: name the project, in up to %d characters", maxProjectName)})
 		return
 	}
-	res, err := s.saveInventory(r.Context(), actorOf(r), in.Project, clampText(in.Source), in.Packages)
+	res, err := s.saveInventory(r.Context(), principalOf(r), in.Project, clampText(in.Source), in.Packages)
+	var refused ownerError
+	if errors.As(err, &refused) {
+		writeJSON(w, http.StatusForbidden, map[string]string{"error": "pratique: the inventory wasn't saved: " + err.Error()})
+		return
+	}
 	if err != nil {
 		slog.Error("saving an inventory", "project", in.Project, "err", err)
 		writeJSON(w, http.StatusBadRequest, map[string]string{"error": "pratique: the inventory wasn't saved: " + err.Error()})
@@ -589,7 +605,12 @@ func (s *Server) uiProject(w http.ResponseWriter, r *http.Request) {
 		s.serverError(w, r, err)
 		return
 	}
-	s.render(w, r, http.StatusOK, "project", p.Name, map[string]any{"Project": p, "Affected": bad, "Packages": pkgs, "Q": q, "Pager": page, "Total": total})
+	own, err := s.ownershipOf(ctx, principalOf(r), p.Name)
+	if err != nil {
+		s.serverError(w, r, err)
+		return
+	}
+	s.render(w, r, http.StatusOK, "project", p.Name, map[string]any{"Ownership": own, "Project": p, "Affected": bad, "Packages": pkgs, "Q": q, "Pager": page, "Total": total})
 }
 
 // uiUploadLockfile adds a project from the browser, for trying this out without touching CI.
@@ -620,7 +641,13 @@ func (s *Server) uiUploadLockfile(w http.ResponseWriter, r *http.Request) {
 		s.message(w, r, http.StatusBadRequest, "That lockfile wasn't added", "It couldn't be read, so check that it's a complete "+path.Base(header.Filename)+".")
 		return
 	}
-	if _, err := s.saveInventory(r.Context(), actorOf(r), project, "Uploaded "+path.Base(filepath.ToSlash(header.Filename)), list); err != nil {
+	_, err = s.saveInventory(r.Context(), principalOf(r), project, "Uploaded "+path.Base(filepath.ToSlash(header.Filename)), list)
+	var refused ownerError
+	if errors.As(err, &refused) {
+		s.message(w, r, http.StatusForbidden, "That lockfile wasn't added", err.Error()+".")
+		return
+	}
+	if err != nil {
 		s.message(w, r, http.StatusBadRequest, "That lockfile wasn't added", err.Error())
 		return
 	}
