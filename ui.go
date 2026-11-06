@@ -47,6 +47,7 @@ func newUI() (*uiT, error) {
 		"title":      titleCase,
 		"eventLabel": eventLabel,
 		"eventClass": eventClass,
+		"listing":    eventListing,
 		"window":     quarantineLabel,
 		"ruleLabel":  ruleLabel,
 		"isAIHold":   func(reason string) bool { return strings.HasPrefix(reason, aiHoldPrefix) },
@@ -96,6 +97,29 @@ func titleCase(s string) string {
 		return s
 	}
 	return strings.ToUpper(s[:1]) + s[1:]
+}
+
+var listingDetail = regexp.MustCompile(`(?s)^(\d+) of (\d+ (?:version|file)s?) withheld from metadata\. Newest: (.+)$`)
+
+// listingEvent is a listing event as people read it: why, then what the client was actually affected by.
+type listingEvent struct{ Reason, Note string }
+
+// eventListing rewords a stored "withheld from metadata" event for display. The stored text stays as it
+// is, because the audit log is signed. It returns nil for any other event.
+func eventListing(e event) *listingEvent {
+	m := listingDetail.FindStringSubmatch(e.Detail)
+	if m == nil {
+		return nil
+	}
+	note := m[1] + " of " + m[2] + " hidden from the list this client received"
+	switch {
+	case e.Version == "":
+	case m[1] == "1":
+		note += ": " + e.Version
+	default:
+		note += ", the newest being " + e.Version
+	}
+	return &listingEvent{Reason: m[3], Note: note + ". The client didn't request a file."}
 }
 
 func eventLabel(e event) string {

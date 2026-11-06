@@ -215,13 +215,13 @@ type event struct {
 	Action, Rule, Detail                string
 }
 
-// logEventOnce records an event unless the same one was recorded in the past hour, so repeated
-// metadata reads do not flood the log.
+// logEventOnce records an event unless the same client recorded it in the past hour, so repeated
+// metadata reads do not flood the log, and every client affected still appears in it.
 func (s *Server) logEventOnce(ctx context.Context, e event) {
 	var n int
 	err := s.db.QueryRowContext(ctx,
-		`SELECT count(*) FROM events WHERE eco=? AND name=? AND version=? AND action=? AND ts>?`,
-		e.Eco, e.Name, e.Version, e.Action, s.now().Add(-time.Hour).Unix()).Scan(&n)
+		`SELECT count(*) FROM events WHERE eco=? AND name=? AND version=? AND action=? AND actor=? AND ts>?`,
+		e.Eco, e.Name, e.Version, e.Action, e.Actor, s.now().Add(-time.Hour).Unix()).Scan(&n)
 	if err == nil && n > 0 {
 		return
 	}

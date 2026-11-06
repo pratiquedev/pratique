@@ -163,6 +163,59 @@ func TestRepeatedWarningsAreGrouped(t *testing.T) {
 	}
 }
 
+func TestListingEventsNameEveryClientAndReadClearly(t *testing.T) {
+	w := newWorld(t)
+	ctx := context.Background()
+	log := func(actor string) {
+		w.s.logEventOnce(ctx, event{Actor: actor, Eco: "npm", Name: "shared", Version: "2.1.4", Action: "refused", Rule: "malware",
+			Detail: "3 of 66 versions withheld from metadata. Newest: known malware (MAL-1): Bad"})
+	}
+	log("ci-web")
+	log("ci-web") // the same client again is noise
+	log("alice")  // another client is a fact the audit log must keep
+	var rows int
+	if err := w.s.db.QueryRow(`SELECT count(*) FROM events WHERE name='shared'`).Scan(&rows); err != nil {
+		t.Fatal(err)
+	}
+	if rows != 2 {
+		t.Fatalf("one row per client: got %d", rows)
+	}
+	var who int
+	if err := w.s.db.QueryRow(`SELECT count(DISTINCT actor) FROM events WHERE name='shared'`).Scan(&who); err != nil {
+		t.Fatal(err)
+	}
+	if who != 2 {
+		t.Fatalf("both clients should be recorded: %d", who)
+	}
+
+	_, page := w.page(w.adminBrowser(), "/activity")
+	for _, want := range []string{"Known malware (MAL-1): Bad", "3 of 66 versions hidden from the list this client received, the newest being 2.1.4. The client didn&#39;t request a file."} {
+		if !strings.Contains(page, want) {
+			t.Fatalf("missing %q: %s", want, page)
+		}
+	}
+	if strings.Contains(page, "withheld from metadata") {
+		t.Fatal("the stored wording shouldn't reach the page")
+	}
+
+	for _, c := range []struct {
+		e    event
+		want string
+	}{
+		{event{Version: "1.0.2", Detail: "1 of 289 versions withheld from metadata. Newest: in quarantine"}, "1 of 289 versions hidden from the list this client received: 1.0.2. The client didn't request a file."},
+		{event{Detail: "34 of 4298 files withheld from metadata. Newest: odd"}, "34 of 4298 files hidden from the list this client received. The client didn't request a file."},
+		{event{Version: "1", Detail: "2 of 3 versions withheld from metadata. Newest: first line\nsecond line"}, "2 of 3 versions hidden from the list this client received, the newest being 1. The client didn't request a file."},
+	} {
+		got := eventListing(c.e)
+		if got == nil || got.Note != c.want {
+			t.Fatalf("%q: %+v", c.e.Detail, got)
+		}
+	}
+	if eventListing(event{Detail: "blocked by the malware rule"}) != nil {
+		t.Fatal("other events keep their own text")
+	}
+}
+
 func TestThreatsOnlyClaimWhatEventsProve(t *testing.T) {
 	w := newWorld(t)
 	at := func(d int) int64 { return clock.Add(-time.Duration(d) * 24 * time.Hour).Unix() }

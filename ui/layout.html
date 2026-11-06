@@ -77,7 +77,7 @@
     <tr>
       <td class="nowrap">{{if eq (eventClass .Action) "neutral"}}<span class="event-plain">{{eventLabel .}}</span>{{else}}<span class="pill pill-{{eventClass .Action}}"><span class="dot" aria-hidden="true"></span>{{eventLabel .}}</span>{{end}}</td>
       <td class="cell-pkg" data-label="Package">{{if .Name}}<a class="code" href="{{pkgpath .Eco .Name}}">{{.Name}}</a>{{if .Version}} <span class="code muted">{{.Version}}</span>{{end}}<div class="muted small">{{ecoLabel .Eco}}</div>{{else}}<span class="muted" aria-label="Not about a package">–</span>{{end}}</td>
-      <td class="cell-why" data-label="Details">{{if eq .Action "cleared"}}<span class="muted" title="{{.Detail}}">Hash verified</span>{{else}}{{title .Detail}}{{end}}</td>
+      <td class="cell-why" data-label="Details">{{if eq .Action "cleared"}}<span class="muted" title="{{.Detail}}">Hash verified</span>{{else}}{{with listing .}}{{title .Reason}}<div class="muted small">{{.Note}}</div>{{else}}{{title .Detail}}{{end}}{{end}}</td>
       <td class="cell-who" data-label="Who">{{.Actor}}{{if .IP}}<div class="muted small">{{.IP}}</div>{{end}}</td>
       <td class="nowrap muted" title="{{absolute .TS}}" data-label="When">{{ago .TS}}</td>
     </tr>
