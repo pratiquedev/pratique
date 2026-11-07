@@ -1,6 +1,6 @@
+{{define "crumbs"}}<li><a href="/projects">Projects</a></li><li aria-current="page">{{.Title}}</li>{{end}}
 {{define "content"}}{{with .Data}}
 {{$admin := $.User.Admin}}{{$p := .Project}}
-<p class="back-link"><a href="/projects">All projects</a></p>
 <header class="page-head">
   <div><h1>{{$p.Name}}</h1><p class="page-sub">{{plural .Total "package"}}{{if .Q}} matching “{{.Q}}”{{end}}. Reported <span title="{{absolute $p.Updated}}">{{ago $p.Updated}}</span> by {{$p.By}}{{if $p.Source}}, from {{$p.Source}}{{end}}.</p></div>
 </header>

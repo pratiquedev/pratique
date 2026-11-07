@@ -26,6 +26,7 @@
   --border-strong: #d4d4d8;
   --text: #09090b;
   --muted: #71717a;
+  --muted-strong: #52525b; /* muted text on a muted background, which needs more contrast */
   --primary: #18181b;
   --on-primary: #fafafa;
   --ring: rgb(113 113 122 / 0.5);
@@ -78,6 +79,7 @@
     --border-strong: #3f3f46;
     --text: #fafafa;
     --muted: #a1a1aa;
+    --muted-strong: #a1a1aa;
     --primary: #fafafa;
     --on-primary: #18181b;
     --ring: rgb(212 212 216 / 0.5);
@@ -493,7 +495,7 @@ select {
   border: 0;
   border-radius: var(--r-sm);
   background: transparent;
-  color: var(--muted);
+  color: var(--muted-strong);
   font: 500 13px/1 var(--sans);
   text-decoration: none;
   white-space: nowrap;
@@ -501,7 +503,7 @@ select {
 }
 .tabs a:hover, .segmented a:hover, .segmented button:hover { color: var(--text); text-decoration: none; }
 .tabs a[aria-current], .segmented a[aria-current], .segmented button[aria-pressed="true"] { background: var(--surface); color: var(--text); box-shadow: 0 1px 2px rgb(0 0 0 / 0.08), 0 0 0 1px var(--border); }
-.tabs .count, .segmented .count { color: var(--muted); font-family: var(--mono); font-size: 11.5px; }
+.tabs .count, .segmented .count { color: var(--muted-strong); font-family: var(--mono); font-size: 11.5px; }
 .segmented-tight { margin-bottom: 0; }
 
 /* ---------- Faceted filter: a details menu of checkboxes in a GET form ---------- */
@@ -523,7 +525,7 @@ select {
 .facet > summary::-webkit-details-marker { display: none; }
 .facet > summary:hover { background: var(--hover); }
 .facet-chips { display: inline-flex; gap: 4px; padding-left: 6px; margin-left: 2px; border-left: 1px solid var(--border); }
-.facet-chips .chip { height: 20px; padding: 0 6px; font-size: 11.5px; }
+.facet-chips .chip { color: var(--text); height: 20px; padding: 0 6px; font-size: 11.5px; }
 .facet-menu {
   position: absolute;
   z-index: 20;
@@ -965,12 +967,16 @@ a.time-cell:hover { color: var(--text); text-decoration: underline; }
   .account .link-button .sign-out-text { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); }
   .columns, .columns-even, .pair, .why-grid { grid-template-columns: minmax(0, 1fr); }
   .snippets, .decide { grid-template-columns: minmax(0, 1fr); }
-  .pkg-layout { grid-template-columns: minmax(0, 1fr); }
-  .pkg-tree { border-right: 0; border-bottom: 1px solid var(--border); }
+  .pkg-layout { grid-template-columns: 220px minmax(0, 1fr); }
   main { padding: 20px 20px 40px; }
   .pkg-layout { margin: -20px -20px -40px; }
 }
 .rail-dot { display: none; }
+@media (max-width: 900px) {
+  /* The tree is a shortcut; the sidebar search and the breadcrumb still lead everywhere. */
+  .pkg-tree { display: none; }
+  .pkg-layout { grid-template-columns: minmax(0, 1fr); }
+}
 @media (max-width: 1100px) { .sidebar nav a .rail-dot { display: block; } }
 
 @media (max-width: 700px) {

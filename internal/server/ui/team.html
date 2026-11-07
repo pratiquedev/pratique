@@ -1,6 +1,6 @@
+{{define "crumbs"}}<li><a href="/teams">Teams</a></li><li aria-current="page">{{.Title}}</li>{{end}}
 {{define "content"}}{{with .Data}}
 {{$admin := $.User.Admin}}{{$t := .Team}}{{$locked := or (not $admin) $t.Managed}}
-<p class="back-link"><a href="/teams">All teams</a></p>
 <header class="page-head">
   <div><h1>{{$t.Name}}{{if $t.Managed}} <span class="tag">In code</span>{{end}}</h1><p class="page-sub">{{if $t.Managed}}Set in the config file.{{else}}Anything left as "same as everyone" follows the Settings page, including later changes to it.{{end}}</p></div>
 </header>

@@ -5,11 +5,12 @@
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>{{.Title}} | Pratique</title>
 <link rel="icon" href="/assets/icon.svg" type="image/svg+xml">
+<link rel="preload" href="/assets/fonts/Geist-Variable.woff2" as="font" type="font/woff2" crossorigin>
 <link rel="stylesheet" href="/assets/style.css">
 </head>
 <body class="login">
 <main class="login-panel">
-  <p class="brand brand-dark"><span class="mark" aria-hidden="true"></span>Pratique</p>
+  <p class="brand brand-dark"><span class="brand-mark"><span class="mark" aria-hidden="true"></span></span><span class="brand-name">Pratique</span></p>
   <h1>Sign in</h1>
   {{with .Error}}<p class="form-error" role="alert">{{.}}</p>{{end}}
   {{if .SSO}}

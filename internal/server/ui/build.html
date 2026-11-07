@@ -1,5 +1,5 @@
+{{define "crumbs"}}<li><a href="/builds">Builds</a></li><li aria-current="page">{{.Title}}</li>{{end}}
 {{define "content"}}{{with .Data}}{{$b := .Build}}
-<p class="back-link"><a href="/builds">All builds</a></p>
 <header class="page-head">
   <div><h1>{{$b.Name}} #{{$b.Number}}</h1><p class="page-sub">Recorded <span title="{{absolute $b.Created}}">{{ago $b.Created}}</span> by {{$b.RecordedBy}}.{{if eq $b.Status "failure"}} This run failed.{{else if eq $b.Status "cancelled"}} This run was cancelled.{{end}}</p></div>
 </header>

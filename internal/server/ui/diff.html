@@ -1,6 +1,6 @@
+{{define "crumbs"}}<li><a href="/packages">Packages</a></li><li><a href="{{pkgpath .Data.Eco .Data.Name}}" class="mono">{{.Data.Name}}</a></li><li aria-current="page">Compare</li>{{end}}
 {{define "content"}}{{with .Data}}
 {{$eco := .Eco}}{{$name := .Name}}{{$to := .To}}
-<nav class="crumbs" aria-label="Breadcrumb"><a href="/packages">Packages</a><span aria-hidden="true">/</span><a href="{{pkgpath .Eco .Name}}">{{.Name}}</a></nav>
 <header class="page-head">
   <div>
     <h1 class="code-title">{{.Name}} {{.To}}</h1>

@@ -1,5 +1,5 @@
+{{define "crumbs"}}<li><a href="/settings">Settings</a></li><li aria-current="page">Preview</li>{{end}}
 {{define "content"}}{{with .Data}}
-<nav class="crumbs" aria-label="Breadcrumb"><a href="/settings">Settings</a></nav>
 <header class="page-head">
   <div>
     <h1>{{if .RuleLabel}}Preview: {{.RuleLabel}} on {{.Mode}}{{else}}Preview: {{.RegistryLabel}} quarantine of {{window .Window}}{{end}}</h1>
