@@ -299,3 +299,29 @@ func TestRequestsCarryTheirContext(t *testing.T) {
 		t.Fatal("whoever asked should see the outcome on the version")
 	}
 }
+
+// An incident quotes the report, names where downloads came from, and keeps what was done about it.
+func TestIncidentsCarryWhatResponseNeeds(t *testing.T) {
+	w := newWorld(t)
+	w.addNPMSpec("tainted", []npmSpec{{Version: "1.0.0", Time: days(60), Publisher: "a", License: "MIT"}})
+	if code, _ := w.get("/npm/tainted/-/tainted-1.0.0.tgz"); code != 200 {
+		t.Fatal(code)
+	}
+	w.osv["tainted"] = `{"vulns":[{"id":"MAL-42","summary":"Steals tokens","affected":[{"package":{"name":"tainted","ecosystem":"npm"},"versions":["1.0.0"]}]}]}`
+	if err := w.s.recheck(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	admin := w.adminBrowser()
+	_, page := w.page(admin, "/incidents")
+	for _, want := range []string{"MAL-42", "Steals tokens", "https://osv.dev/vulnerability/MAL-42", "from 127.0.0.1", "Every event for it", "No project lockfile or build record"} {
+		if !strings.Contains(page, want) {
+			t.Fatalf("the incident lacks %q", want)
+		}
+	}
+	if code, _, _ := w.form(admin, "/incidents/1/resolve", url.Values{"note": {"Rotated the CI token"}}); code >= 400 {
+		t.Fatalf("resolve: %d", code)
+	}
+	if _, page := w.page(admin, "/incidents"); !strings.Contains(page, "Rotated the CI token") || !strings.Contains(page, "Resolved by admin") {
+		t.Fatal("the resolution should be kept")
+	}
+}

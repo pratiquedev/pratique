@@ -1,9 +1,12 @@
 package server
 
 import (
+	"context"
 	"fmt"
 	"net/http"
+	"net/url"
 	"strconv"
+	"strings"
 	"time"
 
 	"github.com/justpolidor/pratique/internal/policy"
@@ -17,14 +20,21 @@ type incident struct {
 	Kind, Eco, Name, Version, Detail string
 	Resolved                         bool
 	ResolvedAt                       time.Time
+	ResolvedBy, Resolution           string
 	Pulled                           []puller
 	Title                            string
+	Reports                          []incidentReport // what the threat feeds say, in their own words
+}
+
+type incidentReport struct {
+	ID, Summary, Link, Source string
 }
 
 type puller struct {
 	Actor string
 	Count int
 	Last  time.Time
+	IPs   []string // where the downloads came from, which names the machine when the client had no token
 }
 
 func incidentTitle(kind string) string {
@@ -61,7 +71,7 @@ func (s *Server) uiIncidents(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	page := newPager(r, total, incidentsPageSize)
-	rows, err := s.db.QueryContext(ctx, `SELECT id, ts, kind, eco, name, version, detail, coalesce(resolved_at,0) FROM incidents ORDER BY resolved_at IS NOT NULL, id DESC LIMIT ? OFFSET ?`, page.Size, page.Offset())
+	rows, err := s.db.QueryContext(ctx, `SELECT id, ts, kind, eco, name, version, detail, coalesce(resolved_at,0), resolved_by, resolution FROM incidents ORDER BY resolved_at IS NOT NULL, id DESC LIMIT ? OFFSET ?`, page.Size, page.Offset())
 	if err != nil {
 		s.serverError(w, r, err)
 		return
@@ -70,7 +80,7 @@ func (s *Server) uiIncidents(w http.ResponseWriter, r *http.Request) {
 	for rows.Next() {
 		var in incident
 		var ts, res int64
-		if err := rows.Scan(&in.ID, &ts, &in.Kind, &in.Eco, &in.Name, &in.Version, &in.Detail, &res); err != nil {
+		if err := rows.Scan(&in.ID, &ts, &in.Kind, &in.Eco, &in.Name, &in.Version, &in.Detail, &res, &in.ResolvedBy, &in.Resolution); err != nil {
 			rows.Close()
 			s.serverError(w, r, err)
 			return
@@ -105,6 +115,11 @@ func (s *Server) uiIncidents(w http.ResponseWriter, r *http.Request) {
 			in.Pulled = append(in.Pulled, p)
 		}
 		pr.Close()
+		if err := s.pullerAddresses(ctx, in); err != nil {
+			s.serverError(w, r, err)
+			return
+		}
+		in.Reports = s.incidentReports(ctx, in.Eco, in.Name, in.Version)
 		uses, err := s.projectsUsing(ctx, in.Name, in.Version)
 		if err != nil {
 			s.serverError(w, r, err)
@@ -129,10 +144,61 @@ func (s *Server) uiResolveIncident(w http.ResponseWriter, r *http.Request) {
 		http.NotFound(w, r)
 		return
 	}
-	if _, err := s.db.ExecContext(r.Context(), `UPDATE incidents SET resolved_at=? WHERE id=? AND resolved_at IS NULL`, s.now().Unix(), id); err != nil {
+	note := strings.TrimSpace(r.PostFormValue("note"))
+	if len(note) > 1000 {
+		s.message(w, r, http.StatusBadRequest, "That note is too long", "Keep it to 1,000 characters or fewer.")
+		return
+	}
+	if _, err := s.db.ExecContext(r.Context(), `UPDATE incidents SET resolved_at=?, resolved_by=?, resolution=? WHERE id=? AND resolved_at IS NULL`, s.now().Unix(), actorOf(r), note, id); err != nil {
 		s.serverError(w, r, err)
 		return
 	}
-	s.logEvent(r.Context(), event{Actor: actorOf(r), IP: s.clientIP(r), Action: "override", Rule: "resolved", Detail: fmt.Sprintf("incident %d resolved", id)})
+	detail := fmt.Sprintf("incident %d resolved", id)
+	if note != "" {
+		detail += ": " + note
+	}
+	s.logEvent(r.Context(), event{Actor: actorOf(r), IP: s.clientIP(r), Action: "override", Rule: "resolved", Detail: detail})
 	noticeRedirect(w, r, samePage(r, "/incidents"), "incident-resolved")
+}
+
+func (s *Server) pullerAddresses(ctx context.Context, in *incident) error {
+	rows, err := s.db.QueryContext(ctx, `SELECT DISTINCT actor, ip FROM events WHERE eco=? AND name=? AND version=? AND action='cleared' AND ip<>'' ORDER BY ip`, in.Eco, in.Name, in.Version)
+	if err != nil {
+		return err
+	}
+	defer rows.Close()
+	ips := map[string][]string{}
+	for rows.Next() {
+		var actor, ip string
+		if err := rows.Scan(&actor, &ip); err != nil {
+			return err
+		}
+		ips[actor] = append(ips[actor], ip)
+	}
+	for i := range in.Pulled {
+		in.Pulled[i].IPs = ips[in.Pulled[i].Actor]
+	}
+	return rows.Err()
+}
+
+// incidentReports finds the reports that name this version, from OSV's cached data and the custom feeds,
+// without reaching out to OSV.
+func (s *Server) incidentReports(ctx context.Context, eco, name, version string) []incidentReport {
+	var out []incidentReport
+	if mal, err := s.malware(preferCached(ctx), eco, name, false); err == nil {
+		for _, m := range mal {
+			if m.Matches(version) {
+				out = append(out, incidentReport{ID: m.ID, Summary: m.Summary, Link: "https://osv.dev/vulnerability/" + url.PathEscape(m.ID), Source: "OSV"})
+			}
+		}
+	}
+	if custom, err := s.customFeedEntries(ctx, eco, name); err == nil {
+		for _, m := range custom {
+			if m.Matches(version) {
+				src, _, _ := strings.Cut(m.ID, ":")
+				out = append(out, incidentReport{ID: m.ID, Summary: m.Summary, Source: src})
+			}
+		}
+	}
+	return out
 }

@@ -181,4 +181,7 @@ CREATE INDEX builds_name ON builds (name, created_at);
 `, `
 CREATE TABLE person_groups (email TEXT NOT NULL, name TEXT NOT NULL, PRIMARY KEY (email, name));
 CREATE TABLE team_groups (team TEXT NOT NULL, name TEXT NOT NULL, PRIMARY KEY (team, name));
+`, `
+ALTER TABLE incidents ADD COLUMN resolved_by TEXT NOT NULL DEFAULT '';
+ALTER TABLE incidents ADD COLUMN resolution TEXT NOT NULL DEFAULT '';
 `}

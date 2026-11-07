@@ -1106,3 +1106,5 @@ a.tag:hover { border-color: var(--border-strong); text-decoration: underline; }
 .decide-form { display: flex; flex-wrap: wrap; align-items: flex-end; gap: 10px; margin-top: 14px; padding-top: 14px; border-top: 1px solid var(--border); }
 @media (max-width: 700px) { .request-facts > div { grid-template-columns: minmax(0, 1fr); gap: 2px; } }
 .request-status { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; margin-bottom: 12px; font-size: 13.5px; }
+.incident-links { margin: 12px 0 4px; }
+.incident-resolution { margin-top: 12px; padding: 8px 12px; background: var(--muted-bg); border-radius: var(--r); }

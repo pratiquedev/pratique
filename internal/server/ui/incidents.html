@@ -12,11 +12,18 @@
         <h2>{{.Title}}</h2>
         <p class="muted small"><a class="code" href="{{pkgpath .Eco .Name}}">{{.Name}}</a> <span class="code">{{.Version}}</span>, {{ecoLabel .Eco}}, opened <span title="{{absolute .TS}}">{{ago .TS}}</span></p>
       </div>
-      {{if .Resolved}}<span class="pill pill-neutral"><span class="dot" aria-hidden="true"></span>Resolved {{ago .ResolvedAt}}</span>{{else if $admin}}
-      <form action="/incidents/{{.ID}}/resolve" method="post"><input type="hidden" name="page" value="{{$.Data.Pager.Page}}"><button type="submit" class="button">Mark as resolved</button></form>
-      {{end}}
+      {{if .Resolved}}<span class="pill pill-neutral"><span class="dot" aria-hidden="true"></span>Resolved {{ago .ResolvedAt}}</span>{{end}}
     </div>
     <p class="card-body">{{.Detail}}</p>
+    {{with .Reports}}
+    <h3>What the reports say</h3>
+    <ul class="rows rows-tight">{{range .}}<li><span>{{if .Link}}<a class="mono" href="{{.Link}}" target="_blank" rel="noopener noreferrer">{{.ID}}</a>{{else}}<span class="mono">{{.ID}}</span>{{end}}{{with .Summary}}: {{.}}{{end}}</span><span class="tag">{{.Source}}</span></li>{{end}}</ul>
+    {{end}}
+    <div class="button-row incident-links">
+      <a class="button button-small" href="{{pkgpath .Eco .Name}}?version={{.Version}}#why">Open the version</a>
+      <a class="button button-small" href="/activity?package={{.Name}}&amp;version={{.Version}}">Every event for it</a>
+      {{if $admin}}<a class="button button-small" href="{{pkgpath .Eco .Name}}?tab=policy#exceptions">Block the package</a>{{end}}
+    </div>
     {{if .Projects}}
     <h3>Projects that use this version</h3>
     <ul class="rows rows-tight">{{range .Projects}}<li><a href="/projects/{{.ProjectID}}">{{.Project}}</a><span class="muted small">lockfile reported {{ago .Updated}}</span></li>{{end}}</ul>
@@ -27,10 +34,18 @@
     {{end}}
     {{if .Pulled}}
     <h3>Who pulled this version</h3>
-    <ul class="rows rows-tight">{{range .Pulled}}<li><span>{{.Actor}}</span><span class="muted small">{{plural .Count "download"}}, most recent {{ago .Last}}</span></li>{{end}}</ul>
+    <ul class="rows rows-tight">{{range .Pulled}}<li><span>{{.Actor}}{{with .IPs}} <span class="mono small muted">from {{join . ", "}}</span>{{end}}</span><span class="muted small">{{plural .Count "download"}}, most recent {{ago .Last}}</span></li>{{end}}</ul>
     <p class="muted small">Check these machines, and rotate any credentials they hold if the package ran there.</p>
     {{else}}
     <p class="muted small">No client has downloaded this version through Pratique.</p>
+    {{end}}
+    {{if not (or .Projects .Builds)}}<p class="muted small">No project lockfile or build record lists this version. Projects report theirs with <code>pratique inventory</code>.</p>{{end}}
+    {{if .Resolved}}<p class="incident-resolution small"><strong>Resolved by {{.ResolvedBy}}</strong>{{with .Resolution}}: {{.}}{{end}}</p>
+    {{else if $admin}}
+    <form action="/incidents/{{.ID}}/resolve" method="post" class="decide-form"><input type="hidden" name="page" value="{{$.Data.Pager.Page}}">
+      <div class="field field-grow"><label for="res-{{.ID}}">What was done (optional)</label><input id="res-{{.ID}}" name="note" maxlength="1000" placeholder="Checked both machines, rotated the CI token"></div>
+      <button type="submit" class="button">Mark as resolved</button>
+    </form>
     {{end}}
   </li>
   {{end}}
