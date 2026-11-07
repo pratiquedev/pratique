@@ -76,7 +76,7 @@ func TestInventoryAnswersWhoHasIt(t *testing.T) {
 	if !strings.Contains(page, "acme/api") {
 		t.Fatal("Python names are normalized")
 	}
-	_, page = w.page(admin, "/packages/npm/hurt")
+	_, page = w.page(admin, "/packages/npm/hurt?tab=dependents")
 	if !strings.Contains(page, "acme/web") {
 		t.Fatal("the package page should say who uses it")
 	}

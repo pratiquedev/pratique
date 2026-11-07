@@ -114,3 +114,22 @@
   </tbody>
 </table></div>
 {{end}}
+
+{{define "pkgtree"}}<aside class="pkg-tree" aria-label="Registries and packages">
+  <div class="pkg-tree-head"><span>Registries</span><span class="mono">{{comma .Total}}</span></div>
+  <form action="{{if .Eco}}/packages{{else}}/packages{{end}}" method="get" role="search"><label class="sr" for="tq">Filter packages</label><input id="tq" name="q" value="{{.Filter}}" autocomplete="off" spellcheck="false" placeholder="Filter"></form>
+  <div class="tree">
+  {{range .Ecos}}{{$eco := .Eco}}
+    <details {{if .Open}}open{{end}}>
+      <summary>{{.Label}}<span class="count">{{comma .Count}}</span></summary>
+      {{if .Packages}}<ul>
+        {{range .Packages}}<li>
+          <a href="{{pkgpath $eco .Name}}" {{if .Current}}aria-current="page"{{end}}><span>{{.Name}}</span></a>
+          {{if .Versions}}<ul>{{$name := .Name}}{{range .Versions}}<li><a href="{{pkgpath $eco $name}}?version={{.Version}}"><span class="dot dot-{{.Status}}" aria-hidden="true"></span><span>{{.Version}}</span><span class="sr">, {{.Status}}</span></a></li>{{end}}</ul>{{end}}
+        </li>{{end}}
+      </ul>{{if .More}}<p class="tree-more"><a href="/packages?eco={{$eco}}">All {{.Label}} packages</a></p>{{end}}
+      {{else if .Open}}<p class="tree-more muted">No packages match.</p>{{else}}<p class="tree-more"><a href="/packages?eco={{$eco}}">Show {{.Label}} packages</a></p>{{end}}
+    </details>
+  {{end}}
+  </div>
+</aside>{{end}}

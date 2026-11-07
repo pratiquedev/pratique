@@ -442,3 +442,23 @@ func TestBlockedListKeepsRefusalsPastTheCutOff(t *testing.T) {
 		t.Fatalf("got %d rows, first %q", len(rows), rows[0].Name)
 	}
 }
+
+// Selecting a version explains its decision, rule by rule, in the order the policy runs.
+func TestPackagePageExplainsAVersion(t *testing.T) {
+	w := newWorld(t)
+	w.addNPMSpec("waiting", []npmSpec{{Version: "1.0.0", Time: days(60), Publisher: "a", License: "MIT"}, {Version: "1.1.0", Time: days(1), Publisher: "a", License: "MIT"}})
+	w.packument("waiting")
+	admin := w.adminBrowser()
+	_, page := w.page(admin, "/packages/npm/waiting?version=1.1.0")
+	for _, want := range []string{"Why <span class=\"mono\">1.1.0</span> is held", "Rule evaluation", "Known malware in OSV", `class="decided-held"`} {
+		if !strings.Contains(page, want) {
+			t.Fatalf("missing %q", want)
+		}
+	}
+	if _, page := w.page(admin, "/packages/npm/waiting?d=held"); strings.Contains(page, `href="/packages/npm/waiting?version=1.0.0#why"`) {
+		t.Fatal("the decision filter should hide cleared versions")
+	}
+	if code, _ := w.page(admin, "/packages/npm/waiting?tab=nonsense"); code != 200 {
+		t.Fatalf("an unknown tab: %d", code)
+	}
+}

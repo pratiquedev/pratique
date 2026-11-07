@@ -209,52 +209,99 @@ func (o Override) AIHold() bool {
 
 // Check applies the rule order documented in PLAN.md.
 func (p *Policy) Check(version string, published time.Time, facts Facts) Verdict {
+	v, _ := p.Explain(version, published, facts)
+	return v
+}
+
+// Step is one check in the order the policy runs them, with what it found.
+type Step struct {
+	Name   string
+	Result string // pass: it didn't apply. decided: this step made the decision. skip: never reached.
+	Detail string
+}
+
+// Explain makes the same decision as Check, and records each check on the way, so a page can show why.
+// Check calls it, so the explanation can't drift from what clients get.
+func (p *Policy) Explain(version string, published time.Time, facts Facts) (Verdict, []Step) {
+	steps := []Step{
+		{Name: "Blocked by a person, this version"},
+		{Name: "Blocked by a person, whole package"},
+		{Name: "Allowed by a person, this version"},
+		{Name: "Known malware in OSV"},
+		{Name: "File changed upstream"},
+		{Name: "Allowed by a person, whole package"},
+		{Name: "Version known"},
+		{Name: "Publish time known"},
+		{Name: "Risk rules set to block"},
+		{Name: "Quarantine"},
+	}
+	at := 0
+	pass := func(detail string) {
+		steps[at].Result, steps[at].Detail = "pass", detail
+		at++
+	}
+	decide := func(v Verdict, detail string) (Verdict, []Step) {
+		steps[at].Result, steps[at].Detail = "decided", detail
+		for i := at + 1; i < len(steps); i++ {
+			steps[i].Result = "skip"
+		}
+		return v, steps
+	}
 	signals := p.SignalsFor(version, facts)
 	exact, hasExact := p.Overrides[version]
 	wild, hasWild := p.Overrides["*"]
 	// A person's whole-package allow outranks an AI hold, because an AI can't override a person.
 	if hasExact && exact.Action == "block" && !(exact.AIHold() && hasWild && wild.Action == "allow") {
-		return Verdict{Rule: "override", Reason: "blocked by " + exact.Actor + ": " + exact.Reason}
+		return decide(Verdict{Rule: "override", Reason: "blocked by " + exact.Actor + ": " + exact.Reason}, exact.Actor)
 	}
+	pass("none")
 	if hasWild && wild.Action == "block" {
-		return Verdict{Rule: "override", Reason: "package blocked by " + wild.Actor + ": " + wild.Reason}
+		return decide(Verdict{Rule: "override", Reason: "package blocked by " + wild.Actor + ": " + wild.Reason}, wild.Actor)
 	}
+	pass("none")
 	if hasExact && exact.Action == "allow" {
-		return Verdict{OK: true, Rule: "override", Reason: "allowed by " + exact.Actor + ": " + exact.Reason, Signals: signals}
+		return decide(Verdict{OK: true, Rule: "override", Reason: "allowed by " + exact.Actor + ": " + exact.Reason, Signals: signals}, exact.Actor)
 	}
+	pass("none")
 	for _, m := range p.Malware {
 		if m.Matches(version) {
 			reason := "known malware (" + m.ID + ")"
 			if m.Summary != "" {
 				reason += ": " + m.Summary
 			}
-			return Verdict{Rule: "malware", Reason: reason}
+			return decide(Verdict{Rule: "malware", Reason: reason}, m.ID)
 		}
 	}
+	pass("none")
 	if facts.Refuse != "" {
-		return Verdict{Rule: "changed-upstream", Reason: facts.Refuse}
+		return decide(Verdict{Rule: "changed-upstream", Reason: facts.Refuse}, "changed")
 	}
+	pass("no")
 	if hasWild && wild.Action == "allow" {
-		return Verdict{OK: true, Rule: "override", Reason: "package allowed by " + wild.Actor + ": " + wild.Reason, Signals: signals}
+		return decide(Verdict{OK: true, Rule: "override", Reason: "package allowed by " + wild.Actor + ": " + wild.Reason, Signals: signals}, wild.Actor)
 	}
+	pass("none")
 	if version == "" {
-		return Verdict{Rule: "no-version", Reason: "could not determine the version from the filename"}
+		return decide(Verdict{Rule: "no-version", Reason: "could not determine the version from the filename"}, "no")
 	}
+	pass("yes")
 	if published.IsZero() {
-		return Verdict{Rule: "no-publish-time", Reason: "the registry gives no publish time, so its age cannot be verified"}
+		return decide(Verdict{Rule: "no-publish-time", Reason: "the registry gives no publish time, so its age cannot be verified"}, "no")
 	}
+	pass("yes")
 	for _, sig := range signals {
 		if p.Rules[sig.Code].Mode == ModeBlock {
-			return Verdict{Rule: sig.Code, Reason: "blocked by the " + strings.ToLower(RuleLabel(sig.Code)) + " rule: " + sig.Detail, Signals: signals}
+			return decide(Verdict{Rule: sig.Code, Reason: "blocked by the " + strings.ToLower(RuleLabel(sig.Code)) + " rule: " + sig.Detail, Signals: signals}, sig.Code)
 		}
 	}
+	pass("none")
 	if until := published.Add(p.Quarantine); p.Now().Before(until) {
 		if id := p.SecurityFix(version, signals); id != "" {
-			return Verdict{OK: true, Rule: FastTrackRule, Reason: "fast-tracked out of quarantine as the fix for " + id, Signals: signals}
+			return decide(Verdict{OK: true, Rule: FastTrackRule, Reason: "fast-tracked out of quarantine as the fix for " + id, Signals: signals}, "fast-tracked")
 		}
-		return Verdict{Rule: "quarantine", Until: until, Reason: "in quarantine until " + until.UTC().Format("2006-01-02 15:04 UTC"), Signals: signals}
+		return decide(Verdict{Rule: "quarantine", Until: until, Reason: "in quarantine until " + until.UTC().Format("2006-01-02 15:04 UTC"), Signals: signals}, "until "+until.UTC().Format("2 Jan 15:04"))
 	}
-	return Verdict{OK: true, Rule: "age", Reason: "past the quarantine window with no malware reports", Signals: signals}
+	return decide(Verdict{OK: true, Rule: "age", Reason: "past the quarantine window with no malware reports", Signals: signals}, "served")
 }
 
 // Sev is the severity as people read it, or nothing if the report doesn't give one.

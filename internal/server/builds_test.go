@@ -43,7 +43,7 @@ func TestBuildsAnswerWhatWentIn(t *testing.T) {
 			t.Errorf("the build's page lacks %q", want)
 		}
 	}
-	if _, page := w.page(admin, "/packages/npm/usedpkg"); !strings.Contains(page, "acme/api #41") {
+	if _, page := w.page(admin, "/packages/npm/usedpkg?tab=builds"); !strings.Contains(page, "acme/api #41") {
 		t.Fatal("the package's page should link the build")
 	}
 

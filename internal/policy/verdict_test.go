@@ -51,3 +51,43 @@ func TestCheckOrder(t *testing.T) {
 		}
 	}
 }
+
+// The explanation names the step that decided, and nothing after it ran.
+func TestExplainMarksTheDecidingStep(t *testing.T) {
+	now := time.Date(2026, 6, 1, 0, 0, 0, 0, time.UTC)
+	p := &Policy{Now: func() time.Time { return now }, Quarantine: 7 * 24 * time.Hour, Rules: map[string]Rule{}, Overrides: map[string]Override{},
+		Malware: []Advisory{{ID: "MAL-9", Versions: []string{"2.0.0"}}}}
+	for _, c := range []struct {
+		version string
+		at      time.Time
+		step    string
+	}{
+		{"2.0.0", now.Add(-30 * 24 * time.Hour), "Known malware in OSV"},
+		{"1.0.0", now.Add(-time.Hour), "Quarantine"},
+		{"1.0.0", time.Time{}, "Publish time known"},
+	} {
+		v, steps := p.Explain(c.version, c.at, Facts{})
+		if got := p.Check(c.version, c.at, Facts{}); got.Rule != v.Rule || got.OK != v.OK || got.Reason != v.Reason {
+			t.Fatal("Explain and Check must agree")
+		}
+		decided := 0
+		after := false
+		for _, s := range steps {
+			switch {
+			case s.Result == "decided":
+				decided++
+				if s.Name != c.step {
+					t.Errorf("%s: decided at %q, want %q", c.version, s.Name, c.step)
+				}
+				after = true
+			case after && s.Result != "skip":
+				t.Errorf("%s: %q ran after the decision", c.version, s.Name)
+			case !after && s.Result != "pass":
+				t.Errorf("%s: %q before the decision is %q", c.version, s.Name, s.Result)
+			}
+		}
+		if decided != 1 {
+			t.Errorf("%s: %d deciding steps", c.version, decided)
+		}
+	}
+}

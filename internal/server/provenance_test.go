@@ -32,7 +32,7 @@ func TestProvenanceIsVerifiedWithoutFetchingThePackage(t *testing.T) {
 	if got := provenanceStatus(w, "signed", "1.0.1"); got != "verified" {
 		t.Fatalf("status %q", got)
 	}
-	_, page := w.page(w.adminBrowser(), "/packages/npm/signed")
+	_, page := w.page(w.adminBrowser(), "/packages/npm/signed?tab=provenance")
 	for _, want := range []string{"Verified build", "github.com/acme/signed", "abcdef012345"} {
 		if !strings.Contains(page, want) {
 			t.Errorf("page lacks %q", want)

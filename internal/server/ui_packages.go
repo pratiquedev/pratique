@@ -7,6 +7,7 @@ import (
 	"net/http"
 	"slices"
 	"sort"
+	"strconv"
 	"strings"
 	"time"
 
@@ -99,6 +100,12 @@ func (s *Server) uiPackages(w http.ResponseWriter, r *http.Request) {
 		}
 		data["Rules"], data["ManagedRules"] = rules, managed
 	}
+	tree, err := s.packageTree(ctx, r.URL.Query().Get("eco"), "", q, nil)
+	if err != nil {
+		s.serverError(w, r, err)
+		return
+	}
+	data["Tree"] = tree
 	s.render(w, r, http.StatusOK, "packages", "Packages", data)
 }
 
@@ -127,6 +134,10 @@ type release struct {
 	Unique      []policy.Signal   // warnings explained on this row
 	Repeated    []policy.Signal   // warnings explained once, above the table
 	Vulns       []policy.Advisory // the reports behind this version's vulnerability warning
+	Pinned      string            // sha256 of the stored file, if one was downloaded
+	Pulls30     int               // downloads in the last 30 days
+	Requests    int               // file requests held or refused
+	Clients     int               // distinct clients behind those requests
 }
 
 // vulnSummary is one report and how many of a package's versions it affects.
@@ -215,13 +226,19 @@ func groupRepeatedSignals(rels []release) []repeatedSignal {
 // releases evaluates every version of a package using the same check as the proxy paths. A
 // Python version is judged by its newest file, the one most recently able to change.
 func (s *Server) releases(ctx context.Context, eco, name string) ([]release, error) {
+	rels, _, _, err := s.releasesWithPolicy(ctx, eco, name)
+	return rels, err
+}
+
+// releasesWithPolicy also returns the policy and inputs it used, so a page can explain one decision.
+func (s *Server) releasesWithPolicy(ctx context.Context, eco, name string) ([]release, *policy.Policy, map[string]versionInfo, error) {
 	pol, err := s.policyFor(ctx, eco, name)
 	if err != nil {
-		return nil, err
+		return nil, nil, nil, err
 	}
 	versions, err := s.packageVersions(ctx, eco, name)
 	if err != nil {
-		return nil, err
+		return nil, nil, nil, err
 	}
 	out := make([]release, 0, len(versions))
 	for v, info := range versions {
@@ -238,7 +255,7 @@ func (s *Server) releases(ctx context.Context, eco, name string) ([]release, err
 		}
 		return out[i].Version > out[j].Version
 	})
-	return out, nil
+	return out, pol, versions, nil
 }
 
 func (s *Server) privateReleases(ctx context.Context, eco, name string) ([]release, error) {
@@ -283,6 +300,8 @@ func (s *Server) uiPackage(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	var rels []release
+	var pol *policy.Policy
+	var infos map[string]versionInfo
 	if private {
 		rels, err = s.privateReleases(ctx, eco, name)
 		if err == nil && len(rels) == 0 {
@@ -290,7 +309,7 @@ func (s *Server) uiPackage(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 	} else {
-		rels, err = s.releases(ctx, eco, name)
+		rels, pol, infos, err = s.releasesWithPolicy(ctx, eco, name)
 	}
 	switch {
 	case errors.Is(err, errNotFound):
@@ -350,9 +369,43 @@ func (s *Server) uiPackage(w http.ResponseWriter, r *http.Request) {
 		rels[i].Assessments = assessments[rels[i].Version]
 		counts[rels[i].Status]++
 	}
-	if len(rels) > maxVersionsShown {
-		rels = rels[:maxVersionsShown]
+	q0 := r.URL.Query()
+	tab := q0.Get("tab")
+	if !slices.Contains([]string{"overview", "versions", "policy", "provenance", "dependents", "builds", "audit"}, tab) {
+		tab = "versions"
 	}
+	selected := q0.Get("version")
+	stats, err := s.versionStats(ctx, eco, name)
+	if err != nil {
+		s.serverError(w, r, err)
+		return
+	}
+	var why *whyCard
+	for i := range rels {
+		st := stats[rels[i].Version]
+		rels[i].Pinned, rels[i].Pulls30, rels[i].Requests, rels[i].Clients = st.Pinned, st.Pulls30, st.Requests, st.Clients
+		if selected != "" && rels[i].Version == selected {
+			why = s.explainRelease(rels[i], pol, infos, st)
+		}
+	}
+	allRels := rels
+	facets := versionFacets(rels, q0)
+	rels = facets.apply(rels)
+	matched := len(rels)
+	pr2 := r
+	if q0.Get("page") == "" && selected != "" {
+		// Open on the page that holds the selected version.
+		if i := slices.IndexFunc(rels, func(x release) bool { return x.Version == selected }); i >= versionsPerPage {
+			u := *r.URL
+			qq := u.Query()
+			qq.Set("page", strconv.Itoa(i/versionsPerPage+1))
+			u.RawQuery = qq.Encode()
+			pr2 = r.Clone(ctx)
+			pr2.URL = &u
+		}
+	}
+	vpage := newPager(pr2, matched, versionsPerPage)
+	rels = pageOf(rels, vpage)
 	ovs, err := s.overridesFor(ctx, eco, name)
 	if err != nil {
 		s.serverError(w, r, err)
@@ -404,7 +457,19 @@ func (s *Server) uiPackage(w http.ResponseWriter, r *http.Request) {
 		s.serverError(w, r, err)
 		return
 	}
+	tree, err := s.packageTree(ctx, eco, name, q0.Get("tq"), allRels)
+	if err != nil {
+		s.serverError(w, r, err)
+		return
+	}
+	if tab == "audit" {
+		if events, err = s.recentEvents(ctx, `eco=? AND name=?`, 100, eco, name); err != nil {
+			s.serverError(w, r, err)
+			return
+		}
+	}
 	s.render(w, r, http.StatusOK, "package", name, map[string]any{
+		"Tab": tab, "Selected": selected, "VPager": vpage, "Matched": matched, "Why": why, "Facets": facets, "Tree": tree, "PkgPath": pkgPath(eco, name),
 		"UsedBy": usedBy, "Builds": builds, "RepeatedSignals": repeated, "Vulns": vulns, "VulnVersions": vulnVersions,
 		"Teams": teams, "ViewTeam": viewTeam,
 		"LatestVerified": latestVerified, "RequiredRepo": requiredRepo, "CanRequireRepo": eco == "npm" || eco == "pypi",

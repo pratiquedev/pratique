@@ -272,7 +272,7 @@ exceptions:
 	if code, page := w.page(admin, "/settings"); code != 200 || !strings.Contains(page, "In code") {
 		t.Fatalf("settings page: %d", code)
 	}
-	if code, page := w.page(admin, "/packages/npm/banned"); code != 200 || !strings.Contains(page, "In code") || strings.Contains(page, `action="/overrides/delete"`) {
+	if code, page := w.page(admin, "/packages/npm/banned?tab=policy"); code != 200 || !strings.Contains(page, "In code") || strings.Contains(page, `action="/overrides/delete"`) {
 		t.Fatalf("package page: %d", code)
 	}
 	w.s.recordConfigLoad(t.Context())

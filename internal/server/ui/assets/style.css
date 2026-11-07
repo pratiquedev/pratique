@@ -1043,3 +1043,9 @@ a.time-cell:hover { color: var(--text); text-decoration: underline; }
   .panel, .card, .table-wrap, .metrics > div, .kpi { break-inside: avoid; border-color: #bbb !important; background: #fff !important; box-shadow: none !important; }
   a { color: inherit !important; text-decoration: none !important; }
 }
+
+.signals-inline { display: flex; flex-wrap: wrap; gap: 4px; margin-top: 4px; }
+.menu-form { margin-top: 6px; padding: 10px 8px 4px; border-top: 1px solid var(--border); }
+.install-cmd { min-width: 20rem; padding: 10px; }
+.install-cmd pre { margin: 0 0 6px; user-select: all; }
+.page-actions .row-menu > summary.button { width: auto; height: 36px; padding: 0 14px; display: inline-flex; color: var(--text); }

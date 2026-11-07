@@ -392,7 +392,8 @@ func TestQuarantineIsSetFromThePackage(t *testing.T) {
 	w.addNPM("fresh", "1.0.0", map[string]string{"1.0.0": newTime})
 
 	// Searching for a package nobody has requested opens it, looked up upstream.
-	at, body := open(&following, "/packages?q=fresh&eco=npm")
+	at, _ := open(&following, "/packages?q=fresh&eco=npm")
+	_, body := open(&following, "/packages/npm/fresh?tab=policy")
 	if at != "/packages/npm/fresh" || !strings.Contains(body, `action="/settings/quarantine"`) {
 		t.Fatalf("at %s:\n%s", at, body)
 	}
@@ -447,7 +448,7 @@ func TestQuarantineIsSetFromThePackage(t *testing.T) {
 	// A rule in the config file is shown as such, without a form that would refuse the change.
 	w.s.cfg.Managed = &managedSettings{File: "p.yaml", Quarantine: map[string]time.Duration{"npm\x00coded": time.Hour}}
 	w.addNPM("coded", "1.0.0", map[string]string{"1.0.0": oldTime})
-	if _, page := w.page(admin, "/packages/npm/coded"); !strings.Contains(page, "In code") || strings.Contains(page, `action="/settings/quarantine"`) {
+	if _, page := w.page(admin, "/packages/npm/coded?tab=policy"); !strings.Contains(page, "In code") || strings.Contains(page, `action="/settings/quarantine"`) {
 		t.Fatalf("managed:\n%s", page)
 	}
 }

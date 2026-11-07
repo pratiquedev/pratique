@@ -1,31 +1,207 @@
 {{define "vuln"}}<a href="https://osv.dev/vulnerability/{{.ID}}" target="_blank" rel="noopener noreferrer">{{.ID}}</a>{{range .CVEs}} · <a href="https://nvd.nist.gov/vuln/detail/{{.}}" target="_blank" rel="noopener noreferrer">{{.}}</a>{{end}}{{with .Sev}} <span class="tag">{{.}}</span>{{end}}{{with .Summary}}<div class="muted small">{{.}}</div>{{end}}{{end}}
+{{define "crumbs"}}<li><a href="/packages">Packages</a></li><li><a href="/packages?eco={{.Data.Eco}}">{{ecoLabel .Data.Eco}}</a></li><li aria-current="page" class="mono">{{.Data.Name}}</li>{{end}}
+
 {{define "content"}}{{with .Data}}
-{{$eco := .Eco}}{{$name := .Name}}{{$admin := $.User.Admin}}{{$expiries := .Expiries}}{{$private := .Private}}
-<nav class="crumbs" aria-label="Breadcrumb"><a href="/packages">Packages</a><span aria-hidden="true">/</span><span>{{ecoLabel .Eco}}</span></nav>
-<header class="page-head">
-  <div>
-    <h1 class="code-title">{{.Name}}{{if .Private}} <span class="tag">Private</span>{{end}}</h1>
-    <p class="page-sub">{{plural .Total "version"}}{{if not .Private}}: {{.Cleared}} cleared, {{.Held}} held, {{.Refused}} refused{{end}}</p>
+{{$eco := .Eco}}{{$name := .Name}}{{$admin := $.User.Admin}}{{$expiries := .Expiries}}{{$private := .Private}}{{$base := .PkgPath}}{{$sel := .Selected}}
+<div class="pkg-layout">
+{{template "pkgtree" .Tree}}
+<div class="pkg-main">
+
+<header class="pkg-head">
+  <div class="pkg-id">
+    <span class="eco eco-lg eco-{{.Eco}}" aria-hidden="true">{{ecoShort .Eco}}</span>
+    <div>
+      <h1 class="code-title">{{.Name}}</h1>
+      <div class="pkg-badges">
+        <span class="tag tag-secondary">{{ecoLabel .Eco}}</span>
+        {{if .Private}}<span class="tag tag-solid">Private</span>{{else}}<span class="tag">Quarantine {{window .Quarantine}}</span>{{end}}
+        {{if .RequiredRepo}}<span class="tag tag-good">{{template "icon" "check"}}Provenance required</span>{{end}}
+        {{with .LatestVerified}}<span class="tag tag-good" title="{{.RepoName}}">Verified builds</span>{{end}}
+        {{if .UsedBy}}<span class="tag">Used by {{plural (len .UsedBy) "project"}}</span>{{end}}
+        {{if .Overrides}}<span class="tag tag-warn">{{plural (len .Overrides) "exception"}}</span>{{end}}
+        {{if .Refused}}<span class="tag tag-refused">{{.Refused}} refused</span>{{end}}
+      </div>
+    </div>
   </div>
+  {{if not .Private}}
+  <div class="page-actions">
+    <details class="row-menu">
+      <summary class="button">{{template "icon" "copy"}}Install command</summary>
+      <div class="row-menu-list install-cmd"><pre><code>{{if eq .Eco "npm"}}npm install {{.Name}}{{else if eq .Eco "pypi"}}pip install {{.Name}}{{else if eq .Eco "composer"}}composer require {{.Name}}{{else}}go get {{.Name}}{{end}}</code></pre><p class="muted small">Through Pratique once the client is <a href="/connect">connected</a>.</p></div>
+    </details>
+    {{if $admin}}<a class="button" href="{{$base}}?tab=policy#quarantine">Set quarantine</a>
+    <a class="button button-danger" href="{{$base}}?tab=policy#exceptions">{{template "icon" "ban"}}Block package</a>{{end}}
+  </div>
+  {{end}}
 </header>
 
-{{if and .Teams (not .Private)}}
-<form class="view-as" action="{{pkgpath .Eco .Name}}" method="get">
-  <label for="view-team">Decisions for</label>
-  <select id="view-team" name="team"><option value="">Everyone, the default policy</option>{{$v := .ViewTeam}}{{range .Teams}}<option value="{{.Name}}" {{if eq .Name $v}}selected{{end}}>{{.Name}}</option>{{end}}</select>
-  <button type="submit" class="button button-small">Show</button>
-  {{if .ViewTeam}}<span class="muted small">Showing what {{.ViewTeam}}'s tokens get. Quarantine settings below are still everyone's.</span>{{end}}
-</form>
+<nav class="tabs" aria-label="Package sections">
+  {{range (tabs .Tab "overview:Overview" "versions:Versions" "policy:Policy" "provenance:Provenance" "dependents:Dependents" "builds:Builds" "audit:Audit log")}}
+  <a href="{{$base}}?tab={{.Key}}" {{if .Current}}aria-current="page"{{end}}>{{.Label}}{{if eq .Key "versions"}} <span class="count">{{$.Data.Total}}</span>{{else if eq .Key "dependents"}}{{with $.Data.UsedBy}} <span class="count">{{len .}}</span>{{end}}{{else if eq .Key "builds"}}{{with $.Data.Builds}} <span class="count">{{len .}}</span>{{end}}{{end}}</a>
+  {{end}}
+</nav>
+
+{{if eq .Tab "overview"}}
+<div class="columns">
+  <div>
+    {{if .Vulns}}
+    <details class="vuln-summary signal-summary panel" open>
+      <summary><strong>Known vulnerabilities:</strong> {{len .Vulns}} {{if eq (len .Vulns) 1}}advisory affects{{else}}advisories affect{{end}} {{plural .VulnVersions "version"}}</summary>
+      <p class="muted small">Published security flaws in this package, reported by OSV.</p>
+      <ul class="vuln-list">{{range .Vulns}}<li>{{template "vuln" .}}<div class="muted small">On {{plural .Affected "version"}}</div></li>{{end}}</ul>
+    </details>
+    {{end}}
+    {{if .RepeatedSignals}}
+    <ul class="signals signal-summary panel">
+      {{range .RepeatedSignals}}<li><strong>{{ruleLabel .Code}}:</strong> {{.Detail}} <span class="muted small">On {{.Versions}} versions</span></li>{{end}}
+    </ul>
+    {{end}}
+    <section class="section-first">
+      <div class="section-head"><h2>Recent activity</h2><a class="small" href="{{$base}}?tab=audit">Audit log</a></div>
+      {{if .Events}}{{template "eventrows" .Events}}{{else}}<p class="empty panel">No client has requested this package yet.</p>{{end}}
+    </section>
+  </div>
+  <section class="panel">
+    <div class="panel-head"><h2>At a glance</h2></div>
+    <dl class="facts">
+      <div><dt>Versions</dt><dd class="mono">{{.Total}}</dd></div>
+      {{if not .Private}}<div><dt>Cleared</dt><dd class="mono">{{.Cleared}}</dd></div>
+      <div><dt>Held</dt><dd class="mono">{{.Held}}</dd></div>
+      <div><dt>Refused</dt><dd class="mono">{{.Refused}}</dd></div>
+      <div><dt>Quarantine</dt><dd>{{window .Quarantine}}</dd></div>{{end}}
+      <div><dt>Exceptions</dt><dd>{{if .Overrides}}{{len .Overrides}}{{else}}None{{end}}</dd></div>
+      <div><dt>Projects</dt><dd>{{len .UsedBy}}</dd></div>
+      <div><dt>Builds</dt><dd>{{len .Builds}}</dd></div>
+    </dl>
+  </section>
+</div>
 {{end}}
 
+{{if eq .Tab "versions"}}
+{{if .Vulns}}
+<details class="vuln-summary signal-summary panel">
+  <summary><strong>Known vulnerabilities:</strong> {{len .Vulns}} {{if eq (len .Vulns) 1}}advisory affects{{else}}advisories affect{{end}} {{plural .VulnVersions "version"}}</summary>
+  <p class="muted small">Published security flaws in this package, reported by OSV. Each version below lists the ones that affect it.</p>
+  <ul class="vuln-list">{{range .Vulns}}<li>{{template "vuln" .}}<div class="muted small">On {{plural .Affected "version"}}</div></li>{{end}}</ul>
+</details>
+{{end}}
+{{if .Releases}}{{if .RepeatedSignals}}
+<ul class="signals signal-summary panel">
+  {{range .RepeatedSignals}}<li><strong>{{ruleLabel .Code}}:</strong> {{.Detail}} <span class="muted small">On {{.Versions}} versions</span></li>{{end}}
+</ul>
+{{end}}{{end}}
 {{if not .Private}}
+<form class="facets" action="{{$base}}" method="get" role="search">
+  <input type="hidden" name="tab" value="versions">
+  <div class="search"><label class="sr" for="vq">Filter versions</label>{{template "icon" "search"}}<input id="vq" name="vq" value="{{.Facets.VQ}}" placeholder="Filter versions" autocomplete="off" spellcheck="false"></div>
+  <details class="facet">
+    <summary>{{template "icon" "plus"}}Decision{{range .Facets.Decisions}}{{if .Checked}}<span class="facet-chips"><span class="chip">{{.Label}}</span></span>{{end}}{{end}}</summary>
+    <div class="facet-menu">{{range .Facets.Decisions}}<label><input type="checkbox" name="d" value="{{.Value}}" {{if .Checked}}checked{{end}}><span class="dot dot-{{.Value}}" aria-hidden="true"></span>{{.Label}}<span class="count">{{.Count}}</span></label>{{end}}<button type="submit" class="button button-small">Apply</button></div>
+  </details>
+  <details class="facet">
+    <summary>{{template "icon" "plus"}}Rule{{range .Facets.Rules}}{{if .Checked}}<span class="facet-chips"><span class="chip">{{.Label}}</span></span>{{end}}{{end}}</summary>
+    <div class="facet-menu">{{range .Facets.Rules}}<label><input type="checkbox" name="rule" value="{{.Value}}" {{if .Checked}}checked{{end}}>{{.Label}}<span class="count">{{.Count}}</span></label>{{end}}<button type="submit" class="button button-small">Apply</button></div>
+  </details>
+  {{if .Teams}}
+  <details class="facet">
+    <summary>{{template "icon" "plus"}}Team policy{{with .ViewTeam}}<span class="facet-chips"><span class="chip">{{.}}</span></span>{{end}}</summary>
+    <div class="facet-menu">{{$v := .ViewTeam}}<label><input type="radio" name="team" value="" {{if not $v}}checked{{end}}>Everyone</label>{{range .Teams}}<label><input type="radio" name="team" value="{{.Name}}" {{if eq .Name $v}}checked{{end}}>{{.Name}}</label>{{end}}<button type="submit" class="button button-small">Apply</button></div>
+  </details>
+  {{end}}
+  <button type="submit" class="button button-small">Filter</button>
+  {{if or .Facets.Active .ViewTeam}}<a class="small" href="{{$base}}?tab=versions">Clear filters</a>{{end}}
+</form>
+{{if .ViewTeam}}<p class="muted small section-note">Showing what {{.ViewTeam}}'s tokens get. Quarantine settings are still everyone's.</p>{{end}}
+{{end}}
+
+{{if .Releases}}
+<div class="table-wrap">
+<table>
+  <thead><tr><th scope="col">Version</th><th scope="col">Decision</th><th scope="col">Rule</th><th scope="col">Published</th>{{if not .Private}}<th scope="col">Pinned sha256</th><th scope="col">Provenance</th><th scope="col" class="num">Pulls 30d</th><th scope="col"><span class="sr">Actions</span></th>{{end}}</tr></thead>
+  <tbody>
+  {{range .Releases}}
+    <tr {{if and $sel (eq .Version $sel)}}aria-selected="true"{{end}}>
+      <td class="nowrap">{{if .Version}}<a class="pkg-link" href="{{$base}}?version={{.Version}}#why">{{.Version}}</a>{{else}}<span class="muted">Unreadable filename</span>{{end}}</td>
+      <td class="nowrap" data-label="Decision">{{template "status" .Status}}</td>
+      <td class="cell-why" data-label="Rule">{{ruleName .Verdict.Rule}}{{if ne .Verdict.Rule "age"}}<span class="cell-sub">{{title .Verdict.Reason}}</span>{{end}}{{if .Verdict.Signals}}<ul class="signals">{{range .Unique}}<li title="{{.Detail}}"><strong>{{ruleLabel .Code}}:</strong> {{.Detail}}</li>{{end}}{{range .Repeated}}<li title="{{.Detail}}"><strong>{{ruleLabel .Code}}</strong></li>{{end}}{{if .Vulns}}<li><details class="vuln-summary"><summary><strong>Known vulnerabilities:</strong> {{len .Vulns}}{{with (index .Vulns 0).Sev}}, worst {{.}}{{end}}</summary><ul class="vuln-list">{{range .Vulns}}<li>{{template "vuln" .}}</li>{{end}}</ul></details></li>{{end}}</ul>{{end}}{{range .Assessments}}{{template "assessment" .}}{{end}}</td>
+      <td class="nowrap" data-label="Published">{{if .Published.IsZero}}<span class="muted">Unknown</span>{{else}}<span title="{{absolute .Published}}">{{.Published.UTC.Format "2 Jan 2006"}}</span>{{end}}<span class="cell-sub">{{if eq .Status "held"}}{{with .Verdict.Until}}{{if not .IsZero}}Clears {{ago .}}{{end}}{{end}}{{else if .Requests}}Requested {{plural .Requests "time"}}{{else if .PulledBy}}Pulled by {{plural (len .PulledBy) "client"}}{{else}}Not requested{{end}}</span></td>
+      {{if not $private}}
+      <td class="nowrap mono small" data-label="Pinned sha256">{{if .Pinned}}<span title="{{.Pinned}}">{{shortHash .Pinned}}</span>{{else}}<span class="muted">Not stored</span>{{end}}</td>
+      <td class="nowrap" data-label="Provenance">{{with .Provenance}}{{if eq .Status "verified"}}<span class="tag tag-good" title="Signed by {{.RepoName}}">Verified</span>{{else if eq .Status "invalid"}}<span class="tag tag-bad">Doesn't verify</span>{{else if .PinMismatch}}<span class="tag tag-bad">Wrong repo</span>{{else}}<span class="tag">{{title .Status}}</span>{{end}}{{else}}<span class="tag">None</span>{{end}}</td>
+      <td class="num mono" data-label="Pulls 30d">{{comma .Pulls30}}</td>
+      <td class="cell-actions">
+        <details class="row-menu">
+          <summary aria-label="Actions for {{.Version}}">{{template "icon" "dots"}}</summary>
+          <div class="row-menu-list">
+            <a href="{{$base}}?version={{.Version}}#why">Why {{.Status}}</a>
+            {{if and .Version (eq .Status "cleared")}}<a href="/diff/{{$eco}}/{{$name}}?to={{.Version}}">See changes</a>{{end}}
+            {{if $admin}}
+            <form action="/overrides" method="post" class="stack menu-form">
+              <input type="hidden" name="eco" value="{{$eco}}"><input type="hidden" name="name" value="{{$name}}"><input type="hidden" name="version" value="{{.Version}}">
+              <p class="small"><strong>Set an exception for {{.Version}}</strong></p>
+              {{if eq .Verdict.Rule "malware"}}<p class="form-error">This version is reported as malware. Allow it only if you've confirmed the report is wrong.</p>{{end}}
+              <div class="field"><label for="reason-{{.Version}}">Reason</label><input id="reason-{{.Version}}" name="reason" required maxlength="500"></div>
+              <div class="field"><label for="owner-{{.Version}}">Owner</label><input id="owner-{{.Version}}" name="owner" maxlength="200" placeholder="You, unless you name someone"></div>
+              <div class="field"><label for="exp-{{.Version}}">Allow expires</label><select id="exp-{{.Version}}" name="expires_days">{{range $expiries}}<option value="{{.Days}}">{{.Label}}</option>{{end}}</select></div>
+              <div class="button-row">{{if ne .Status "cleared"}}<button type="submit" name="action" value="allow" class="button button-small">Allow</button>{{end}}<button type="submit" name="action" value="block" class="button button-small button-danger">Block</button></div>
+            </form>
+            {{else if .Pending}}
+            <p class="small muted menu-form">Request pending</p>
+            {{else if ne .Status "cleared"}}
+            <form action="/requests" method="post" class="stack menu-form">
+              <input type="hidden" name="eco" value="{{$eco}}"><input type="hidden" name="name" value="{{$name}}"><input type="hidden" name="version" value="{{.Version}}">
+              <div class="field"><label for="why-{{.Version}}">Why do you need {{.Version}}?</label><input id="why-{{.Version}}" name="reason" required maxlength="500"></div>
+              <button type="submit" class="button button-small">Request exception</button>
+            </form>
+            {{end}}
+          </div>
+        </details>
+      </td>
+      {{end}}
+    </tr>
+  {{end}}
+  </tbody>
+</table>
+<div class="table-foot"><span>{{if $sel}}{{.Selected}} selected. {{end}}{{if .Matched}}{{.VPager.First}} to {{.VPager.Last}} of {{.Matched}} versions{{if .Facets.Active}}, filtered from {{.Facets.Total}}{{end}}.{{end}}</span>{{with .VPager}}{{if or .PrevHref .NextHref}}<span class="pager-links">{{if .PrevHref}}<a class="button button-small button-icon" rel="prev" href="{{.PrevHref}}" aria-label="Previous page">{{template "icon" "chevron-left"}}</a>{{else}}<span class="button button-small button-icon" aria-disabled="true">{{template "icon" "chevron-left"}}</span>{{end}}<span class="mono">Page {{.Page}}</span>{{if .NextHref}}<a class="button button-small button-icon" rel="next" href="{{.NextHref}}" aria-label="Next page">{{template "icon" "chevron-right"}}</a>{{else}}<span class="button button-small button-icon" aria-disabled="true">{{template "icon" "chevron-right"}}</span>{{end}}</span>{{end}}{{end}}</div>
+</div>
+{{else if .Facets.Active}}
+<p class="empty panel">No versions match these filters. <a href="{{$base}}?tab=versions">Clear filters</a></p>
+{{else}}
+<p class="empty panel">The registry lists no versions for this package.</p>
+{{end}}
+
+{{with .Why}}
+<section class="panel why" id="why" aria-labelledby="why-title">
+  <div class="panel-head">
+    <div><h2 id="why-title">Why <span class="mono">{{.Version}}</span> is {{.Status}}</h2><p class="muted">{{.Summary}}.</p></div>
+    <div class="button-row">
+      {{if eq .Status "cleared"}}<a class="button button-small" href="/diff/{{$eco}}/{{$name}}?to={{.Version}}">See changes</a>{{end}}
+      <a class="button button-small button-ghost" href="{{$base}}?tab=versions" aria-label="Close">{{template "icon" "x"}}</a>
+    </div>
+  </div>
+  <div class="why-grid">
+    <dl class="dlist">{{range .Evidence}}<dt>{{.Label}}</dt><dd class="{{if .Mono}}mono{{end}} {{if eq .Class "bad"}}count-refused{{else if eq .Class "muted"}}muted{{end}}">{{.Value}}</dd>{{end}}</dl>
+    {{if .Steps}}
+    <div>
+      <p class="eval-head">Rule evaluation, in order</p>
+      <ol class="rule-eval">
+        {{range .Steps}}<li class="{{if eq .Result "decided"}}{{if eq $.Data.Why.Status "refused"}}fail{{else}}decided-{{$.Data.Why.Status}}{{end}}{{else}}{{.Result}}{{end}}">{{if eq .Result "pass"}}{{template "icon" "pass"}}{{else if eq .Result "skip"}}{{template "icon" "skip"}}{{else if eq $.Data.Why.Status "cleared"}}{{template "icon" "pass"}}{{else if eq $.Data.Why.Status "held"}}{{template "icon" "clock"}}{{else}}{{template "icon" "fail"}}{{end}}<span>{{.Name}}</span><span class="result">{{if eq .Result "skip"}}not reached{{else}}{{.Detail}}{{end}}</span></li>{{end}}
+      </ol>
+    </div>
+    {{end}}
+  </div>
+</section>
+{{end}}
+{{end}}
+
+{{if eq .Tab "policy"}}
+{{if .Private}}<p class="empty panel">Private packages skip quarantine and the risk rules. The team that published them answers for them.</p>{{else}}
 <div class="columns columns-even">
-  <section class="panel">
-    <div class="panel-head"><h2>Quarantine</h2></div>
+  <section class="panel" id="quarantine">
+    <div class="panel-head"><div><h2>Quarantine</h2><p class="muted">{{if .QuarantineManaged}}Set in the config file.{{else if eq .QuarantineSource "package"}}Set for this package.{{else if eq .QuarantineSource "registry"}}Inherited from the {{ecoLabel .Eco}} setting.{{else}}The server default.{{end}}</p></div>{{if .QuarantineManaged}}<span class="tag">In code</span>{{end}}</div>
     <p class="big-fact">{{window .Quarantine}}</p>
-    <p class="muted small">{{if .QuarantineManaged}}Set in the config file. <span class="tag">In code</span>{{else if eq .QuarantineSource "package"}}Set for this package.{{else if eq .QuarantineSource "registry"}}Inherited from the {{ecoLabel .Eco}} setting.{{else}}Inherited from the server default.{{end}}</p>
     {{if and $admin (not .QuarantineManaged)}}
-      <form action="/settings/quarantine" method="post" class="inline-form">
+      <form action="/settings/quarantine" method="post" class="inline-form section-gap">
         <input type="hidden" name="eco" value="{{.Eco}}"><input type="hidden" name="name" value="{{.Name}}"><input type="hidden" name="back" value="package">
         <div class="field"><label for="q-value">Hold new releases for</label><input id="q-value" name="value" type="number" min="0" max="8760" required class="input-short" value="{{.QuarantineValue}}"></div>
         <div class="field"><label for="q-unit">Unit</label><select id="q-unit" name="unit"><option value="days">Days</option><option value="hours" {{if .QuarantineHours}}selected{{end}}>Hours</option></select></div>
@@ -40,14 +216,14 @@
     {{end}}
   </section>
 
-  <section class="panel">
-    <div class="panel-head"><h2>Exceptions</h2></div>
+  <section class="panel" id="exceptions">
+    <div class="panel-head"><div><h2>Exceptions</h2><p class="muted">{{if .Overrides}}These override the rules for this package.{{else}}None. Every version follows the standard rules.{{end}}</p></div></div>
     {{if .Overrides}}
     <ul class="rows">
     {{range .Overrides}}
       <li>
         <div>
-          <strong>{{if eq .Action "allow"}}Allow{{else}}Block{{end}} {{if eq .Version "*"}}all versions{{else}}<span class="code">{{.Version}}</span>{{end}}</strong>{{if .Managed}} <span class="tag">In code</span>{{end}}{{if isAIHold .Reason}} <span class="tag">AI hold</span>{{end}}
+          <strong>{{if eq .Action "allow"}}Allow{{else}}Block{{end}} {{if eq .Version "*"}}all versions{{else}}<span class="code">{{.Version}}</span>{{end}}</strong>{{if .Managed}} <span class="tag">In code</span>{{end}}{{if isAIHold .Reason}} <span class="tag tag-warn">AI hold</span>{{end}}
           <div class="muted small">{{.Reason}}</div>
           <div class="muted small">{{if .Managed}}Set in the config file. {{else}}Set by {{.Actor}} {{ago .CreatedAt}}. {{if .Owner}}{{if ne .Owner .Actor}}Owner: {{.Owner}}. {{end}}{{end}}{{end}}{{if .ExpiresAt.IsZero}}No expiry.{{else}}Expires <span title="{{absolute .ExpiresAt}}">{{ago .ExpiresAt}}</span>.{{end}}</div>
         </div>
@@ -60,11 +236,9 @@
       </li>
     {{end}}
     </ul>
-    {{else}}
-    <p class="muted">No exceptions. Every version follows the standard rules.</p>
     {{end}}
     {{if $admin}}
-    <details class="disclosure">
+    <details class="disclosure" {{if not .Overrides}}open{{end}}>
       <summary>Add an exception for all versions</summary>
       <form action="/overrides" method="post" class="stack">
         <input type="hidden" name="eco" value="{{.Eco}}"><input type="hidden" name="name" value="{{.Name}}"><input type="hidden" name="version" value="*">
@@ -81,20 +255,22 @@
   </section>
 </div>
 {{end}}
+{{end}}
 
+{{if eq .Tab "provenance"}}
 {{if and .CanRequireRepo (not .Private)}}
-<section class="panel section">
+<section class="panel">
   <div class="panel-head"><h2>Build provenance</h2></div>
   {{with .LatestVerified}}
-  <p>Version <span class="code">{{.Version}}</span> is signed as built from <a href="{{.Repo}}" rel="noreferrer noopener">{{.RepoName}}</a>{{if .CommitShort}} at commit <span class="code">{{.CommitShort}}</span>{{end}}. Pratique checked the signature and that it covers this exact file.</p>
+  <p>Version <span class="code">{{.Version}}</span> is signed as built from <a href="{{.Repo}}" rel="noreferrer noopener">{{.RepoName}}</a>{{if .CommitShort}} at commit <span class="code">{{.CommitShort}}</span>{{end}}. Pratique checked the signature and that it covers the file clients download.</p>
   {{else}}
   <p class="muted">No release here has a verified build yet. Pratique checks a package's newest releases when clients request it. Many packages don't publish provenance, which isn't a problem in itself.</p>
   {{end}}
-  {{if .RequiredRepo}}<p class="muted small">Releases published from now on must be built from <a href="{{.RequiredRepo}}" rel="noreferrer noopener">{{.RequiredRepo}}</a>.</p>{{end}}
+  {{if .RequiredRepo}}<p class="muted small section-gap">Releases published from now on must be built from <a href="{{.RequiredRepo}}" rel="noreferrer noopener">{{.RequiredRepo}}</a>.</p>{{end}}
   {{if $admin}}
   <details class="disclosure">
     <summary>{{if .RequiredRepo}}Change the required repository{{else}}Require a repository{{end}}</summary>
-    <p class="muted small">A stolen publish token can upload anything, but it can't sign as your project's CI. New releases from anywhere else are flagged by the <a href="/settings">Built from another repository</a> rule. Set that rule to block to stop them. Leave this empty to remove the requirement.</p>
+    <p class="muted small">A stolen publish token can upload anything, but it can't sign as your project's CI. New releases from anywhere else are flagged by the <a href="/settings">Built from another repository</a> rule. Set that rule to block to stop them. Leave the field empty to stop requiring one.</p>
     <form action="/packages/required-repo" method="post" class="inline-form">
       <input type="hidden" name="eco" value="{{.Eco}}"><input type="hidden" name="name" value="{{.Name}}">
       <div class="field field-grow"><label for="repo">Repository</label><input id="repo" name="repo" value="{{.RequiredRepo}}" spellcheck="false" placeholder="https://github.com/acme/widget"></div>
@@ -103,93 +279,36 @@
   </details>
   {{end}}
 </section>
-{{end}}
-
-{{if .UsedBy}}
 <section class="section">
-  <div class="section-head"><h2>Used by {{plural (len .UsedBy) "project lockfile"}}</h2><a class="small" href="/projects?q={{.Name}}">Search projects</a></div>
-  <div class="used-by">{{range .UsedBy}}<a class="used-by-item" href="/projects/{{.ProjectID}}">{{.Project}} <span class="code muted small">{{.Version}}</span></a>{{end}}</div>
-</section>
-{{end}}
-
-{{if .Builds}}
-<section class="section">
-  <div class="section-head"><h2>Builds</h2><a class="small" href="/builds?q={{.Name}}">Search builds</a></div>
-  <div class="used-by">{{range .Builds}}<a class="used-by-item" href="/builds/{{.ID}}">{{.Build}} #{{.Number}} <span class="muted small">{{if eq .Role "produced"}}made{{else}}used{{end}} <span class="code">{{.Version}}</span></span></a>{{end}}</div>
-</section>
-{{end}}
-
-<section class="section">
-  <div class="section-head"><h2>Versions</h2></div>
-  {{if .Releases}}
-  {{if .Vulns}}
-  <details class="vuln-summary signal-summary panel">
-    <summary><strong>Known vulnerabilities:</strong> {{len .Vulns}} {{if eq (len .Vulns) 1}}advisory affects{{else}}advisories affect{{end}} {{plural .VulnVersions "version"}}</summary>
-    <p class="muted small">Published security flaws in this package, reported by OSV. Each version below lists the ones that affect it.</p>
-    <ul class="vuln-list">{{range .Vulns}}<li>{{template "vuln" .}}<div class="muted small">On {{plural .Affected "version"}}</div></li>{{end}}</ul>
-  </details>
-  {{end}}
-  {{if .RepeatedSignals}}
-  <ul class="signals signal-summary panel">
-    {{range .RepeatedSignals}}<li><strong>{{ruleLabel .Code}}:</strong> {{.Detail}} <span class="muted small">On {{.Versions}} versions</span></li>{{end}}
-  </ul>
-  {{end}}
+  <div class="section-head"><h2>Versions with provenance</h2></div>
   <div class="table-wrap"><table>
-    <thead><tr><th scope="col">Decision</th><th scope="col">Version</th><th scope="col">Reason</th><th scope="col">Published</th><th scope="col">Pulled</th>{{if not .Private}}<th scope="col"><span class="sr">Actions</span></th>{{end}}</tr></thead>
-    <tbody>
-    {{range .Releases}}
-      <tr>
-        <td class="nowrap">{{template "status" .Status}}</td>
-        <td class="code nowrap" data-label="Version">{{if .Version}}{{.Version}}{{else}}<span class="muted">Unreadable filename</span>{{end}}{{with .Provenance}}{{if eq .Status "verified"}}<div class="prov prov-ok" title="Signed by {{.RepoName}}{{if .Commit}} at commit {{.Commit}}{{end}}">{{template "icon" "check"}}Verified build</div>{{else if eq .Status "invalid"}}<div class="prov prov-bad">{{template "icon" "alert"}}Doesn't verify</div>{{end}}{{end}}</td>
-        <td class="cell-why" data-label="Reason">{{if eq .Verdict.Rule "age"}}{{if not .Verdict.Signals}}<span class="muted" title="{{title .Verdict.Reason}}">Nothing reported</span>{{end}}{{else}}{{title .Verdict.Reason}}{{end}}{{if .Verdict.Signals}}<ul class="signals">{{range .Unique}}<li title="{{.Detail}}"><strong>{{ruleLabel .Code}}:</strong> {{.Detail}}</li>{{end}}{{range .Repeated}}<li title="{{.Detail}}"><strong>{{ruleLabel .Code}}</strong></li>{{end}}{{if .Vulns}}<li><details class="vuln-summary"><summary><strong>Known vulnerabilities:</strong> {{len .Vulns}}{{with (index .Vulns 0).Sev}}, worst {{.}}{{end}}</summary><ul class="vuln-list">{{range .Vulns}}<li>{{template "vuln" .}}</li>{{end}}</ul></details></li>{{end}}</ul>{{end}}{{range .Assessments}}{{template "assessment" .}}{{end}}</td>
-        <td class="nowrap muted" data-label="Published">{{if .Published.IsZero}}Unknown{{else}}<span title="{{absolute .Published}}">{{ago .Published}}</span>{{end}}</td>
-        <td class="cell-who" data-label="Pulled">{{if .PulledBy}}{{join .PulledBy ", "}}{{else}}<span class="muted">Not pulled</span>{{end}}</td>
-        {{if not $private}}
-        <td class="cell-actions">
-          {{if and .Version (eq .Status "cleared")}}<a class="row-link" href="/diff/{{$eco}}/{{$name}}?to={{.Version}}">See changes<span class="sr"> in {{.Version}}</span></a>{{end}}
-          {{if $admin}}
-          <details class="disclosure disclosure-row">
-            <summary>Set exception<span class="sr"> for {{.Version}}</span></summary>
-            <form action="/overrides" method="post" class="stack">
-              <input type="hidden" name="eco" value="{{$eco}}"><input type="hidden" name="name" value="{{$name}}"><input type="hidden" name="version" value="{{.Version}}">
-              {{if eq .Verdict.Rule "malware"}}<p class="form-error">This version is reported as malware. Allow it only if you've confirmed the report is wrong.</p>{{end}}
-              <div class="field"><label for="reason-{{.Version}}">Reason</label><input id="reason-{{.Version}}" name="reason" required maxlength="500"></div>
-              <div class="field"><label for="owner-{{.Version}}">Owner</label><input id="owner-{{.Version}}" name="owner" maxlength="200" placeholder="You, unless you name someone"></div>
-              <div class="field"><label for="exp-{{.Version}}">Allow expires</label><select id="exp-{{.Version}}" name="expires_days">{{range $expiries}}<option value="{{.Days}}">{{.Label}}</option>{{end}}</select></div>
-              <div class="button-row">
-                {{if ne .Status "cleared"}}<button type="submit" name="action" value="allow" class="button">Allow</button>{{end}}
-                <button type="submit" name="action" value="block" class="button button-danger">Block</button>
-              </div>
-            </form>
-          </details>
-          {{else if .Pending}}
-          <span class="muted small">Request pending</span>
-          {{else if ne .Status "cleared"}}
-          <details class="disclosure disclosure-row">
-            <summary>Request exception<span class="sr"> for {{.Version}}</span></summary>
-            <form action="/requests" method="post" class="stack">
-              <input type="hidden" name="eco" value="{{$eco}}"><input type="hidden" name="name" value="{{$name}}"><input type="hidden" name="version" value="{{.Version}}">
-              <div class="field"><label for="why-{{.Version}}">Why do you need this version?</label><input id="why-{{.Version}}" name="reason" required maxlength="500"></div>
-              <button type="submit" class="button">Send request</button>
-            </form>
-          </details>
-          {{end}}
-        </td>
-        {{end}}
-      </tr>
-    {{end}}
-    </tbody>
+    <thead><tr><th scope="col">Version</th><th scope="col">Status</th><th scope="col">Repository</th><th scope="col">Commit</th></tr></thead>
+    <tbody>{{range .Releases}}{{with .Provenance}}<tr><td class="mono">{{.Version}}</td><td data-label="Status">{{if eq .Status "verified"}}<span class="tag tag-good">Verified</span>{{else if eq .Status "invalid"}}<span class="tag tag-bad">Doesn't verify</span>{{else}}<span class="tag">{{title .Status}}</span>{{end}}{{if .PinMismatch}} <span class="tag tag-bad">Wrong repo</span>{{end}}</td><td class="mono small" data-label="Repository">{{with .RepoName}}{{.}}{{else}}<span class="muted">None</span>{{end}}{{with .ChangedFrom}}<span class="cell-sub">Before: {{.}}</span>{{end}}</td><td class="mono small" data-label="Commit">{{with .CommitShort}}{{.}}{{else}}<span class="muted">None</span>{{end}}</td></tr>{{end}}{{end}}</tbody>
   </table></div>
-  {{if lt .Shown .Total}}<p class="muted small table-note">Showing the newest {{.Shown}} of {{.Total}} versions.</p>{{end}}
-  {{else}}
-  <p class="empty panel">The registry lists no versions for this package.</p>
-  {{end}}
 </section>
-
-{{if .Events}}
-<section class="section">
-  <div class="section-head"><h2>Recent activity</h2></div>
-  {{template "eventrows" .Events}}
-</section>
+{{else}}
+<p class="empty panel">{{if .Private}}Private packages are published here directly, so there's no build record to check.{{else}}{{ecoLabel .Eco}} doesn't publish signed build records, so there's nothing to verify.{{end}}</p>
 {{end}}
+{{end}}
+
+{{if eq .Tab "dependents"}}
+{{if .UsedBy}}
+<div class="section-head"><h2>Used by {{plural (len .UsedBy) "project lockfile"}}</h2><a class="small" href="/projects?q={{.Name}}">Search projects</a></div>
+<div class="used-by">{{range .UsedBy}}<a class="used-by-item" href="/projects/{{.ProjectID}}">{{.Project}} <span class="code muted small">{{.Version}}</span></a>{{end}}</div>
+{{else}}<p class="empty panel">No project reports a lockfile with this package. CI reports them with <code>pratique inventory</code>.</p>{{end}}
+{{end}}
+
+{{if eq .Tab "builds"}}
+{{if .Builds}}
+<div class="section-head"><h2>Builds</h2><a class="small" href="/builds?q={{.Name}}">Search builds</a></div>
+<div class="used-by">{{range .Builds}}<a class="used-by-item" href="/builds/{{.ID}}">{{.Build}} #{{.Number}} <span class="muted small">{{if eq .Role "produced"}}made{{else}}used{{end}} <span class="code">{{.Version}}</span></span></a>{{end}}</div>
+{{else}}<p class="empty panel">No build record uses or makes this package. CI records them with <code>pratique build record</code>.</p>{{end}}
+{{end}}
+
+{{if eq .Tab "audit"}}
+{{if .Events}}{{template "eventrows" .Events}}<p class="muted small table-note">The newest {{len .Events}} events. <a href="/activity?package={{.Name}}">Search them all in Activity</a>.</p>{{else}}<p class="empty panel">Nothing has happened to this package yet.</p>{{end}}
+{{end}}
+
+</div>
+</div>
 {{end}}{{end}}

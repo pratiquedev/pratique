@@ -29,6 +29,9 @@ type uiT struct {
 
 const maxVersionsShown = 100
 
+// versionsPerPage keeps a selected version and its explanation on one screen.
+const versionsPerPage = 25
+
 func newUI() (*uiT, error) {
 	funcs := template.FuncMap{
 		"ago":        ago,
@@ -48,6 +51,16 @@ func newUI() (*uiT, error) {
 		"ruleLabel":  policy.RuleLabel,
 		"isAIHold":   func(reason string) bool { return strings.HasPrefix(reason, policy.AIHoldPrefix) },
 		"comma":      comma,
+		"ruleName":   ruleName,
+		"shortHash":  shortHash,
+		"tabs": func(current string, specs ...string) []map[string]any {
+			out := make([]map[string]any, 0, len(specs))
+			for _, sp := range specs {
+				k, l, _ := strings.Cut(sp, ":")
+				out = append(out, map[string]any{"Key": k, "Label": l, "Current": k == current})
+			}
+			return out
+		},
 		"ecoShort": func(eco string) string {
 			return map[string]string{"npm": "npm", "pypi": "Py", "composer": "Co", "go": "Go"}[eco]
 		},
