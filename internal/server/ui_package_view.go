@@ -245,7 +245,7 @@ func ruleName(rule string) string {
 	case "age":
 		return "Nothing reported"
 	case "override":
-		return "Exception"
+		return "Set by a person"
 	case policy.FastTrackRule:
 		return "Fast-tracked fix"
 	case "private":
@@ -358,4 +358,15 @@ func (s *Server) latestRequest(ctx context.Context, eco, name, version string) *
 		e.DecidedAt = time.Unix(decided, 0)
 	}
 	return &e
+}
+
+// decisionRule names the rule behind one decision. A person's exception reads as what it did.
+func decisionRule(rule string, ok bool) string {
+	if rule == "override" {
+		if ok {
+			return "Allowed by a person"
+		}
+		return "Blocked by a person"
+	}
+	return ruleName(rule)
 }

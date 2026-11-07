@@ -57,7 +57,7 @@
     <div class="topbar-actions">{{block "actions" .}}{{end}}</div>
   </header>
   <main id="main">
-  {{with .Notice}}<p class="notice" role="status">{{template "icon" "check"}}{{.}}</p>{{end}}
+  {{if ne .Nav "packages"}}{{template "notice" .}}{{end}}
   {{template "content" .}}
   </main>
 </div>
@@ -74,9 +74,9 @@
   <span class="pager-links">{{if .PrevHref}}<a class="button" rel="prev" href="{{.PrevHref}}">Previous</a>{{end}}{{if .NextHref}}<a class="button" rel="next" href="{{.NextHref}}">Next</a>{{end}}</span>
 </nav>{{end}}{{end}}
 
-{{define "exception-tabs"}}<nav class="tabs" aria-label="Exceptions">
-  <a href="/exceptions" {{if eq . "overview"}}aria-current="true"{{end}}>Overview</a>
-  <a href="/requests" {{if eq . "requests"}}aria-current="true"{{end}}>Requests</a>
+{{define "exception-tabs"}}<nav class="tabs" aria-label="Blocked and allowed">
+  <a href="/exceptions" {{if eq . "overview"}}aria-current="true"{{end}}>Blocked and exceptions</a>
+  <a href="/requests" {{if eq . "requests"}}aria-current="true"{{end}}>Exception requests</a>
 </nav>{{end}}
 
 {{define "assessment"}}<div class="assessment">
@@ -134,3 +134,5 @@
   {{if and .Filter (not (anyPackages .Ecos))}}<p class="tree-more muted">No requested package matches.</p>{{end}}
   </div>
 </aside>{{end}}
+
+{{define "notice"}}{{with .Notice}}<p class="notice" role="status">{{template "icon" "check"}}{{.}}</p>{{end}}{{end}}

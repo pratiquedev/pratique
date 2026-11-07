@@ -82,7 +82,7 @@
           <td><a class="time-cell" href="/activity?{{$base}}&amp;event={{.ID}}" title="{{absolute .TS}}">{{.TS.UTC.Format "2 Jan 15:04:05"}}</a></td>
           <td class="nowrap" data-label="Decision">{{if eq (eventClass .Action) "neutral"}}<span class="event-plain">{{eventLabel .}}</span>{{else}}<span class="pill pill-{{eventClass .Action}}"><span class="dot" aria-hidden="true"></span>{{eventLabel .}}</span>{{end}}</td>
           <td class="cell-pkg" data-label="Package">{{if .Name}}<a class="pkg-link" href="{{pkgpath .Eco .Name}}{{if .Version}}?version={{.Version}}{{end}}">{{.Name}}</a>{{if .Version}} <span class="mono muted">{{.Version}}</span>{{end}}{{with listing .}}<span class="cell-sub">{{title .Reason}}</span><span class="cell-sub">{{.Note}}</span>{{else}}{{if and .Detail (ne .Action "cleared")}}<span class="cell-sub">{{title .Detail}}</span>{{end}}{{end}}{{else}}<span class="muted">{{title .Detail}}</span>{{end}}</td>
-          <td class="nowrap" data-label="Rule">{{if .Rule}}<span class="tag {{if eq .Rule "malware"}}tag-refused{{end}}">{{ruleName .Rule}}</span>{{end}}</td>
+          <td class="nowrap" data-label="Rule">{{if .Rule}}<span class="tag {{if eq .Rule "malware"}}tag-refused{{end}}">{{eventRule .}}</span>{{end}}</td>
           <td class="cell-who" data-label="Client">{{.Actor}}</td>
           <td class="mono small nowrap" data-label="Source">{{with .IP}}{{.}}{{else}}<span class="muted">–</span>{{end}}</td>
         </tr>
@@ -105,7 +105,7 @@
     </div>
     <dl class="dlist">
       <dt>Time</dt><dd>{{.TS.UTC.Format "2006-01-02T15:04:05Z"}}</dd>
-      {{if .Rule}}<dt>Rule</dt><dd>{{ruleName .Rule}} <span class="muted">({{.Rule}})</span></dd>{{end}}
+      {{if .Rule}}<dt>Rule</dt><dd>{{eventRule .Event}} <span class="muted">({{.Rule}})</span></dd>{{end}}
       {{if .Eco}}<dt>Registry</dt><dd>{{ecoLabel .Eco}}</dd>{{end}}
       {{if .Name}}<dt>Package</dt><dd>{{.Name}}</dd>{{end}}
       {{if .Version}}<dt>Version</dt><dd>{{.Version}}</dd>{{end}}

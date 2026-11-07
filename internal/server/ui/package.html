@@ -6,6 +6,7 @@
 <div class="pkg-layout">
 {{template "pkgtree" .Tree}}
 <div class="pkg-main">
+{{template "notice" $}}
 
 <header class="pkg-head">
   <div class="pkg-id">
@@ -130,7 +131,7 @@
     <tr {{if and $sel (eq .Version $sel)}}aria-selected="true"{{end}}>
       <td class="nowrap">{{if .Version}}<a class="pkg-link" href="{{$base}}?version={{.Version}}#why">{{.Version}}</a>{{else}}<span class="muted">Unreadable filename</span>{{end}}</td>
       <td class="nowrap" data-label="Decision">{{template "status" .Status}}</td>
-      <td class="cell-why" data-label="Rule">{{ruleName .Verdict.Rule}}{{if ne .Verdict.Rule "age"}}<span class="cell-sub">{{title .Verdict.Reason}}</span>{{end}}{{if and $admin (eq .Verdict.Rule "override") (index $.Data.Removable .Version)}}<form action="/overrides/delete" method="post" class="inline-remove"><input type="hidden" name="eco" value="{{$eco}}"><input type="hidden" name="name" value="{{$name}}"><input type="hidden" name="version" value="{{.Version}}"><button type="submit" class="button button-small">Remove exception<span class="sr"> for {{.Version}}</span></button></form>{{end}}{{if .Verdict.Signals}}<ul class="signals">{{range .Unique}}<li title="{{.Detail}}"><strong>{{ruleLabel .Code}}:</strong> {{.Detail}}</li>{{end}}{{range .Repeated}}<li title="{{.Detail}}"><strong>{{ruleLabel .Code}}</strong></li>{{end}}{{if .Vulns}}<li><details class="vuln-summary"><summary><strong>Known vulnerabilities:</strong> {{len .Vulns}}{{with (index .Vulns 0).Sev}}, worst {{.}}{{end}}</summary><ul class="vuln-list">{{range .Vulns}}<li>{{template "vuln" .}}</li>{{end}}</ul></details></li>{{end}}</ul>{{end}}{{range .Assessments}}{{template "assessment" .}}{{end}}</td>
+      <td class="cell-why" data-label="Rule">{{decisionRule .Verdict.Rule .Verdict.OK}}{{if ne .Verdict.Rule "age"}}<span class="cell-sub">{{title .Verdict.Reason}}</span>{{end}}{{if and $admin (eq .Verdict.Rule "override") (index $.Data.Removable .Version)}}<form action="/overrides/delete" method="post" class="inline-remove"><input type="hidden" name="eco" value="{{$eco}}"><input type="hidden" name="name" value="{{$name}}"><input type="hidden" name="version" value="{{.Version}}"><button type="submit" class="button button-small">Remove exception<span class="sr"> for {{.Version}}</span></button></form>{{end}}{{if .Verdict.Signals}}<ul class="signals">{{range .Unique}}<li title="{{.Detail}}"><strong>{{ruleLabel .Code}}:</strong> {{.Detail}}</li>{{end}}{{range .Repeated}}<li title="{{.Detail}}"><strong>{{ruleLabel .Code}}</strong></li>{{end}}{{if .Vulns}}<li><details class="vuln-summary"><summary><strong>Known vulnerabilities:</strong> {{len .Vulns}}{{with (index .Vulns 0).Sev}}, worst {{.}}{{end}}</summary><ul class="vuln-list">{{range .Vulns}}<li>{{template "vuln" .}}</li>{{end}}</ul></details></li>{{end}}</ul>{{end}}{{range .Assessments}}{{template "assessment" .}}{{end}}</td>
       <td class="nowrap" data-label="Published">{{if .Published.IsZero}}<span class="muted">Unknown</span>{{else}}<span title="{{absolute .Published}}">{{.Published.UTC.Format "2 Jan 2006"}}</span>{{end}}<span class="cell-sub">{{if eq .Status "held"}}{{with .Verdict.Until}}{{if not .IsZero}}Clears {{ago .}}{{end}}{{end}}{{else if .Requests}}Requested {{plural .Requests "time"}}{{else if .PulledBy}}Pulled by {{plural (len .PulledBy) "client"}}{{else}}Not requested{{end}}</span>{{if and (ne .Status "cleared") .PulledBy}}<span class="cell-sub count-held">Already pulled by {{join .PulledBy ", "}}</span>{{end}}</td>
       {{if not $private}}
       <td class="nowrap mono small" data-label="Pinned sha256">{{if .Pinned}}<span title="{{.Pinned}}">{{shortHash .Pinned}}</span>{{else}}<span class="muted">Not stored</span>{{end}}</td>
@@ -194,8 +195,9 @@
       <div class="why-fields">
         <div class="field field-grow"><label for="ex-reason">Reason</label><input id="ex-reason" name="reason" required maxlength="500" placeholder="Why this version is allowed or blocked"></div>
         <div class="field"><label for="ex-owner">Owner</label><input id="ex-owner" name="owner" maxlength="200" placeholder="You"></div>
-        <div class="field"><label for="ex-exp">Allow expires</label><select id="ex-exp" name="expires_days">{{range $expiries}}<option value="{{.Days}}">{{.Label}}</option>{{end}}</select></div>
+        {{if ne $w.Status "cleared"}}<div class="field"><label for="ex-exp">If allowed, it lapses after</label><select id="ex-exp" name="expires_days">{{range $expiries}}<option value="{{.Days}}">{{.Label}}</option>{{end}}</select></div>{{end}}
       </div>
+      <p class="muted small form-hint">{{if ne $w.Status "cleared"}}An allow lapses on its own. {{end}}A block lasts until someone removes it.</p>
       <div class="button-row">{{if ne $w.Status "cleared"}}<button type="submit" name="action" value="allow" class="button button-primary">Allow {{$w.Version}}</button>{{end}}<button type="submit" name="action" value="block" class="button button-danger">Block {{$w.Version}}</button>
         {{if index $.Data.Removable $w.Version}}<button type="submit" formaction="/overrides/delete" formnovalidate class="button">Remove the current exception</button>{{end}}</div>
     </form>
@@ -264,7 +266,7 @@
       <form action="/overrides" method="post" class="stack">
         <input type="hidden" name="eco" value="{{.Eco}}"><input type="hidden" name="name" value="{{.Name}}"><input type="hidden" name="version" value="*">
         <div class="field"><label for="reason-all">Reason</label><input id="reason-all" name="reason" required maxlength="500"></div>
-        <div class="field"><label for="exp-all">Allow expires</label><select id="exp-all" name="expires_days">{{range $expiries}}<option value="{{.Days}}">{{.Label}}</option>{{end}}</select></div>
+        <div class="field"><label for="exp-all">If allowed, it lapses after</label><select id="exp-all" name="expires_days">{{range $expiries}}<option value="{{.Days}}">{{.Label}}</option>{{end}}</select></div>
         <p class="muted small">Allowing skips quarantine for future releases too, but known malware stays refused. Blocking refuses every version until you remove it.</p>
         <div class="button-row">
           <button type="submit" name="action" value="allow" class="button">Allow all versions</button>

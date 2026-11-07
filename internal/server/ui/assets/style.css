@@ -1109,3 +1109,4 @@ a.tag:hover { border-color: var(--border-strong); text-decoration: underline; }
 .incident-links { margin: 12px 0 4px; }
 .incident-resolution { margin-top: 12px; padding: 8px 12px; background: var(--muted-bg); border-radius: var(--r); }
 .search-summary { margin-bottom: 16px; }
+.form-hint { margin: -4px 0 12px; }

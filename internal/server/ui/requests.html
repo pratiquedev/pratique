@@ -1,7 +1,7 @@
 {{define "content"}}{{with .Data}}
 {{$admin := $.User.Admin}}{{$expiries := .Expiries}}
 <header class="page-head">
-  <div><h1>Exception requests</h1><p class="page-sub">Requests to allow a version that's held or refused. To make one, open the package and choose the version.</p></div>
+  <div><h1>Blocked and allowed</h1><p class="page-sub">Requests to allow a version that's held or refused. To make one, open the version and choose Request exception.</p></div>
 </header>
 
 {{template "exception-tabs" "requests"}}

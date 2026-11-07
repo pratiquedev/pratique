@@ -515,8 +515,14 @@ func TestExceptionRemovableFromItsVersion(t *testing.T) {
 	w := newWorld(t)
 	w.addNPMSpec("pinned", []npmSpec{{Version: "1.0.0", Time: days(60), Publisher: "a", License: "MIT"}})
 	admin := w.adminBrowser()
-	w.form(admin, "/overrides", url.Values{"eco": {"npm"}, "name": {"pinned"}, "version": {"1.0.0"}, "action": {"block"}, "reason": {"Testing"}, "expires_days": {"0"}})
+	_, _, resp := w.form(admin, "/overrides", url.Values{"eco": {"npm"}, "name": {"pinned"}, "version": {"1.0.0"}, "action": {"block"}, "reason": {"Testing"}, "expires_days": {"0"}})
+	if loc := resp.Header.Get("Location"); !strings.Contains(loc, "?version=1.0.0&notice=exception-saved#why") {
+		t.Fatalf("saving should return to the version: %s", loc)
+	}
 	_, page := w.page(admin, "/packages/npm/pinned")
+	if !strings.Contains(page, "Blocked by a person") {
+		t.Fatal("a block should read as what it did")
+	}
 	if !strings.Contains(page, "Remove exception<span class=\"sr\"> for 1.0.0") || !strings.Contains(page, `href="/packages/npm/pinned?tab=policy#exceptions"`) {
 		t.Fatal("the versions table should offer to remove it")
 	}

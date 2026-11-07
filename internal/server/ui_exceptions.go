@@ -111,7 +111,7 @@ func (s *Server) uiSetOverride(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	s.logEvent(ctx, event{Actor: actorOf(r), IP: s.clientIP(r), Eco: eco, Name: name, Version: version, Action: "override", Rule: action, Detail: reason})
-	noticeRedirect(w, r, "/packages/"+eco+"/"+name, "exception-saved")
+	versionRedirect(w, r, eco, name, version, "exception-saved")
 }
 
 func (s *Server) uiDeleteOverride(w http.ResponseWriter, r *http.Request) {
@@ -130,7 +130,7 @@ func (s *Server) uiDeleteOverride(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	s.logEvent(r.Context(), event{Actor: actorOf(r), IP: s.clientIP(r), Eco: eco, Name: name, Version: version, Action: "override", Rule: "removed", Detail: "exception removed"})
-	noticeRedirect(w, r, "/packages/"+eco+"/"+name, "exception-removed")
+	versionRedirect(w, r, eco, name, version, "exception-removed")
 }
 
 type exceptionRequest struct {
@@ -280,14 +280,13 @@ func (s *Server) uiCreateRequest(w http.ResponseWriter, r *http.Request) {
 		s.serverError(w, r, err)
 		return
 	}
-	back := "/packages/" + eco + "/" + name
 	if n, _ := res.RowsAffected(); n == 0 {
-		noticeRedirect(w, r, back, "request-exists")
+		versionRedirect(w, r, eco, name, version, "request-exists")
 		return
 	}
 	s.logEvent(ctx, event{Actor: actorOf(r), IP: s.clientIP(r), Eco: eco, Name: name, Version: version, Action: "request", Rule: "created", Detail: reason})
 	s.notify(fmt.Sprintf("Pratique: %s requests an exception for %s@%s", actorOf(r), name, version), reason+"\n"+s.cfg.PublicURL+"/requests")
-	noticeRedirect(w, r, back, "request-sent")
+	versionRedirect(w, r, eco, name, version, "request-sent")
 }
 
 func (s *Server) uiApproveRequest(w http.ResponseWriter, r *http.Request) {
@@ -374,4 +373,15 @@ func (s *Server) notifyRequester(eco, name, version, requester, outcome, note st
 		body = "Note: " + note + "\n" + body
 	}
 	s.notify(fmt.Sprintf("Pratique: exception request for %s@%s %s", name, version, outcome), body)
+}
+
+// versionRedirect returns to the version someone just acted on, with its explanation in view, or to the
+// package for a whole-package change.
+func versionRedirect(w http.ResponseWriter, r *http.Request, eco, name, version, notice string) {
+	path := "/packages/" + eco + "/" + name
+	if version == "" || version == "*" {
+		noticeRedirect(w, r, path, notice)
+		return
+	}
+	http.Redirect(w, r, path+"?version="+url.QueryEscape(version)+"&notice="+notice+"#why", http.StatusSeeOther)
 }
