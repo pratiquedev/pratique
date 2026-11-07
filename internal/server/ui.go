@@ -9,6 +9,7 @@ import (
 	"io/fs"
 	"log/slog"
 	"net/http"
+	"net/url"
 	"regexp"
 	"strconv"
 	"strings"
@@ -46,6 +47,16 @@ func newUI() (*uiT, error) {
 		"window":     quarantineLabel,
 		"ruleLabel":  policy.RuleLabel,
 		"isAIHold":   func(reason string) bool { return strings.HasPrefix(reason, policy.AIHoldPrefix) },
+		"navItem": func(pd pageData, href, nav, icon, label string) map[string]any {
+			return map[string]any{"Href": href, "Icon": icon, "Label": label, "Current": pd.Nav == nav}
+		},
+		"initial": func(actor string) string {
+			actor = strings.TrimPrefix(actor, policy.BotPrefix)
+			if actor == "" {
+				return "?"
+			}
+			return string([]rune(actor)[:1])
+		},
 	}
 	base, err := template.New("layout.html").Funcs(funcs).ParseFS(uiFS, "ui/layout.html")
 	if err != nil {
@@ -302,7 +313,7 @@ func (s *Server) uiRoutes() http.Handler {
 	mux.HandleFunc("POST /settings/metadata-cache", admin(s.uiSetMetadataCache))
 
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		w.Header().Set("Content-Security-Policy", "default-src 'none'; style-src 'self'; img-src 'self'; form-action 'self'; base-uri 'none'; frame-ancestors 'none'")
+		w.Header().Set("Content-Security-Policy", "default-src 'none'; style-src 'self'; img-src 'self'; form-action 'self'; font-src 'self'; base-uri 'none'; frame-ancestors 'none'")
 		w.Header().Set("X-Content-Type-Options", "nosniff")
 		w.Header().Set("Referrer-Policy", "no-referrer")
 		if s.cfg.TLSCert != "" {
@@ -347,12 +358,13 @@ type pageData struct {
 	OpenIncidents   int
 	PendingRequests int
 	Firewall        bool
+	Instance        string // the host clients use, so it's clear which server this is
 	Notice          string
 	Data            any
 }
 
 func (s *Server) render(w http.ResponseWriter, r *http.Request, code int, page, title string, data any) {
-	pd := pageData{Title: title, Nav: page, User: principalOf(r), Firewall: s.cfg.Firewall, Data: data, Notice: notices[r.URL.Query().Get("notice")]}
+	pd := pageData{Title: title, Nav: page, User: principalOf(r), Firewall: s.cfg.Firewall, Instance: s.instanceName(), Data: data, Notice: notices[r.URL.Query().Get("notice")]}
 	switch pd.Nav {
 	case "package", "diff":
 		pd.Nav = "packages"
@@ -500,4 +512,12 @@ func (s *Server) recentEvents(ctx context.Context, where string, limit int, args
 		out = append(out, e)
 	}
 	return out, rows.Err()
+}
+
+// instanceName is the host clients reach this server on, shown so people know which one they're on.
+func (s *Server) instanceName() string {
+	if u, err := url.Parse(s.cfg.PublicURL); err == nil && u.Host != "" {
+		return u.Host
+	}
+	return "pratique"
 }
