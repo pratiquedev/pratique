@@ -1,4 +1,4 @@
-module pratique
+module github.com/justpolidor/pratique
 
 go 1.27.2
 

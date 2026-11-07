@@ -1,7 +1,6 @@
 *
 !go.mod
 !go.sum
-!*.go
-!popular.txt
-!ui
-*_test.go
+!cmd
+!internal
+**/*_test.go

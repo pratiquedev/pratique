@@ -78,7 +78,7 @@ if ! curl -fs -o /dev/null "$KC/realms/pratique/.well-known/openid-configuration
 fi
 
 echo "--- Starting Pratique"
-go build -o "$work/pratique" . || exit 1
+go build -o "$work/pratique" ./cmd/pratique || exit 1
 PRATIQUE_LISTEN=127.0.0.1:$PQ_PORT PRATIQUE_PUBLIC_URL=$PQ PRATIQUE_DATA="$work/data" PRATIQUE_REQUIRE_TOKENS=true \
   PRATIQUE_OIDC_ISSUER="$KC/realms/pratique" PRATIQUE_OIDC_CLIENT_ID=pratique PRATIQUE_OIDC_CLIENT_SECRET=$SECRET \
   PRATIQUE_OIDC_ALLOWED=@example.com PRATIQUE_ADMINS=boss@example.com PRATIQUE_ADMIN_GROUPS=pratique-admins \

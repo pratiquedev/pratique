@@ -33,5 +33,5 @@ for (let page = 1; page <= 8; page++) {
   for (const p of r.packages) lines.add(`composer ${p.name.toLowerCase()}`);
 }
 
-writeFileSync(new URL('../popular.txt', import.meta.url), [...lines].sort().join('\n') + '\n');
+writeFileSync(new URL('../internal/server/popular.txt', import.meta.url), [...lines].sort().join('\n') + '\n');
 console.log(`${lines.size} names written`);

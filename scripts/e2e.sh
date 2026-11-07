@@ -3,7 +3,7 @@
 # Install scripts stay disabled: this tests resolution and download, not package behaviour.
 set -u
 cd "$(dirname "$0")/.."
-go build -o pratique . || exit 1
+go build -o pratique ./cmd/pratique || exit 1
 
 work=$(mktemp -d)
 pids=()

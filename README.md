@@ -118,7 +118,7 @@ See [PLAN.md](PLAN.md) for the roadmap and known limits.
 ## Run it
 
 ```sh
-go build -o pratique .
+go build -o pratique ./cmd/pratique
 PRATIQUE_ADMIN_TOKEN=choose-a-token-of-16-plus-characters ./pratique
 ```
 

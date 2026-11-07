@@ -487,7 +487,7 @@ Some things to expect before you block:
 - **Exceptions:** an exception on a version overrides every rule. An exception on a whole package
   overrides rules too, but not the malware check.
 
-`popular.txt` holds the names used for typosquat checks. Refresh it with
+`internal/server/popular.txt` holds the names used for typosquat checks. Refresh it with
 `node scripts/gen-popular.mjs` now and then, and review the diff.
 
 ## Audit log

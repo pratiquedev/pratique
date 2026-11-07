@@ -1,0 +1,606 @@
+// Package server is Pratique: a self-hosted package proxy that decides what enters from public registries.
+package server
+
+import (
+	"context"
+	"crypto/ed25519"
+	"crypto/rand"
+	"encoding/hex"
+	"errors"
+	"fmt"
+	"io"
+	"log/slog"
+	"net"
+	"net/http"
+	"net/url"
+	"os"
+	"os/signal"
+	"path"
+	"path/filepath"
+	"strings"
+	"sync"
+	"sync/atomic"
+	"syscall"
+	"time"
+
+	"github.com/coreos/go-oidc/v3/oidc"
+	"golang.org/x/sync/singleflight"
+)
+
+type Config struct {
+	Listen          string
+	PublicURL       string
+	TLSCert, TLSKey string
+	Firewall        bool // decide and deliver, but keep no package files
+	DataDir         string
+	Quarantine      time.Duration // default; registry and package rules live in the database
+	Reserved        []string
+	ClientTokens    map[string]string // CI identities from the environment: name -> token
+	AllowAnonymous  bool              // only ever true on loopback with no configured client tokens
+	AdminToken      string            // break-glass and automation; empty disables it
+	ClaimNeedsTeam  bool              // someone with no team can't claim a new project or build name
+	TrustProxy      bool
+
+	OIDCIssuer                                                                                     string
+	OIDCClientID                                                                                   string
+	OIDCClientSecret                                                                               string
+	OIDCTrustEmail                                                                                 bool   // for providers such as Entra ID that omit email_verified
+	SAMLMetadata                                                                                   string // a URL or file holding the identity provider's metadata
+	SAMLEntityID                                                                                   string
+	LDAPURL, LDAPBindDN, LDAPBindPassword, LDAPUserBase, LDAPUserFilter, LDAPEmailAttr, LDAPCAFile string
+	SCIMToken                                                                                      string
+	SCIMRequired                                                                                   bool     // sign-in needs someone SCIM has provisioned
+	AdminGroups                                                                                    []string // groups from SAML, LDAP or SCIM that make someone an admin
+	Admins                                                                                         []string // emails with the admin role
+	Allowed                                                                                        []string // emails or @domains that may sign in
+
+	WebhookURL   string
+	MetricsToken string
+
+	AuditKey ed25519.PrivateKey
+	Managed  *managedSettings // policy from the config file, if there is one
+
+	DatabaseURL string // Postgres, for running more than one instance
+	S3Bucket    string
+	S3Endpoint  string
+	S3Region    string
+	S3Prefix    string
+	S3AccessKey string
+	S3SecretKey string
+	S3Insecure  bool
+
+	NPMUpstream       string
+	PyPIUpstream      string
+	PyPIFiles         string
+	OSVURL            string
+	OSVFeedURL        string
+	PackagistURL      string
+	GoProxy           string
+	GoSumDB           string
+	PackagistAPI      string
+	ComposerDistHosts []string // HTTPS hosts Composer archives may come from
+}
+
+type Server struct {
+	cfg               Config
+	db                *dbT
+	store             blobStore
+	scratch           string // local temp files, on the same filesystem as a local store
+	http              *http.Client
+	plain             *http.Client // webhooks and the identity provider, which pick their own hosts
+	metaFlight        singleflight.Group
+	samlSP            samlState
+	goSumOnce         sync.Once
+	goSum             *goSumDB
+	goSumLookup       func(path, version string) (string, string, error) // replaced in tests
+	blockedFlight     singleflight.Group
+	blockedSnap       atomic.Pointer[blockedSnapshot]
+	blockedMaxAge     time.Duration // how long the blocked list is reused; 0 always works it out
+	provenanceQueued  sync.Map      // releases already asked about, to spare the database
+	sigstore          sigstoreVerifier
+	verifyAttestation func(bundle []byte, algorithm string, digest []byte) (buildIdentity, error) // replaced in tests
+	npmDocs           npmDocCache
+	now               func() time.Time
+	ui                *uiT
+	limiter           loginLimiter
+	holder            string // identifies this instance for leases
+
+	oidcMu       sync.Mutex
+	oidcProvider *oidc.Provider
+}
+
+func csvList(v string) []string {
+	var out []string
+	for _, p := range strings.Split(v, ",") {
+		if p = strings.TrimSpace(p); p != "" {
+			out = append(out, p)
+		}
+	}
+	return out
+}
+
+func configFromEnv() (Config, error) {
+	c := Config{
+		Listen:            env("PRATIQUE_LISTEN", "127.0.0.1:8484"),
+		DataDir:           env("PRATIQUE_DATA", "./data"),
+		AdminToken:        os.Getenv("PRATIQUE_ADMIN_TOKEN"),
+		ClaimNeedsTeam:    os.Getenv("PRATIQUE_CLAIM_NEEDS_TEAM") == "true",
+		ClientTokens:      map[string]string{},
+		Reserved:          csvList(os.Getenv("PRATIQUE_RESERVED")),
+		TrustProxy:        os.Getenv("PRATIQUE_TRUST_PROXY") == "true",
+		OIDCIssuer:        os.Getenv("PRATIQUE_OIDC_ISSUER"),
+		OIDCClientID:      os.Getenv("PRATIQUE_OIDC_CLIENT_ID"),
+		OIDCClientSecret:  os.Getenv("PRATIQUE_OIDC_CLIENT_SECRET"),
+		OIDCTrustEmail:    os.Getenv("PRATIQUE_OIDC_TRUST_EMAIL") == "true",
+		Admins:            csvList(strings.ToLower(os.Getenv("PRATIQUE_ADMINS"))),
+		Allowed:           csvList(strings.ToLower(os.Getenv("PRATIQUE_OIDC_ALLOWED"))),
+		WebhookURL:        os.Getenv("PRATIQUE_WEBHOOK_URL"),
+		SAMLMetadata:      os.Getenv("PRATIQUE_SAML_METADATA"),
+		SAMLEntityID:      os.Getenv("PRATIQUE_SAML_ENTITY_ID"),
+		LDAPURL:           os.Getenv("PRATIQUE_LDAP_URL"),
+		LDAPBindDN:        os.Getenv("PRATIQUE_LDAP_BIND_DN"),
+		LDAPBindPassword:  os.Getenv("PRATIQUE_LDAP_BIND_PASSWORD"),
+		LDAPUserBase:      os.Getenv("PRATIQUE_LDAP_USER_BASE"),
+		LDAPUserFilter:    env("PRATIQUE_LDAP_USER_FILTER", "(|(mail={login})(uid={login}))"),
+		LDAPEmailAttr:     env("PRATIQUE_LDAP_EMAIL_ATTR", "mail"),
+		LDAPCAFile:        os.Getenv("PRATIQUE_LDAP_CA"),
+		SCIMToken:         os.Getenv("PRATIQUE_SCIM_TOKEN"),
+		SCIMRequired:      os.Getenv("PRATIQUE_SCIM_REQUIRED") == "true",
+		AdminGroups:       csvList(os.Getenv("PRATIQUE_ADMIN_GROUPS")),
+		MetricsToken:      os.Getenv("PRATIQUE_METRICS_TOKEN"),
+		DatabaseURL:       os.Getenv("PRATIQUE_DATABASE_URL"),
+		S3Bucket:          os.Getenv("PRATIQUE_S3_BUCKET"),
+		S3Endpoint:        env("PRATIQUE_S3_ENDPOINT", "s3.amazonaws.com"),
+		S3Region:          os.Getenv("PRATIQUE_S3_REGION"),
+		S3Prefix:          os.Getenv("PRATIQUE_S3_PREFIX"),
+		S3AccessKey:       os.Getenv("PRATIQUE_S3_ACCESS_KEY"),
+		S3SecretKey:       os.Getenv("PRATIQUE_S3_SECRET_KEY"),
+		S3Insecure:        os.Getenv("PRATIQUE_S3_INSECURE") == "true",
+		NPMUpstream:       env("PRATIQUE_NPM_UPSTREAM", "https://registry.npmjs.org"),
+		PyPIUpstream:      env("PRATIQUE_PYPI_UPSTREAM", "https://pypi.org"),
+		PyPIFiles:         env("PRATIQUE_PYPI_FILES", "https://files.pythonhosted.org"),
+		OSVURL:            env("PRATIQUE_OSV_URL", "https://api.osv.dev"),
+		OSVFeedURL:        env("PRATIQUE_OSV_FEED_URL", "https://osv-vulnerabilities.storage.googleapis.com"),
+		PackagistURL:      env("PRATIQUE_PACKAGIST_URL", "https://repo.packagist.org"),
+		GoProxy:           env("PRATIQUE_GO_UPSTREAM", "https://proxy.golang.org"),
+		GoSumDB:           env("PRATIQUE_GO_SUMDB", "https://sum.golang.org"),
+		PackagistAPI:      env("PRATIQUE_PACKAGIST_API", "https://packagist.org"),
+		ComposerDistHosts: csvList(env("PRATIQUE_COMPOSER_DIST_HOSTS", "codeload.github.com,api.github.com,gitlab.com,bitbucket.org")),
+	}
+
+	var err error
+	if v := os.Getenv("PRATIQUE_AUDIT_KEY"); v != "" {
+		if c.AuditKey, err = parseAuditKey(v); err != nil {
+			return c, err
+		}
+	}
+	if c.DatabaseURL != "" && !strings.HasPrefix(c.DatabaseURL, "postgres://") && !strings.HasPrefix(c.DatabaseURL, "postgresql://") {
+		return c, errors.New("PRATIQUE_DATABASE_URL must be a postgres:// URL")
+	}
+	if c.Quarantine, err = time.ParseDuration(env("PRATIQUE_QUARANTINE", "168h")); err != nil || c.Quarantine < 0 || c.Quarantine > maxQuarantine {
+		return c, fmt.Errorf("PRATIQUE_QUARANTINE must be a duration from 0h to %s", maxQuarantine)
+	}
+	for _, p := range csvList(os.Getenv("PRATIQUE_CLIENT_TOKENS")) {
+		name, tok, ok := strings.Cut(p, ":")
+		if !ok || name == "" || len(tok) < 16 {
+			return c, errors.New("PRATIQUE_CLIENT_TOKENS entries must be name:token, with a token of at least 16 characters")
+		}
+		c.ClientTokens[name] = tok
+	}
+	if c.AdminToken != "" && len(c.AdminToken) < 16 {
+		return c, errors.New("PRATIQUE_ADMIN_TOKEN must be at least 16 characters")
+	}
+	if c.LDAPURL != "" {
+		u, err := url.Parse(c.LDAPURL)
+		if err != nil || (u.Scheme != "ldap" && u.Scheme != "ldaps") || u.Host == "" {
+			return c, errors.New("PRATIQUE_LDAP_URL must be an address such as ldaps://ldap.example.com")
+		}
+		if c.LDAPUserBase == "" {
+			return c, errors.New("PRATIQUE_LDAP_URL also needs PRATIQUE_LDAP_USER_BASE, such as ou=people,dc=example,dc=com")
+		}
+		if !strings.Contains(c.LDAPUserFilter, "{login}") {
+			return c, errors.New("PRATIQUE_LDAP_USER_FILTER must contain {login}")
+		}
+	}
+	if c.SCIMToken != "" && len(c.SCIMToken) < 32 {
+		return c, errors.New("PRATIQUE_SCIM_TOKEN must be at least 32 characters")
+	}
+	if c.SCIMRequired && c.SCIMToken == "" {
+		return c, errors.New("PRATIQUE_SCIM_REQUIRED also needs PRATIQUE_SCIM_TOKEN, or nobody could ever sign in")
+	}
+	if c.OIDCIssuer != "" {
+		if c.OIDCClientID == "" || c.OIDCClientSecret == "" {
+			return c, errors.New("PRATIQUE_OIDC_ISSUER also needs PRATIQUE_OIDC_CLIENT_ID and PRATIQUE_OIDC_CLIENT_SECRET")
+		}
+		// Without this, anyone with an account at a public provider could sign in.
+		if len(c.Allowed) == 0 {
+			return c, errors.New("PRATIQUE_OIDC_ISSUER also needs PRATIQUE_OIDC_ALLOWED, such as @example.com")
+		}
+	}
+
+	host, _, err := net.SplitHostPort(c.Listen)
+	if err != nil {
+		return c, fmt.Errorf("PRATIQUE_LISTEN: %w", err)
+	}
+	ip := net.ParseIP(host)
+	loopback := host == "localhost" || (ip != nil && ip.IsLoopback())
+
+	switch os.Getenv("PRATIQUE_MODE") {
+	case "", "artifactory":
+	case "firewall":
+		c.Firewall = true
+		if c.S3Bucket != "" {
+			return c, errors.New("firewall mode keeps no package files, so remove the S3 storage settings")
+		}
+	default:
+		return c, fmt.Errorf("PRATIQUE_MODE: %q must be artifactory or firewall", os.Getenv("PRATIQUE_MODE"))
+	}
+	c.TLSCert, c.TLSKey = os.Getenv("PRATIQUE_TLS_CERT"), os.Getenv("PRATIQUE_TLS_KEY")
+	if (c.TLSCert == "") != (c.TLSKey == "") {
+		return c, errors.New("set both PRATIQUE_TLS_CERT and PRATIQUE_TLS_KEY, or neither")
+	}
+	scheme := "http://"
+	if c.TLSCert != "" {
+		scheme = "https://"
+	}
+	c.PublicURL = strings.TrimRight(os.Getenv("PRATIQUE_PUBLIC_URL"), "/")
+	if c.PublicURL == "" {
+		if !loopback {
+			return c, errors.New("PRATIQUE_PUBLIC_URL is required on a non-loopback address, because clients download from it")
+		}
+		c.PublicURL = scheme + c.Listen
+	}
+	if c.TLSCert != "" && !strings.HasPrefix(c.PublicURL, "https://") {
+		return c, errors.New("PRATIQUE_PUBLIC_URL must start with https:// when Pratique serves HTTPS, because clients download from it")
+	}
+	// A reverse proxy makes a loopback listener reachable from anywhere, so loopback alone isn't enough.
+	localOnly := loopback && !c.TrustProxy && publicURLIsLocal(c.PublicURL)
+	c.AllowAnonymous = localOnly && len(c.ClientTokens) == 0 && os.Getenv("PRATIQUE_REQUIRE_TOKENS") != "true"
+
+	for _, p := range c.Reserved {
+		if _, err := path.Match(p, ""); err != nil {
+			return c, fmt.Errorf("PRATIQUE_RESERVED: %q isn't a valid pattern. A pattern that can't match would send internal names upstream", p)
+		}
+	}
+	return c, nil
+}
+
+func publicURLIsLocal(raw string) bool {
+	u, err := url.Parse(raw)
+	if err != nil {
+		return false
+	}
+	ip := net.ParseIP(u.Hostname())
+	return u.Hostname() == "localhost" || (ip != nil && ip.IsLoopback())
+}
+
+func env(k, def string) string {
+	if v := os.Getenv(k); v != "" {
+		return v
+	}
+	return def
+}
+
+func newServer(cfg Config) (*Server, error) {
+	scratch := filepath.Join(cfg.DataDir, "blobs")
+	if err := os.MkdirAll(scratch, 0o700); err != nil {
+		return nil, err
+	}
+	db, err := openDatabase(cfg.DatabaseURL, filepath.Join(cfg.DataDir, "pratique.db"))
+	if err != nil {
+		return nil, err
+	}
+	var store blobStore = &localStore{dir: scratch}
+	if cfg.S3Bucket != "" {
+		if store, err = newS3Store(cfg); err != nil {
+			return nil, err
+		}
+	}
+	holder, err := randomHex(8)
+	if err != nil {
+		return nil, err
+	}
+	ui, err := newUI()
+	if err != nil {
+		return nil, err
+	}
+	s := &Server{blockedMaxAge: 30 * time.Second, cfg: cfg, db: db, store: store, scratch: scratch, holder: holder, now: time.Now, ui: ui, plain: &http.Client{Timeout: 15 * time.Second}}
+	s.http = &http.Client{
+		Timeout: 10 * time.Minute,
+		// Metadata must not be able to walk Pratique to arbitrary hosts through a redirect.
+		CheckRedirect: func(req *http.Request, via []*http.Request) error {
+			if len(via) >= 5 {
+				return errors.New("too many redirects")
+			}
+			if !s.upstreamAllowed(req.URL.String()) && !strings.HasPrefix(req.URL.String(), cfg.OSVURL+"/") && !s.goProxyStorage(req.URL, via[len(via)-1].URL) {
+				return fmt.Errorf("redirect to disallowed host %s", req.URL.Host)
+			}
+			return nil
+		},
+	}
+	if cfg.Firewall {
+		if err := s.enterFirewallMode(context.Background()); err != nil {
+			return nil, err
+		}
+	}
+	return s, nil
+}
+
+func (s *Server) routes() http.Handler {
+	mux := http.NewServeMux()
+	mux.HandleFunc("GET /healthz", func(w http.ResponseWriter, _ *http.Request) { fmt.Fprintln(w, "ok") })
+	mux.HandleFunc("GET /readyz", s.handleReady)
+	mux.HandleFunc("GET /metrics", s.handleMetrics)
+	mux.Handle("/npm/", s.clientAuth(http.HandlerFunc(s.handleNPM)))
+	mux.Handle("/pypi/", s.clientAuth(http.HandlerFunc(s.handlePyPI)))
+	mux.Handle("/composer/", s.clientAuth(http.HandlerFunc(s.handleComposer)))
+	mux.Handle("/go/", s.clientAuth(http.HandlerFunc(s.handleGo)))
+	mux.Handle("/mcp", s.mcpEndpoint())
+	mux.Handle("/api/inventory", s.clientAuth(http.HandlerFunc(s.handleInventory)))
+	mux.Handle("/api/builds", s.clientAuth(http.HandlerFunc(s.handleBuildReport)))
+	mux.HandleFunc("/scim/v2/", s.handleSCIM)
+	// The identity provider's answer is a cross-site POST by design, so it's outside the origin check.
+	mux.HandleFunc("POST /auth/saml/acs", s.uiSAMLACS)
+	cop := http.NewCrossOriginProtection()
+	if s.cfg.PublicURL != "" {
+		if err := cop.AddTrustedOrigin(s.cfg.PublicURL); err != nil {
+			slog.Warn("PRATIQUE_PUBLIC_URL is not a valid origin", "err", err)
+		}
+	}
+	mux.Handle("/", cop.Handler(s.uiRoutes()))
+	return limitBodies(mux)
+}
+
+const (
+	maxFormBytes  = 1 << 20
+	uploadTimeout = 30 * time.Minute
+)
+
+// bodyTimeout is how long anything other than a package route has to send its request body.
+var bodyTimeout = time.Minute
+
+// limitBodies applies to every route, so that nothing reads an endless or very slow body. Only package
+// routes take uploads, and those check their own, larger limits. Forms are small, including /login,
+// where anyone can send one, and Go would otherwise spool a multipart body of any size to disk.
+func limitBodies(next http.Handler) http.Handler {
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		timeout := uploadTimeout
+		if p := r.URL.Path; !strings.HasPrefix(p, "/npm/") && !strings.HasPrefix(p, "/pypi/") && !strings.HasPrefix(p, "/composer/") && !strings.HasPrefix(p, "/go/") && p != "/api/inventory" && p != "/api/builds" && p != "/projects/upload" {
+			timeout = bodyTimeout
+			r.Body = http.MaxBytesReader(w, r.Body, maxFormBytes)
+		}
+		// No deadline without a body: it would also cut off a download that takes longer.
+		if r.ContentLength != 0 {
+			rc := http.NewResponseController(w)
+			if rc.SetReadDeadline(time.Now().Add(timeout)) == nil {
+				r.Body = &deadlineBody{ReadCloser: r.Body, rc: rc}
+			}
+		}
+		next.ServeHTTP(w, r)
+	})
+}
+
+// deadlineBody lifts the read deadline once the body has arrived. Left in place, it would end up
+// cancelling the request while the handler is still working.
+type deadlineBody struct {
+	io.ReadCloser
+	rc *http.ResponseController
+}
+
+func (b *deadlineBody) Read(p []byte) (int, error) {
+	n, err := b.ReadCloser.Read(p)
+	if errors.Is(err, io.EOF) {
+		_ = b.rc.SetReadDeadline(time.Time{})
+	}
+	return n, err
+}
+
+// clientIP returns the caller's address. Behind a proxy the right-most forwarded address is the
+// only one the proxy itself vouches for; earlier entries are supplied by the client.
+func (s *Server) clientIP(r *http.Request) string {
+	if s.cfg.TrustProxy {
+		if f := r.Header.Get("X-Forwarded-For"); f != "" {
+			parts := strings.Split(f, ",")
+			return strings.TrimSpace(parts[len(parts)-1])
+		}
+	}
+	host, _, err := net.SplitHostPort(r.RemoteAddr)
+	if err != nil {
+		return r.RemoteAddr
+	}
+	return host
+}
+
+// jobTick is how often each replica checks whether a job is due, which is also how quickly another
+// replica takes over from one that stopped.
+const jobTick = time.Minute
+
+// runJob runs a background job once per interval across all replicas: whichever replica first finds
+// the lease expired does the work, so the schedule survives restarts and crashes.
+func (s *Server) runJob(ctx context.Context, name string, every time.Duration, job func(context.Context) error) {
+	run := func() {
+		ok, err := s.acquireLease(ctx, name, every)
+		if err != nil {
+			if ctx.Err() == nil {
+				slog.Warn("could not check a job lease", "job", name, "err", err)
+			}
+			return
+		}
+		if !ok {
+			return
+		}
+		if err := job(ctx); err != nil && ctx.Err() == nil {
+			slog.Warn("background job failed, will retry", "job", name, "err", err)
+		}
+	}
+	run()
+	t := time.NewTicker(min(every, jobTick))
+	defer t.Stop()
+	for {
+		select {
+		case <-ctx.Done():
+			return
+		case <-t.C:
+			run()
+		}
+	}
+}
+
+func (s *Server) acquireLease(ctx context.Context, name string, ttl time.Duration) (bool, error) {
+	now := s.now().Unix()
+	if _, err := s.db.ExecContext(ctx, `INSERT INTO leases (name, holder, expires_at) VALUES (?,'',0) ON CONFLICT DO NOTHING`, name); err != nil {
+		return false, err
+	}
+	res, err := s.db.ExecContext(ctx, `UPDATE leases SET holder=?, expires_at=? WHERE name=? AND expires_at<=?`,
+		s.holder, now+int64(ttl/time.Second), name, now)
+	if err != nil {
+		return false, err
+	}
+	n, err := res.RowsAffected()
+	return n > 0, err
+}
+
+// releaseLeases lets a restarted server pick its jobs up straight away, for example to load a feed
+// added to the config file. After a crash, they wait for the lease to expire instead.
+func (s *Server) releaseLeases() {
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
+	if _, err := s.db.ExecContext(ctx, `UPDATE leases SET expires_at=0 WHERE holder=?`, s.holder); err != nil {
+		slog.Warn("could not release job leases", "err", err)
+	}
+}
+
+// Main runs the pratique command: the server by default, or one of its subcommands.
+func Main() {
+	var err error
+	args := os.Args[1:]
+	configPath := ""
+	if len(args) >= 2 && args[0] == "--config" {
+		configPath, args = args[1], args[2:]
+	}
+	cmd := "serve"
+	if len(args) > 0 {
+		cmd = args[0]
+		args = args[1:]
+	}
+	switch cmd {
+	case "serve":
+		err = run(configPath)
+	case "lockcheck":
+		err = runLockcheck(args)
+	case "inventory":
+		err = runInventory(args)
+	case "report":
+		err = runReport(configPath, args)
+	case "build":
+		err = runBuild(args)
+	case "backup":
+		err = runBackup(args)
+	case "healthcheck":
+		err = runHealthcheck(configPath)
+	case "gc":
+		err = runGC(configPath)
+	case "audit-keygen":
+		err = runAuditKeygen()
+	case "verify-log":
+		_, err = loadConfigFile(configPath)
+		if err == nil {
+			err = runVerifyLog(args)
+		}
+	case "config":
+		if configPath != "" {
+			if _, err = loadConfigFile(configPath); err != nil {
+				break
+			}
+		}
+		err = runConfig(args)
+	default:
+		fmt.Fprintln(os.Stderr, "usage: pratique [--config FILE] [serve | config check FILE | config export | lockcheck --registry URL [path...] | inventory --registry URL --project NAME [path...] | report [--days N] | build record --registry URL [path...] | backup DIR | gc | audit-keygen | verify-log | healthcheck]")
+		os.Exit(2)
+	}
+	if err != nil {
+		slog.Error("pratique "+cmd+" failed", "err", err)
+		os.Exit(1)
+	}
+}
+
+func run(configPath string) error {
+	managed, err := loadConfigFile(configPath)
+	if err != nil {
+		return err
+	}
+	cfg, err := configFromEnv()
+	if err != nil {
+		return err
+	}
+	cfg.Managed = managed
+	if cfg.AdminToken == "" && cfg.OIDCIssuer == "" {
+		b := make([]byte, 24)
+		if _, err := rand.Read(b); err != nil {
+			return err
+		}
+		cfg.AdminToken = hex.EncodeToString(b)
+		fmt.Fprintf(os.Stderr, "\nGenerated admin token for this run (set PRATIQUE_ADMIN_TOKEN to keep one):\n  %s\n\n", cfg.AdminToken)
+	}
+	s, err := newServer(cfg)
+	if err != nil {
+		return err
+	}
+	// Rotating the admin token takes a restart, and that has to end what the old token signed in.
+	if _, err := s.db.ExecContext(context.Background(), `DELETE FROM sessions WHERE email=?`, adminActor); err != nil {
+		slog.Warn("could not end admin token sessions", "err", err)
+	}
+	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
+	defer stop()
+	s.recordConfigLoad(ctx)
+	go s.runJob(ctx, "feed", feedEvery, s.syncFeed)
+	go s.runJob(ctx, "custom-feeds", customFeedEvery, s.syncCustomFeeds)
+	go s.runJob(ctx, "recheck", recheckEvery, s.recheck)
+	s.refreshBlocked(ctx) // so the first person to open the list doesn't wait for it
+	go s.runJob(ctx, "exception-reminders", time.Hour, s.remindExpiringExceptions)
+	go s.runJob(ctx, "storage-cleanup", cleanupEvery, s.cleanupJob)
+	if cfg.Firewall {
+		go s.sweepFirewallFiles(ctx)
+	}
+	go s.runJob(ctx, "manifest-checks", manifestEvery, s.runManifestChecks)
+	go s.runJob(ctx, "provenance-checks", provenanceEvery, s.runProvenanceChecks)
+	go s.runJob(ctx, "daily", 24*time.Hour, func(ctx context.Context) error {
+		_, err := s.gc(ctx)
+		return errors.Join(err, s.publishAnchor(ctx))
+	})
+
+	srv := &http.Server{
+		Addr:              cfg.Listen,
+		Handler:           s.routes(),
+		ReadHeaderTimeout: 10 * time.Second,
+		IdleTimeout:       2 * time.Minute,
+	}
+	stopped := make(chan struct{})
+	go func() {
+		defer close(stopped)
+		<-ctx.Done()
+		shutdown, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+		defer cancel()
+		if err := srv.Shutdown(shutdown); err != nil {
+			slog.Warn("shutdown cut off requests still in progress", "err", err)
+		}
+		s.releaseLeases()
+	}()
+	slog.Info("pratique listening", "url", cfg.PublicURL, "quarantine", cfg.Quarantine.String(), "sso", cfg.OIDCIssuer != "")
+	if cfg.TLSCert != "" {
+		srv.TLSConfig, err = tlsConfig(cfg.TLSCert, cfg.TLSKey)
+		if err != nil {
+			return err
+		}
+		err = srv.ListenAndServeTLS("", "")
+	} else {
+		err = srv.ListenAndServe()
+	}
+	if !errors.Is(err, http.ErrServerClosed) {
+		return err
+	}
+	// ListenAndServe returns as soon as shutdown begins, so wait for it to finish, or downloads in
+	// progress get cut off and job leases stay held.
+	<-stopped
+	return nil
+}
