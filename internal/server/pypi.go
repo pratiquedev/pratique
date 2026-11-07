@@ -102,6 +102,11 @@ func (s *Server) handlePyPI(w http.ResponseWriter, r *http.Request) {
 		s.pypiProject(w, r, strings.TrimSuffix(sub, "/"))
 		return
 	}
+	// Held files are listed under blocked/, so the address pip and uv print in their error says what
+	// happened. It's served the same way, so a file cleared since the listing still downloads.
+	if sub, ok := strings.CutPrefix(rest, "blocked/"); ok {
+		rest = "files/" + sub
+	}
 	if sub, ok := strings.CutPrefix(rest, "files/"); ok {
 		if name, file, ok := strings.Cut(sub, "/"); ok {
 			s.pypiFileGet(w, r, name, file)
@@ -200,6 +205,7 @@ func (s *Server) pypiProject(w http.ResponseWriter, r *http.Request, rawName str
 	kept := []pypiFile{}
 	versions := map[string]bool{}
 	withheld := 0
+	var held []pypiFile
 	published := map[string]time.Time{}
 	var newest string
 	var newestAt time.Time
@@ -222,6 +228,15 @@ func (s *Server) pypiProject(w http.ResponseWriter, r *http.Request, rawName str
 			withheld++
 			if newest == "" || f.uploaded().After(newestAt) {
 				newest, newestAt, newestVerdict = ver, f.uploaded(), v
+			}
+			// Listed as yanked rather than left out, so pip and uv explain an exact pin instead of saying
+			// the version doesn't exist. Neither installs a yanked file unless it's pinned exactly, and the
+			// download is refused anyway. Without metadata links, they fetch the file and see that refusal.
+			if f.Hashes["sha256"] != "" {
+				f.URL = s.cfg.PublicURL + "/pypi/blocked/" + name + "/" + url.PathEscape(f.Filename)
+				f.Yanked, f.CoreMetadata, f.DistInfo = s.listingNote(v, "pypi", name, ver), nil, nil
+				held = append(held, f)
+				versions[ver] = true
 			}
 			continue
 		}
@@ -246,6 +261,7 @@ func (s *Server) pypiProject(w http.ResponseWriter, r *http.Request, rawName str
 		return
 	}
 
+	kept = append(kept, held...)
 	vers := []string{}
 	for _, v := range doc.Versions {
 		if versions[strings.ToLower(v)] {

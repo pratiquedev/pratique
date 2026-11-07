@@ -434,3 +434,9 @@ func (s *Server) recheckPackage(ctx context.Context, eco, name string) error {
 	return s.flagProjects(ctx, eco, name, mal)
 
 }
+
+// listingNote is what a client shows next to a version it can't download: npm as a deprecation and pip
+// or uv as a yank reason, when a developer asks for that version.
+func (s *Server) listingNote(v policy.Verdict, eco, name, version string) string {
+	return "Pratique: " + v.Status() + ", " + v.Reason + "." + refusalAdvice(v.Rule) + " " + s.exceptionHint(eco, name, version)
+}

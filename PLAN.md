@@ -11,8 +11,9 @@ public registries to developers and CI, and it decides what gets in.
 
 1. **Fail closed.** Missing publish time, missing hash, unavailable threat data or an unknown
    file all mean no package is served.
-2. **Enforce twice.** Metadata hides blocked versions so resolvers pick a safe one. The download
-   path checks again, which catches lockfiles and direct URLs.
+2. **Enforce twice.** Listings steer resolvers to a safe version: npm marks a blocked version deprecated
+   and Python lists it as yanked, each with the reason, so a developer who pins one learns why. Composer
+   and Go leave it out. The download path checks again, which catches lockfiles and direct URLs.
 3. **Never trust upstream content.** Pratique computes hashes itself and pins what it saw first. It
    never runs a package. It reads inside archives only in memory, under hard limits, and treats every
    name and size in them as untrusted.

@@ -688,8 +688,8 @@ CI reports these records, so they're only as true as CI. To prove where a releas
 and that no client ever downloaded. A version a client downloaded isn't counted as stopped. It shows under
 **Reached clients** instead, as an incident.
 
-- **Requested or hidden.** A client either requested the file, or was only shown a listing without that version.
-  A listing records only its newest hidden version, so the page can undercount.
+- **Requested or listed.** A client either requested the file, or was shown a listing that marked that version
+  as not installable. A listing records only its newest such version, so the page can undercount.
 - **Margin.** How long before OSV published its report that Pratique first blocked the release. It uses OSV's
   date, not when Pratique learned of the report, and is blank if the report came first.
 - **Quarantine chart.** Whether each release would still have been held when its report came out. A release

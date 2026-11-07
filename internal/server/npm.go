@@ -302,6 +302,14 @@ func (s *Server) npmMetadata(w http.ResponseWriter, r *http.Request, name string
 			if newestBlocked == "" || pub.After(newestBlockedAt) {
 				newestBlocked, newestBlockedAt, newestVerdict = ver, pub, v
 			}
+			// Listed as deprecated rather than left out, so a client that asks for it says why instead of
+			// "no matching version". npm picks a deprecated version only when nothing else fits, and the
+			// download is refused anyway.
+			if out, err := s.rewriteVersion(doc, ver, raw, name, abbreviated); err == nil {
+				if out, err = deprecate(out, s.listingNote(v, "npm", name, ver)); err == nil {
+					kept[ver] = out
+				}
+			}
 			continue
 		}
 		out, err := s.rewriteVersion(doc, ver, raw, name, abbreviated)
@@ -324,13 +332,17 @@ func (s *Server) npmMetadata(w http.ResponseWriter, r *http.Request, name string
 			Detail: fmt.Sprintf("%d of %s withheld from metadata. Newest: %s", len(withheld), plural(len(doc.versions), "version"), newestVerdict.Reason),
 		})
 	}
-	if len(kept) == 0 && len(withheld) > 0 {
+	if len(allowed) == 0 && len(withheld) > 0 {
 		// The JSON "error" field is what npm prints to the developer.
 		writeJSON(w, http.StatusForbidden, map[string]string{"error": fmt.Sprintf("pratique: no version of %s is cleared. %s. %s", name, newestVerdict.Reason, s.exceptionHint("npm", name, ""))})
 		return
 	}
 
-	tags := repointTags(doc.tags, kept, allowed)
+	cleared := make(map[string]json.RawMessage, len(allowed))
+	for _, v := range allowed {
+		cleared[v] = kept[v]
+	}
+	tags := repointTags(doc.tags, cleared, allowed)
 	times := map[string]string{}
 	for k, t := range doc.times {
 		_, keep := kept[k]
@@ -523,4 +535,18 @@ func (s *Server) npmTarball(w http.ResponseWriter, r *http.Request, name, file s
 		return
 	}
 	http.Error(w, "pratique: "+name+" has no published file named "+file, http.StatusNotFound)
+}
+
+// deprecate marks an npm version deprecated with a message, which npm shows when it's chosen.
+func deprecate(raw json.RawMessage, msg string) (json.RawMessage, error) {
+	var v map[string]json.RawMessage
+	if err := json.Unmarshal(raw, &v); err != nil {
+		return nil, err
+	}
+	b, err := json.Marshal(msg)
+	if err != nil {
+		return nil, err
+	}
+	v["deprecated"] = b
+	return json.Marshal(v)
 }

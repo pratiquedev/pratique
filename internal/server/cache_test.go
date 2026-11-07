@@ -144,8 +144,7 @@ func TestNPMCacheKeepsPolicyLive(t *testing.T) {
 	w.bigNPM("hefty")
 	has := func(version string) bool {
 		t.Helper()
-		_, ok := w.packument("hefty")["versions"].(map[string]any)[version]
-		return ok
+		return w.offered("hefty", version)
 	}
 	if !has("1.1.0") || has("2.0.0") {
 		t.Fatal("quarantine should hold only the newest version")
@@ -202,7 +201,7 @@ func TestNPMCacheKeepsMovedDatesPrivate(t *testing.T) {
 	w.docs["/shifty"] = string(b)
 
 	for range 2 { // the second time, the document comes from the cache
-		if _, ok := w.packument("shifty")["versions"].(map[string]any)["1.5.0"]; ok {
+		if w.offered("shifty", "1.5.0") {
 			t.Fatal("a backdated release must still be held")
 		}
 	}
@@ -398,7 +397,7 @@ func TestLongMetadataCacheDoesNotWeakenPolicy(t *testing.T) {
 	w.form(admin, "/settings/metadata-cache", url.Values{"value": {"24"}, "unit": {"hours"}})
 
 	w.form(admin, "/overrides", url.Values{"eco": {"npm"}, "name": {"slow"}, "version": {"1.1.0"}, "action": {"block"}, "reason": {"no"}})
-	if _, ok := w.packument("slow")["versions"].(map[string]any)["1.1.0"]; ok {
+	if w.offered("slow", "1.1.0") {
 		t.Fatal("a block must apply during a long cache")
 	}
 

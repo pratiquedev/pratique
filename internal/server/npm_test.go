@@ -15,8 +15,10 @@ func TestNPMQuarantineRepointsLatestAndHardStops(t *testing.T) {
 		t.Fatalf("latest = %v, want 1.1.0", got)
 	}
 	vs := doc["versions"].(map[string]any)
-	if _, ok := vs["2.0.0"]; ok {
-		t.Fatal("held version leaked into metadata")
+	// A held version is listed but marked, so npm explains it rather than saying it doesn't exist.
+	held, _ := vs["2.0.0"].(map[string]any)
+	if d, _ := held["deprecated"].(string); !strings.Contains(d, "Pratique: held, in quarantine until") || !strings.Contains(d, "/packages/npm/demo?version=2.0.0#why") {
+		t.Fatalf("held version should be marked: %v", held["deprecated"])
 	}
 	v := vs["1.1.0"].(map[string]any)
 	if _, ok := v["readme"]; ok {

@@ -3,6 +3,7 @@ package server
 import (
 	"encoding/json"
 	"fmt"
+	"net/http"
 	"strings"
 	"testing"
 )
@@ -29,6 +30,21 @@ func TestPyPI(t *testing.T) {
 	}
 	var doc pypiDoc
 	json.Unmarshal([]byte(body), &doc)
+	var installable []pypiFile
+	for _, f := range doc.Files {
+		if r, yanked := yankedReason(f.Yanked); yanked {
+			// Held files are listed as yanked with the reason, and without metadata links.
+			if !strings.Contains(r, "Pratique: held") || f.CoreMetadata != nil || f.DistInfo != nil || !strings.Contains(f.URL, "/pypi/blocked/my-pkg/") {
+				t.Fatalf("held file should be yanked with a reason: %+v", f)
+			}
+			continue
+		}
+		installable = append(installable, f)
+	}
+	doc.Files = installable
+	if code, body := w.get("/pypi/blocked/my-pkg/my_pkg-2.0.0-py3-none-any.whl"); code != http.StatusForbidden || !strings.Contains(body, "?version=2.0.0#why") {
+		t.Fatalf("a blocked address is refused with the reason: %d %s", code, body)
+	}
 	if len(doc.Files) != 1 || doc.Files[0].Filename != "my_pkg-1.0.0-py3-none-any.whl" {
 		t.Fatalf("a held file leaked, including the wheel added late to an old release: %+v", doc.Files)
 	}

@@ -22,8 +22,9 @@ flowchart LR
     dev -.->|"blocked at your<br/>network edge"| reg
 ```
 
-Each download goes through the same checks, and a listing hides any version a client couldn't download, so
-installs get the newest cleared version automatically.
+Each download goes through the same checks. Listings mark any version a client can't download, as deprecated
+for npm and yanked for Python, so installs pick the newest cleared version, and a developer who asks for a
+held one is told why. Composer and Go listings leave it out.
 
 ```mermaid
 flowchart TD

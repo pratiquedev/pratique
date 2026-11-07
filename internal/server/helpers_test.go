@@ -51,8 +51,14 @@ const vulnFixedIn101 = `{"vulns":[{"id":"GHSA-fix","summary":"Bad thing","databa
 func (w *world) offered(name, version string) bool {
 	w.t.Helper()
 	versions, _ := w.packument(name)["versions"].(map[string]any)
-	_, ok := versions[version]
-	return ok
+	v, ok := versions[version].(map[string]any)
+	return ok && !heldInListing(v)
+}
+
+// heldInListing says whether a listed npm version is one Pratique marks as not installable.
+func heldInListing(v map[string]any) bool {
+	d, _ := v["deprecated"].(string)
+	return strings.HasPrefix(d, "Pratique: ")
 }
 
 func fixWorld(t *testing.T, name string, used bool) *world {
@@ -125,6 +131,11 @@ func (w *world) offeredTo(token, name string) map[string]any {
 	}
 	if err := json.Unmarshal([]byte(body), &doc); err != nil {
 		w.t.Fatal(err)
+	}
+	for k, v := range doc.Versions {
+		if m, ok := v.(map[string]any); ok && heldInListing(m) {
+			delete(doc.Versions, k)
+		}
 	}
 	return doc.Versions
 }
