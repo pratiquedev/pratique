@@ -1,5 +1,12 @@
 # Running Pratique
 
+- **Get started:** [Deploy](#deploy), [Configuration as code](#configuration-as-code), [Run more than one instance](#run-more-than-one-instance), [Firewall mode](#firewall-mode), [Back up and restore](#back-up-and-restore)
+- **Sign-in and people:** [Single sign-on](#single-sign-on), [SAML, LDAP and SCIM](#saml-ldap-and-scim), [Roles](#roles), [Teams](#teams)
+- **Policy:** [Quarantine](#quarantine), [Metadata cache](#metadata-cache), [Risk rules](#risk-rules), [Threat feeds](#threat-feeds), [Keep exceptions honest](#keep-exceptions-honest), [Blocked and allowed](#blocked-and-allowed), [Preview a change](#preview-a-change), [Compare releases](#compare-releases), [AI triage](#ai-triage)
+- **Registries and clients:** [Block direct access](#block-direct-access), [Composer](#composer), [Go](#go), [Publish private packages](#publish-private-packages), [Check lockfiles in CI](#check-lockfiles-in-ci)
+- **Visibility:** [Know who downloaded what](#know-who-downloaded-what), [Know who has a package](#know-who-has-a-package), [Build records](#build-records), [Threats stopped](#threats-stopped), [Compliance reports](#compliance-reports), [Audit log](#audit-log), [Alerts](#alerts), [Health and metrics](#health-and-metrics)
+- **Upkeep:** [Clean up storage](#clean-up-storage)
+
 ## Deploy
 
 ```sh
@@ -192,6 +199,17 @@ Rules and exceptions show what's in force now. Counts and incidents cover the ch
 log behind it hasn't been changed, run `pratique verify-log` and compare the head.
 
 ## Run more than one instance
+
+```mermaid
+flowchart LR
+    c["Clients"] --> lb["Load balancer"]
+    lb --> r1["Replica"]
+    lb --> r2["Replica"]
+    r1 --> db[("Postgres")]
+    r2 --> db
+    r1 --> s3[("S3 bucket<br/>package files")]
+    r2 --> s3
+```
 
 SQLite and local disk suit one instance. To run several, every replica needs the same database and
 storage:
@@ -583,6 +601,18 @@ Composer differs from npm and Python in ways worth knowing:
 
 ## Know who has a package
 
+When a package is reported after people have already installed it, Pratique works out who's affected:
+
+```mermaid
+flowchart LR
+    f["A threat feed reports<br/>a version as malware"] --> b["Further downloads<br/>are refused"]
+    f --> i["An incident opens"]
+    i --> w["Who downloaded it"]
+    i --> p["Projects that<br/>list it in a lockfile"]
+    i --> u["Builds that used it"]
+    i --> a["Alert to your webhook"]
+```
+
 **Projects** lists what each project's lockfiles say it uses, including anything installed before
 Pratique saw it. Add this to CI, with `PRATIQUE_TOKEN` set to an access token:
 
@@ -722,6 +752,26 @@ runs, but new malware reports take longer to arrive.
 
 ## Firewall mode
 
+```mermaid
+sequenceDiagram
+    participant C as Client
+    participant P as Pratique
+    participant R as Registry
+    C->>P: Ask for a file
+    P->>P: Run the policy checks
+    alt Refused or held
+        P-->>C: Refused, and nothing is downloaded
+    else Cleared
+        P->>R: Download
+        R-->>P: File
+        P->>P: Verify the hash and record it
+        P-->>C: Deliver
+        Note over P: Installs in the next 15 minutes share this copy
+        P->>P: Delete the file, keep the record
+        Note over C,R: Later requests run the same checks, and the file has to match the recorded hash
+    end
+```
+
 By default Pratique stores every file it delivers, like an artifact repository. In firewall mode it makes the same
 decisions but keeps no package files, so there's less to own, back up and protect:
 
@@ -751,6 +801,15 @@ are stored again as they're next requested. Storage cleanup's page goes away, th
 still forgets old build records.
 
 ## Clean up storage
+
+```mermaid
+stateDiagram-v2
+    [*] --> Stored: First download, hash recorded
+    Stored --> Removed: Cleanup policy applies
+    Removed --> Stored: Requested, cleared, and the hash matches
+    Removed --> Refused: Requested, and it came back different
+    Refused --> [*]: An incident opens
+```
 
 The server removes unreferenced package files daily, and temp files left by rejected uploads and interrupted
 requests. To run it by hand, use `pratique gc`.

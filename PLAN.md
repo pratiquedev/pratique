@@ -89,13 +89,19 @@ browser ─────────▶ UI ───overrides───┘◀─�
 - [x] Provenance-dropped signal for npm and Python
 - [x] OSV change feed, so a new report reaches cached packages within minutes
 - [x] Verify with the real Composer client
-- [ ] Cryptographic provenance verification (Sigstore), beyond checking that provenance is present
+- [x] Cryptographic provenance verification (Sigstore), beyond checking that provenance is present
 
 ### M4: Production hardening (current)
 - [x] Postgres and S3 backends, verified by running the whole test suite on real servers
 - [x] Tamper-evident audit log: a signed hash chain, with anchors published outside the server
 - [x] Horizontal scaling: shared sessions and tokens, with leases for background jobs
 - [x] Storage cleanup for unreferenced files
+- [x] Storage cleanup policies, with a preview, and removed files checked when they come back
+- [x] HTTPS served directly, with certificate renewals picked up without a restart
+- [x] Firewall mode, which keeps no package files
+- [x] Go module proxy, checked against Go's public checksum database
+- [x] SAML, LDAP and SCIM
+- [x] Build records
 - [x] Automated security review, with its findings fixed
 - [ ] Independent security review by a human or firm
 - [ ] Verify against AWS S3 and IAM roles (tested so far on MinIO with static keys)
@@ -161,30 +167,24 @@ Both read the same lockfiles today, and project reports overwrite each other acr
   published outside the server can prove that, so up to a day of events since the last one can go
   unnoticed.
 - npm signals read the registry's metadata, not the package.json inside the tarball, and a forged
-  publish can make those differ. Inspection reads the tarball and flags risky install commands, and
-  the release diff shows the real file, but a plain install script hidden this way raises no signal.
+  publish can make those differ. The manifest check compares the two and opens an incident, but it runs in
+  the background after the first download, so it can't stop that download.
 - Backdating is only detected against the last listing Pratique read, so a package nobody has asked
   about for longer than its quarantine has less protection on that first read.
-- The cache only grows. Unreferenced files are cleaned up, but there's no eviction by age yet.
 - Login throttling is per instance, so its limit multiplies with the number of replicas.
 - Composer has weaker integrity than npm and Python. Packagist publishes no file hashes, so the
   first download is trusted over TLS and pinned from then on.
+  In firewall mode only the commit is checked, because there's no stored copy to compare bytes with.
+- If a file is deleted upstream after storage cleanup or firewall mode removed it here, it's gone.
+- In firewall mode, the manifest check only sees files on the replica that runs it, so use one replica.
 - The first time Pratique sees a Composer package, it has to accept upstream dates, so a backdated
   release can pass quarantine on that first sight. Later releases are timed from when they appear.
-- Provenance signals notice when provenance disappears, and don't verify its signature yet.
 - History-based signals only cover the last 90 days, and only npm exposes publisher names.
 - Python license checks use the newest release's license for every version.
-- Metadata is parsed on each request, about 0.5 seconds for the largest packages (Next.js). Cache
-  the filtered result if that becomes a bottleneck.
 - Malware matching relies on OSV wording for older records, and version ranges compare only the
   numeric release. Anything ambiguous, such as a prerelease at a range boundary, gets blocked.
 - An AI assessment can be wrong or manipulated. The tool set limits the damage to a misleading opinion
   or a temporary hold, but people still have to read assessments critically.
-- Inspection is a set of heuristics, not a verdict. It reads one file per release (a universal wheel
-  or the source archive), so a malicious platform-specific wheel isn't examined, and neither are
-  prereleases unless someone asks. A clean result doesn't mean a package is safe.
-- Inspection happens in the background. With a very short quarantine, a client can get a release
-  before it's been inspected.
 - OSV only knows about reported malware, so an attack that outlasts the quarantine gets through.
 - A proxy protects only those who can't bypass it, so egress blocking is required for real
   enforcement. See [docs/OPERATIONS.md](docs/OPERATIONS.md).
@@ -196,4 +196,4 @@ Both read the same lockfiles today, and project reports overwrite each other acr
   stored.
 - GitHub Actions, IDE extensions and container images are not covered.
 - Python versions are matched from filenames with light normalization, so an unusual PEP 440
-  spelling could miss an OSV entry until M3.
+  spelling could miss an OSV entry.

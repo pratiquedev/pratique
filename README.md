@@ -2,45 +2,116 @@
   <img src="docs/banner.png" alt="Pratique: npm and PyPI packages reach a checkpoint. Most are cleared through to developers and CI with pinned hashes, some are held in quarantine, and one typosquatted package is refused as known malware.">
 </p>
 
-Pratique is a self-hosted package proxy for npm, Python, Composer and Go teams. It holds new releases in
-quarantine, refuses known malware, pins file hashes and records who pulled what. It's one Go binary
-with a web UI, and needs no external services to get started.
+Pratique is a self-hosted package firewall for npm, Python, Composer and Go. It holds new releases in
+quarantine, refuses known malware, verifies file hashes and records who pulled what. It's one Go binary with a
+web UI, and needs no external services to get started.
+
+## How it works
+
+Developers and CI install through Pratique instead of the public registries. Blocking direct access at your
+network edge means they can't go around it.
+
+```mermaid
+flowchart LR
+    dev["Developers"] --> P
+    ci["CI and builds"] --> P
+    P{{"Pratique<br/>decides on every<br/>listing and download"}} --> reg["npm, PyPI,<br/>Packagist, Go proxy"]
+    feeds["OSV and your<br/>threat feeds"] --> P
+    idp["Your identity<br/>provider"] -.-> P
+    P --> rec["Audit log,<br/>incidents, alerts"]
+    dev -.->|"blocked at your<br/>network edge"| reg
+```
+
+Each download goes through the same checks, and a listing hides any version a client couldn't download, so
+installs get the newest cleared version automatically.
+
+```mermaid
+flowchart TD
+    A["A client asks for a file"] --> B["Blocked by<br/>a person?"]
+    B -->|Yes| R["Refused"]
+    B -->|No| C["This version allowed<br/>by a person?"]
+    C -->|Yes| V["Hash matches<br/>what was published<br/>and first seen?"]
+    C -->|No| D["Reported as malware,<br/>or changed upstream?"]
+    D -->|Yes| R
+    D -->|No| E["Whole package allowed<br/>by a person?"]
+    E -->|Yes| V
+    E -->|No| F["Version or publish<br/>date unknown, or a<br/>blocking rule applies?"]
+    F -->|Yes| R
+    F -->|No| G["Still in<br/>quarantine?"]
+    G -->|No| V
+    G -->|Yes| H["The fix for a vulnerability<br/>you're exposed to,<br/>with no takeover signs?"]
+    H -->|Yes| V
+    H -->|No| Q["Held until the<br/>quarantine ends"]
+    V -->|Yes| OK["Delivered and logged"]
+    V -->|No| I["Refused, and<br/>an incident opens"]
+
+    classDef ok fill:#b7e4c7,stroke:#2d6a4f,color:#10231a
+    classDef held fill:#ffe29a,stroke:#b58900,color:#2b2100
+    classDef no fill:#f5b7b1,stroke:#a93226,color:#2b0d0a
+    class OK ok
+    class Q held
+    class R,I no
+```
+
+## Two ways to run it
+
+| | Artifactory mode (default) | Firewall mode (`mode: firewall`) |
+|---|---|---|
+| **Good for** | Teams that also want a package cache and private registry | Security teams who want the control without owning a repository |
+| **Malware, quarantine, rules, audit log** | Yes | Yes |
+| **Package files** | Stored | Deleted within about 20 minutes |
+| **Registry down or package deleted** | Stored files still install | Installs fail |
+| **Traffic to the registries** | Once per file | Again after each short window |
+| **Private packages** | Hosted | Not hosted. Reserved names still never go upstream |
+| **Composer archives with no published hash** | Pinned by commit and by bytes | Pinned by commit only |
+
+See [Firewall mode](docs/OPERATIONS.md#firewall-mode) for the details.
+
+## What you get
+
+**Stop bad packages**
 
 - **Quarantine:** new releases wait 7 days by default. Set the window per registry or per package.
-  Installs get the newest cleared version automatically.
-- **Malware blocking:** versions reported in OSV are refused. A change feed reaches cached packages
-  within minutes, and an incident lists who pulled a package reported later.
-- **Risk rules:** warn on or block CVEs, install scripts, Composer plugins, licenses, typosquats, new
-  publishers, dropped provenance, sudden releases after silence, and deprecated or unmaintained packages.
+- **Malware blocking:** versions reported in OSV are refused, and a change feed reaches cached packages within minutes.
+- **Your own threat feeds:** add your own blocklist or a vendor's OSV feed alongside OSV.
+- **Risk rules:** warn on or block CVEs, install scripts, Composer plugins, licenses, typosquats, new publishers,
+  dropped provenance, sudden releases after silence, and deprecated or unmaintained packages.
 - **Fast-track security fixes:** a release named as the fix for a vulnerability you're exposed to can skip
   quarantine, unless it looks like an account takeover.
-- **Enterprise sign-in:** OIDC, SAML and LDAP, with SCIM to end someone's access as soon as they leave.
-- **Teams:** give a group of tokens its own quarantine and rules, such as strict for production CI.
-- **Real provenance checks:** verifies each release's signed build record with Sigstore, and can hold a
-  package to one repository, so a stolen publish token isn't enough.
-- **Compliance reports:** the policy in force and what it did, to print or export for an audit.
-- **Hard stop at download:** lockfiles and direct URLs are checked too, not just metadata.
-- **Release diff:** see exactly what changed between two versions before you allow one.
-- **Policy preview:** see what a rule would have done to your last 30 days of downloads before you
-  turn it on.
+- **Provenance checks:** verifies each release's signed build record with Sigstore, and can hold a package to one
+  repository, so a stolen publish token isn't enough.
+- **Hard stop at download:** lockfiles and direct URLs are checked too, not just listings.
+- **Integrity:** each file's hash is verified and pinned the first time it's seen, so a file that later changes
+  upstream is refused. Go modules are also checked against Go's public checksum database.
+- **Dependency confusion:** reserved internal names are never looked up upstream.
+
+**See what's happening**
+
 - **Know who pulled what:** search every download by person, bot, package and version, and export it.
+- **Know who has what:** CI reports each project's lockfiles, so a malware report names every project affected,
+  even for what was installed before Pratique saw it.
 - **Build records:** which CI run made an artifact and what went into it, so a malware report names the builds.
-- **Firewall mode:** make the same decisions and keep no package files, for less to own and protect.
-- **Storage cleanup:** remove files that can be fetched again, with a preview first, and check they come back identical.
-- **Know who has what:** CI reports each project's lockfiles, so a malware report names every project
-  affected, even for what was installed before Pratique saw it.
-- **Bring your own threat feeds:** add your own blocklist or a vendor's OSV feed alongside OSV.
-- **AI triage:** connect Claude or another AI over MCP to look at what needs attention and record its opinion. It can never let a package in.
-  It can raise concern, but it can never let a package in.
-- **Configuration as code:** keep every setting in `pratique.yaml`, and check it in CI.
-- **Integrity:** Pratique verifies each file's hash and pins it the first time it sees it, so it
-  refuses a file that later changes upstream.
-- **Private packages:** publish internal packages under reserved names, which are never looked up
-  upstream. This stops dependency confusion.
-- **Team workflow:** single sign-on, roles, personal tokens, exception requests with expiry and alerts.
+- **Threats stopped:** the releases blocked in the last 90 days that were later reported as malware.
+- **Release diff:** see exactly what changed between two versions before you allow one.
+- **Policy preview:** see what a rule would have done to your last 30 days of downloads before you turn it on.
+- **Compliance reports:** the policy in force and what it did, to print or export for an audit.
 - **Tamper-evident audit log:** a signed hash chain you can check with `pratique verify-log`.
-- **Scales out:** run several replicas on Postgres and S3, with failover for background jobs.
+- **AI triage:** connect Claude or another AI over MCP to review what needs attention and record its opinion. It can
+  raise concern, but it can never let a package in.
+
+**Run it for a company**
+
+- **Sign-in:** OIDC, SAML and LDAP, with SCIM to end someone's access as soon as they leave.
+- **Teams:** give a group its own quarantine and rules, such as strict for production CI, with members taken from
+  your identity provider's groups.
+- **Team workflow:** roles, personal and bot tokens, and exception requests with owners, expiry and alerts.
+- **Configuration as code:** keep every setting in `pratique.yaml`, and check it in CI.
 - **CI check:** `pratique lockcheck` fails a build when a lockfile points anywhere but Pratique.
+- **HTTPS:** serve it directly, with certificate renewals picked up without a restart, or from your own proxy.
+- **Private packages:** publish internal packages under reserved names, in artifactory mode.
+- **Storage cleanup:** remove files that can be fetched again, with a preview first, and check they come back
+  identical.
+- **Scales out:** run several replicas on Postgres and S3, with failover for background jobs.
 
 See [PLAN.md](PLAN.md) for the roadmap and known limits.
 
@@ -57,9 +128,11 @@ pip, uv, Composer and Go. On a local address, clients can connect without a toke
 To manage settings as code, copy [`pratique.example.yaml`](pratique.example.yaml), then start with
 `./pratique --config pratique.yaml`. Anything set in the file is read-only in the UI.
 
-To deploy for a team, read [docs/OPERATIONS.md](docs/OPERATIONS.md). It covers Docker, single
-sign-on, scaling, the audit log, blocking direct registry access, CI checks, alerts, metrics and
-backups.
+To deploy for a team, read [docs/OPERATIONS.md](docs/OPERATIONS.md). It covers Docker, HTTPS, sign-in, teams,
+scaling, the audit log, blocking direct registry access, CI checks, alerts, metrics and backups.
+
+Before relying on it, block direct access to the public registries. A proxy only protects those who can't go
+around it.
 
 ## Settings
 
@@ -82,6 +155,12 @@ These environment variables override the same setting in `pratique.yaml`.
 | `PRATIQUE_OIDC_ALLOWED` | None | Emails or `@domains` that may sign in. Required with SSO |
 | `PRATIQUE_OIDC_TRUST_EMAIL` | `false` | For providers that omit `email_verified` |
 | `PRATIQUE_ADMINS` | None | Emails with the admin role |
+| `PRATIQUE_ADMIN_GROUPS` | None | Identity provider groups with the admin role |
+| `PRATIQUE_CLAIM_NEEDS_TEAM` | `false` | Stop someone with no team claiming a new project or build name |
+| `PRATIQUE_SAML_METADATA`, `PRATIQUE_SAML_ENTITY_ID` | None | Turns on SAML sign-in, from your provider's metadata |
+| `PRATIQUE_LDAP_URL`, `PRATIQUE_LDAP_BIND_DN`, `PRATIQUE_LDAP_BIND_PASSWORD`, `PRATIQUE_LDAP_USER_BASE`, `PRATIQUE_LDAP_USER_FILTER`, `PRATIQUE_LDAP_EMAIL_ATTR`, `PRATIQUE_LDAP_CA` | None | Turns on LDAP sign-in |
+| `PRATIQUE_SCIM_TOKEN` | None | Turns on SCIM provisioning |
+| `PRATIQUE_SCIM_REQUIRED` | `false` | Only people provisioned through SCIM may sign in |
 | `PRATIQUE_TRUST_PROXY` | `false` | Read client addresses from `X-Forwarded-For` |
 | `PRATIQUE_WEBHOOK_URL` | None | Alerts for incidents and exception requests |
 | `PRATIQUE_CONFIG` | None | Path to `pratique.yaml`, the same as `--config` |
@@ -95,13 +174,15 @@ These environment variables override the same setting in `pratique.yaml`.
 | `PRATIQUE_S3_PREFIX` | None | Key prefix inside the bucket |
 | `PRATIQUE_S3_ACCESS_KEY`, `PRATIQUE_S3_SECRET_KEY` | AWS credential chain | Static S3 credentials |
 | `PRATIQUE_S3_INSECURE` | `false` | Connect to S3 without TLS, for local testing only |
+| `PRATIQUE_NPM_UPSTREAM`, `PRATIQUE_PYPI_UPSTREAM`, `PRATIQUE_PYPI_FILES`, `PRATIQUE_PACKAGIST_URL`, `PRATIQUE_PACKAGIST_API`, `PRATIQUE_GO_UPSTREAM`, `PRATIQUE_GO_SUMDB` | The public services | Use an internal mirror instead |
+| `PRATIQUE_OSV_URL`, `PRATIQUE_OSV_FEED_URL` | OSV | Use a different OSV service |
 | `PRATIQUE_COMPOSER_DIST_HOSTS` | GitHub, GitLab, Bitbucket | Hosts Composer archives may come from |
 
 ## Tests
 
 ```sh
 go test ./...            # policy, protocols, auth and failure cases, against fake services
-scripts/e2e.sh           # real npm, pip, uv and twine against the live registries and OSV
+scripts/e2e.sh           # real npm, pip, uv and twine, fetching well-known packages from the live registries
 scripts/e2e-keycloak.sh  # OIDC and SAML sign-in through a real Keycloak on this machine. Needs Java 21
 scripts/e2e-cluster.sh   # two replicas from the Docker image on Postgres and MinIO, with real
                          # Composer and npm clients. Needs Docker
