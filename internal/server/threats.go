@@ -67,7 +67,7 @@ func firstReport(mal []malEntry, version string) (malEntry, bool) {
 	var best malEntry
 	found := false
 	for _, m := range mal {
-		if !m.matches(version) {
+		if !m.Matches(version) {
 			continue
 		}
 		t := m.reportedAt()

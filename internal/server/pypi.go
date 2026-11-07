@@ -200,7 +200,7 @@ func (s *Server) pypiProject(w http.ResponseWriter, r *http.Request, rawName str
 		return
 	}
 
-	facts := pypiFacts(doc, s.pypiLicense(ctx, name, pol.rules["license"].Param), s.now())
+	facts := pypiFacts(doc, s.pypiLicense(ctx, name, pol.Rules["license"].Param), s.now())
 	kept := []pypiFile{}
 	versions := map[string]bool{}
 	withheld := 0
@@ -215,7 +215,7 @@ func (s *Server) pypiProject(w http.ResponseWriter, r *http.Request, rawName str
 		}
 		ver := pypiVersion(f.Filename)
 		// Evaluated per file: a new wheel added to an old release gets its own quarantine.
-		v := pol.check(ver, f.uploaded(), facts[ver])
+		v := pol.Check(ver, f.uploaded(), facts[ver])
 		if ver != "" && f.uploaded().After(published[ver]) {
 			published[ver] = f.uploaded()
 		}
@@ -325,7 +325,7 @@ func (s *Server) pypiFileGet(w http.ResponseWriter, r *http.Request, rawName, fi
 		s.unavailable(w, err)
 		return
 	}
-	facts := pypiFacts(doc, s.pypiLicense(r.Context(), name, pol.rules["license"].Param), s.now())
+	facts := pypiFacts(doc, s.pypiLicense(r.Context(), name, pol.Rules["license"].Param), s.now())
 	for _, f := range doc.Files {
 		if f.Filename != dist {
 			continue

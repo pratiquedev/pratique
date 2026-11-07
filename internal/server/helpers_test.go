@@ -88,7 +88,7 @@ func (w *world) verdictFor(eco, name, version string) verdict {
 	if err != nil {
 		w.t.Fatal(err)
 	}
-	return pol.check(version, info.Published, info.Facts)
+	return pol.Check(version, info.Published, info.Facts)
 }
 
 func (w *world) report(token, project string, pkgs ...projectPackage) (int, inventoryResult) {

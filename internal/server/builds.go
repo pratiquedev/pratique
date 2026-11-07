@@ -202,7 +202,7 @@ func (s *Server) buildMalware(ctx context.Context, id int64) ([]malwareInUse, er
 			continue
 		}
 		for _, m := range mal {
-			if m.matches(p.Version) {
+			if m.Matches(p.Version) {
 				s.openIncident(ctx, "malware-in-project", p.Registry, p.Name, p.Version, m.ID+": a project or build uses this version")
 				out = append(out, malwareInUse{ecoYAML(p.Registry), p.Name, p.Version, m.ID})
 				break

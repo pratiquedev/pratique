@@ -196,7 +196,7 @@ func (s *Server) uiRequests(w http.ResponseWriter, r *http.Request) {
 			e.MalwareWarning = "Threat data is unavailable, so this version couldn't be checked for malware reports."
 		}
 		for _, m := range mal {
-			if m.matches(e.Version) {
+			if m.Matches(e.Version) {
 				e.MalwareWarning = "This version is reported as malware (" + m.ID + "). Approve only if you've confirmed the report is wrong."
 				break
 			}

@@ -67,12 +67,12 @@ func TestMalwareEntryFromRealShapes(t *testing.T) {
 				t.Fatalf("malware = %v", ok)
 			}
 			for _, ver := range c.yes {
-				if !e.matches(ver) {
+				if !e.Matches(ver) {
 					t.Errorf("%s should match", ver)
 				}
 			}
 			for _, ver := range c.no {
-				if e.matches(ver) {
+				if e.Matches(ver) {
 					t.Errorf("%s should not match", ver)
 				}
 			}

@@ -81,7 +81,7 @@ type malRange struct {
 	Introduced, Fixed, LastAffected string
 }
 
-func (m malEntry) matches(version string) bool {
+func (m malEntry) Matches(version string) bool {
 	if m.All {
 		return true
 	}
@@ -91,7 +91,7 @@ func (m malEntry) matches(version string) bool {
 		}
 	}
 	for _, r := range m.Ranges {
-		if r.contains(version) {
+		if r.Contains(version) {
 			return true
 		}
 	}
@@ -106,7 +106,7 @@ func trimV(v string) string {
 	return v
 }
 
-func (r malRange) contains(v string) bool {
+func (r malRange) Contains(v string) bool {
 	if cmp, ok := compareVersions(v, r.Introduced); !ok {
 		return true
 	} else if cmp < 0 {
@@ -185,16 +185,16 @@ type override struct {
 }
 
 type pkgPolicy struct {
-	s           *Server
-	quarantine  time.Duration
-	mal         []malEntry
-	vulns       []malEntry
-	rules       map[string]rule
-	typosquatOf string
-	overrides   map[string]override
-	inUse       map[string]bool   // versions already stored, which is what makes a fix urgent for you
-	manifest    map[string]string // versions whose file doesn't match the registry's listing
-	provenance  map[string]provenanceRow
+	Now         func() time.Time
+	Quarantine  time.Duration
+	Malware         []malEntry
+	Vulns       []malEntry
+	Rules       map[string]rule
+	TyposquatOf string
+	Overrides   map[string]override
+	InUse       map[string]bool   // versions already stored, which is what makes a fix urgent for you
+	Manifest    map[string]string // versions whose file doesn't match the registry's listing
+	Provenance  map[string]provenanceRow
 }
 
 // aiHold reports whether an override is a hold placed by an AI agent, and not a person's decision.
@@ -202,10 +202,10 @@ type pkgPolicy struct {
 // the queue, even if it's named as a fix.
 var takeoverSignals = map[string]bool{"new-publisher": true, "install-script-added": true, "provenance-dropped": true, "dormant-release": true, "remote-dependency": true, manifestMismatch: true, provenanceInvalid: true, provenanceRepo: true}
 
-// securityFix returns the vulnerability that makes this held release urgent, if there is one: a report
+// SecurityFix returns the vulnerability that makes this held release urgent, if there is one: a report
 // at the rule's severity names it as the fix, and you already use a version that report affects.
-func (p *pkgPolicy) securityFix(version string, signals []riskSignal) string {
-	r := p.rules[fastTrackRule]
+func (p *pkgPolicy) SecurityFix(version string, signals []riskSignal) string {
+	r := p.Rules[fastTrackRule]
 	if r.Mode != modeFastTrack || version == "" {
 		return ""
 	}
@@ -215,8 +215,8 @@ func (p *pkgPolicy) securityFix(version string, signals []riskSignal) string {
 		}
 	}
 	min := severityRank[r.Param]
-	for _, v := range p.vulns {
-		if severityRank[strings.ToLower(v.Severity)] < min || v.matches(version) {
+	for _, v := range p.Vulns {
+		if severityRank[strings.ToLower(v.Severity)] < min || v.Matches(version) {
 			continue
 		}
 		named := false
@@ -231,8 +231,8 @@ func (p *pkgPolicy) securityFix(version string, signals []riskSignal) string {
 		if !named {
 			continue
 		}
-		for used := range p.inUse {
-			if v.matches(used) {
+		for used := range p.InUse {
+			if v.Matches(used) {
 				return v.ID
 			}
 		}
@@ -240,7 +240,7 @@ func (p *pkgPolicy) securityFix(version string, signals []riskSignal) string {
 	return ""
 }
 
-func (o override) aiHold() bool {
+func (o override) AIHold() bool {
 	return strings.HasPrefix(o.Actor, botPrefix) && strings.HasPrefix(o.Reason, aiHoldPrefix)
 }
 
@@ -298,35 +298,35 @@ func (s *Server) policyFor(ctx context.Context, eco, name string) (*pkgPolicy, e
 		return nil, err
 	}
 	data.Malware = append(slices.Clip(data.Malware), custom...)
-	p := &pkgPolicy{s: s, quarantine: q, mal: data.Malware, vulns: data.Vulns, rules: rules, overrides: m}
+	p := &pkgPolicy{Now: s.now, Quarantine: q, Malware: data.Malware, Vulns: data.Vulns, Rules: rules, Overrides: m}
 	if rules["typosquat"].Mode != modeOff {
-		p.typosquatOf = typosquatTarget(eco, name)
+		p.TyposquatOf = typosquatTarget(eco, name)
 	}
 	if rules[manifestMismatch].Mode != modeOff {
-		if p.manifest, err = s.manifestProblems(ctx, eco, name); err != nil {
+		if p.Manifest, err = s.manifestProblems(ctx, eco, name); err != nil {
 			return nil, err
 		}
 	}
 	if rules[provenanceInvalid].Mode != modeOff || rules[provenanceRepo].Mode != modeOff {
-		if p.provenance, err = s.provenanceFor(ctx, eco, name); err != nil {
+		if p.Provenance, err = s.provenanceFor(ctx, eco, name); err != nil {
 			return nil, err
 		}
 	}
 	if rules[fastTrackRule].Mode == modeFastTrack && len(data.Vulns) > 0 {
-		if p.inUse, err = s.versionsInUse(ctx, eco, name); err != nil {
+		if p.InUse, err = s.versionsInUse(ctx, eco, name); err != nil {
 			return nil, err
 		}
 	}
 	return p, nil
 }
 
-// check applies the rule order documented in PLAN.md.
-func (p *pkgPolicy) check(version string, published time.Time, facts versionFacts) verdict {
-	signals := p.signalsFor(version, facts)
-	exact, hasExact := p.overrides[version]
-	wild, hasWild := p.overrides["*"]
+// Check applies the rule order documented in PLAN.md.
+func (p *pkgPolicy) Check(version string, published time.Time, facts versionFacts) verdict {
+	signals := p.SignalsFor(version, facts)
+	exact, hasExact := p.Overrides[version]
+	wild, hasWild := p.Overrides["*"]
 	// A person's whole-package allow outranks an AI hold, because an AI can't override a person.
-	if hasExact && exact.Action == "block" && !(exact.aiHold() && hasWild && wild.Action == "allow") {
+	if hasExact && exact.Action == "block" && !(exact.AIHold() && hasWild && wild.Action == "allow") {
 		return verdict{Rule: "override", Reason: "blocked by " + exact.Actor + ": " + exact.Reason}
 	}
 	if hasWild && wild.Action == "block" {
@@ -335,8 +335,8 @@ func (p *pkgPolicy) check(version string, published time.Time, facts versionFact
 	if hasExact && exact.Action == "allow" {
 		return verdict{OK: true, Rule: "override", Reason: "allowed by " + exact.Actor + ": " + exact.Reason, Signals: signals}
 	}
-	for _, m := range p.mal {
-		if m.matches(version) {
+	for _, m := range p.Malware {
+		if m.Matches(version) {
 			reason := "known malware (" + m.ID + ")"
 			if m.Summary != "" {
 				reason += ": " + m.Summary
@@ -357,12 +357,12 @@ func (p *pkgPolicy) check(version string, published time.Time, facts versionFact
 		return verdict{Rule: "no-publish-time", Reason: "the registry gives no publish time, so its age cannot be verified"}
 	}
 	for _, sig := range signals {
-		if p.rules[sig.Code].Mode == modeBlock {
+		if p.Rules[sig.Code].Mode == modeBlock {
 			return verdict{Rule: sig.Code, Reason: "blocked by the " + strings.ToLower(ruleLabel(sig.Code)) + " rule: " + sig.Detail, Signals: signals}
 		}
 	}
-	if until := published.Add(p.quarantine); p.s.now().Before(until) {
-		if id := p.securityFix(version, signals); id != "" {
+	if until := published.Add(p.Quarantine); p.Now().Before(until) {
+		if id := p.SecurityFix(version, signals); id != "" {
 			return verdict{OK: true, Rule: fastTrackRule, Reason: "fast-tracked out of quarantine as the fix for " + id, Signals: signals}
 		}
 		return verdict{Rule: "quarantine", Until: until, Reason: "in quarantine until " + until.UTC().Format("2006-01-02 15:04 UTC"), Signals: signals}
@@ -733,7 +733,7 @@ func (s *Server) flagProjects(ctx context.Context, eco, name string, mal []malEn
 	}
 	for _, v := range versions {
 		for _, m := range mal {
-			if m.matches(v) {
+			if m.Matches(v) {
 				s.openIncident(ctx, "malware-in-project", eco, name, v, m.ID+": a project or build uses this version")
 				break
 			}
@@ -774,7 +774,7 @@ func (s *Server) recheckPackage(ctx context.Context, eco, name string) error {
 	}
 	for _, v := range versions {
 		for _, m := range mal {
-			if m.matches(v) {
+			if m.Matches(v) {
 				s.openIncident(ctx, "malware-after-pull", eco, name, v, m.ID+": cached and possibly installed before this report appeared")
 				break
 			}

@@ -283,7 +283,7 @@ func parseConfigFile(path string) (*fileConfig, *managedSettings, error) {
 			}
 			return nil, nil, fmt.Errorf("rules: unknown rule %q. Known rules: %s", code, strings.Join(ruleCodes(), ", "))
 		}
-		if !def.validMode(r.Action) {
+		if !def.ValidMode(r.Action) {
 			return nil, nil, fmt.Errorf("rules.%s: action must be one of %s", code, strings.Join(def.ModeList(), ", "))
 		}
 		param := def.DefaultParam
@@ -299,7 +299,7 @@ func parseConfigFile(path string) (*fileConfig, *managedSettings, error) {
 			if r.Value != 0 {
 				param = strconv.Itoa(r.Value)
 			}
-			if problem := def.validParam(param); problem != "" {
+			if problem := def.ValidParam(param); problem != "" {
 				return nil, nil, fmt.Errorf("rules.%s: value must be a whole number from 1 to 120", code)
 			}
 		case code == "license":
@@ -336,7 +336,7 @@ func parseConfigFile(path string) (*fileConfig, *managedSettings, error) {
 			if !known {
 				return nil, nil, fmt.Errorf("teams[%d].rules: unknown rule %q", i, code)
 			}
-			if !def.validMode(r.Action) {
+			if !def.ValidMode(r.Action) {
 				return nil, nil, fmt.Errorf("teams[%d].rules.%s: action must be one of %s", i, code, strings.Join(def.ModeList(), ", "))
 			}
 			param := ""
@@ -349,7 +349,7 @@ func parseConfigFile(path string) (*fileConfig, *managedSettings, error) {
 				param = strings.Join(r.Deny, ",")
 			}
 			if param != "" {
-				if problem := def.validParam(param); problem != "" || def.ParamLabel == "" {
+				if problem := def.ValidParam(param); problem != "" || def.ParamLabel == "" {
 					return nil, nil, fmt.Errorf("teams[%d].rules.%s: that setting doesn't fit this rule", i, code)
 				}
 			}

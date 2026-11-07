@@ -401,7 +401,7 @@ func (s *Server) serveArtifact(w http.ResponseWriter, r *http.Request, a artifac
 		s.unavailable(w, err)
 		return
 	}
-	v := pol.check(a.Version, a.Published, a.Facts)
+	v := pol.Check(a.Version, a.Published, a.Facts)
 	if !v.OK {
 		e := base
 		e.Action, e.Rule, e.Detail = v.Status(), v.Rule, v.Reason

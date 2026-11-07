@@ -223,10 +223,10 @@ func (s *Server) releases(ctx context.Context, eco, name string) ([]release, err
 	}
 	out := make([]release, 0, len(versions))
 	for v, info := range versions {
-		vd := pol.check(v, info.Published, info.Facts)
+		vd := pol.Check(v, info.Published, info.Facts)
 		rel := release{Version: v, Published: info.Published, Verdict: vd, Status: vd.Status()}
 		if slices.ContainsFunc(vd.Signals, func(sig riskSignal) bool { return sig.Code == "cve" }) {
-			rel.Vulns = pol.vulnHits(v)
+			rel.Vulns = pol.VulnHits(v)
 		}
 		out = append(out, rel)
 	}

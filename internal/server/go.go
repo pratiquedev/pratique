@@ -408,7 +408,7 @@ func (s *Server) goFilter(r *http.Request, path string, versions map[string]vers
 	var newestAt, newestOffered time.Time
 	var newestVerdict verdict
 	for v, info := range versions {
-		vd := pol.check(v, info.Published, info.Facts)
+		vd := pol.Check(v, info.Published, info.Facts)
 		if vd.OK {
 			kept = append(kept, v)
 			if info.Published.After(newestOffered) {
@@ -485,7 +485,7 @@ func (s *Server) goInfoFile(w http.ResponseWriter, r *http.Request, path, raw st
 		s.unavailable(w, err)
 		return
 	}
-	if v := pol.check(version, info.Published, info.Facts); !v.OK {
+	if v := pol.Check(version, info.Published, info.Facts); !v.OK {
 		http.Error(w, fmt.Sprintf("pratique: %s %s@%s: %s. %s", v.Status(), path, version, v.Reason, s.exceptionHint("go", path)), http.StatusForbidden)
 		return
 	}
@@ -529,7 +529,7 @@ func (s *Server) goArtifact(ctx context.Context, path, version, suffix string) (
 	if err != nil {
 		return artifactReq{}, err
 	}
-	if !pol.check(version, info.Published, info.Facts).OK {
+	if !pol.Check(version, info.Published, info.Facts).OK {
 		a.Declared = "go-unverified"
 		return a, nil
 	}

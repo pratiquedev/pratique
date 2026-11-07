@@ -382,7 +382,7 @@ func (s *Server) composerMetadata(w http.ResponseWriter, r *http.Request, name s
 	var newestAt time.Time
 	var newestVerdict verdict
 	for _, v := range versions {
-		vd := pol.check(v.Version, v.Published, v.Facts)
+		vd := pol.Check(v.Version, v.Published, v.Facts)
 		if vd.OK && v.DistURL == "" {
 			vd = verdict{Rule: "no-dist", Reason: "this release has no downloadable archive, and installing from Git isn't allowed"}
 		}

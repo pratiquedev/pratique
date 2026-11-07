@@ -241,7 +241,7 @@ func (s *Server) uiSimulate(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		mode := q.Get("mode")
-		if !proposed.validMode(mode) {
+		if !proposed.ValidMode(mode) {
 			modes := proposed.ModeList()
 			mode = modes[len(modes)-1] // its strictest, or for fast-tracking, turned on
 		}
@@ -338,8 +338,8 @@ func (s *Server) runSimulation(ctx context.Context, pulls []*pulledVersion, code
 			continue
 		}
 		// Quarantine isn't what's being compared in a rule preview, so it's taken out of both sides.
-		pol.quarantine = 0
-		current := pol.rules
+		pol.Quarantine = 0
+		current := pol.Rules
 		next := make(map[string]rule, len(current))
 		for k, v := range current {
 			next[k] = v
@@ -354,21 +354,21 @@ func (s *Server) runSimulation(ctx context.Context, pulls []*pulledVersion, code
 			}
 			reason := ""
 			if code != "" {
-				pol.rules = current
-				before := pol.check(p.version, info.Published, info.Facts)
-				pol.rules = next
-				if code == "typosquat" && pol.typosquatOf == "" {
-					pol.typosquatOf = typosquatTarget(eco, name)
+				pol.Rules = current
+				before := pol.Check(p.version, info.Published, info.Facts)
+				pol.Rules = next
+				if code == "typosquat" && pol.TyposquatOf == "" {
+					pol.TyposquatOf = typosquatTarget(eco, name)
 				}
-				after := pol.check(p.version, info.Published, info.Facts)
+				after := pol.Check(p.version, info.Published, info.Facts)
 				if before.OK && !after.OK {
 					reason = after.Reason
 				}
 			} else if !info.Published.IsZero() {
 				if until := info.Published.Add(window); time.Unix(p.first, 0).Before(until) {
 					reason = fmt.Sprintf("pulled %s after release", span(time.Unix(p.first, 0).Sub(info.Published)))
-					for _, m := range pol.mal {
-						if m.matches(p.version) {
+					for _, m := range pol.Malware {
+						if m.Matches(p.version) {
 							caughtMalware++
 							reason += ", and later reported as malware (" + m.ID + ")"
 							break
@@ -389,7 +389,7 @@ func (s *Server) runSimulation(ctx context.Context, pulls []*pulledVersion, code
 			rows = append(rows, simRow{eco, name, p.version, titleCase(reason), p.downloads, names, time.Unix(p.last, 0)})
 		}
 		if code != "" {
-			pol.rules = current
+			pol.Rules = current
 		}
 	}
 	if unreadable > 0 {

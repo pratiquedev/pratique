@@ -106,7 +106,7 @@ func (s *Server) applyTeam(t *team, eco, source string, q time.Duration, rules m
 	}
 	for code, tr := range t.Rules {
 		r, known := rules[code]
-		if !known || !r.validMode(tr.Mode) || (r.Managed && !t.Managed) {
+		if !known || !r.ValidMode(tr.Mode) || (r.Managed && !t.Managed) {
 			continue
 		}
 		r.Mode = tr.Mode
@@ -390,10 +390,10 @@ func (s *Server) uiSaveTeam(w http.ResponseWriter, r *http.Request) {
 			param = strings.ToLower(param)
 		}
 		problem := ""
-		if !d.validMode(mode) {
+		if !d.ValidMode(mode) {
 			problem = "Choose one of the offered actions for " + d.Label + "."
 		} else if param != "" {
-			if problem = d.validParam(param); problem != "" {
+			if problem = d.ValidParam(param); problem != "" {
 				problem = d.Label + ": " + problem
 			}
 		}

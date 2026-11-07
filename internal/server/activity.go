@@ -275,7 +275,7 @@ func (s *Server) lookupBlocked(ctx context.Context, eco, name string) (*blockedL
 	}
 	l := &blockedLookup{versions: versions, pol: pol}
 	for v, info := range versions {
-		if v == "" || isPrerelease(eco, v) || !pol.check(v, info.Published, info.Facts).OK {
+		if v == "" || isPrerelease(eco, v) || !pol.Check(v, info.Published, info.Facts).OK {
 			continue
 		}
 		if info.Published.After(l.newestAt) {
@@ -321,7 +321,7 @@ func (s *Server) currentlyBlocked(ctx context.Context, rows []blockedRow) ([]blo
 		if !exists || b.Version == "" {
 			continue
 		}
-		v := l.pol.check(b.Version, info.Published, info.Facts)
+		v := l.pol.Check(b.Version, info.Published, info.Facts)
 		if v.OK {
 			continue
 		}

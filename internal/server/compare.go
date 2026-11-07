@@ -49,7 +49,7 @@ func (s *Server) reportedMalware(ctx context.Context, eco, name string) (func(st
 	all := append(slices.Clip(mal), custom...)
 	return func(version string) string {
 		for _, m := range all {
-			if m.matches(version) {
+			if m.Matches(version) {
 				return m.ID
 			}
 		}

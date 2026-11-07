@@ -355,29 +355,29 @@ func (s *Server) mcpRelease(ctx context.Context, p principal, in mcpReleaseArgs)
 	if err != nil {
 		return nil, err
 	}
-	v := pol.check(in.Version, info.Published, info.Facts)
+	v := pol.Check(in.Version, info.Published, info.Facts)
 	reports := []string{}
-	for _, m := range pol.mal {
-		if m.matches(in.Version) {
+	for _, m := range pol.Malware {
+		if m.Matches(in.Version) {
 			reports = append(reports, "malware: "+m.ID+" "+m.Summary)
 		}
 	}
-	for _, m := range pol.vulns {
-		if m.matches(in.Version) {
+	for _, m := range pol.Vulns {
+		if m.Matches(in.Version) {
 			reports = append(reports, "vulnerability ("+strings.ToLower(m.Severity)+"): "+m.ID+" "+m.Summary)
 		}
 	}
 	// Who approved something is identifying, so it needs the same permission as who pulled it.
 	reason := v.Reason
 	if !p.WhoPulled {
-		for _, o := range pol.overrides {
+		for _, o := range pol.Overrides {
 			if strings.Contains(o.Actor, "@") {
 				reason = strings.ReplaceAll(reason, o.Actor, "a person")
 			}
 		}
 	}
 	warnings := []map[string]string{}
-	for _, sig := range pol.signalsFor(in.Version, info.Facts) {
+	for _, sig := range pol.SignalsFor(in.Version, info.Facts) {
 		warnings = append(warnings, map[string]string{"rule": ruleLabel(sig.Code), "detail": sig.Detail})
 	}
 	out := map[string]any{
@@ -696,7 +696,7 @@ func (s *Server) placeHold(ctx context.Context, p principal, in mcpReleaseArgs, 
 	case errors.Is(err, sql.ErrNoRows):
 	case err != nil:
 		return time.Time{}, err
-	case existing.Action != "block" || existing.Actor != p.Actor || !existing.aiHold():
+	case existing.Action != "block" || existing.Actor != p.Actor || !existing.AIHold():
 		return time.Time{}, personDecided
 	default:
 		// An extension keeps counting from the first day, so a hold can't go on forever.
@@ -721,7 +721,7 @@ func (s *Server) placeHold(ctx context.Context, p principal, in mcpReleaseArgs, 
 		return until, nil
 	}
 	// Only a new hold has an age limit. One already running stops at its overall limit, above.
-	inQuarantine := s.now().Before(info.Published.Add(pol.quarantine))
+	inQuarantine := s.now().Before(info.Published.Add(pol.Quarantine))
 	if !inQuarantine && s.now().Sub(info.Published) > holdableAge {
 		return time.Time{}, errors.New("this version is too old to hold: it may already be in use, and holding it could break builds. Tell a person in your assessment instead")
 	}

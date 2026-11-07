@@ -294,7 +294,7 @@ func (s *Server) npmMetadata(w http.ResponseWriter, r *http.Request, name string
 	for ver, raw := range doc.versions {
 		pub := doc.published(ver)
 		published[ver] = pub
-		v := pol.check(ver, pub, facts[ver])
+		v := pol.Check(ver, pub, facts[ver])
 		if !v.OK {
 			withheld = append(withheld, ver)
 			if newestBlocked == "" || pub.After(newestBlockedAt) {

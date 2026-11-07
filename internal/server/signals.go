@@ -90,10 +90,10 @@ func (d ruleDef) ModeList() []string {
 	return []string{modeOff, modeWarn, modeBlock}
 }
 
-func (d ruleDef) validMode(mode string) bool { return slices.Contains(d.ModeList(), mode) }
+func (d ruleDef) ValidMode(mode string) bool { return slices.Contains(d.ModeList(), mode) }
 
-// validParam says what's wrong with a rule's parameter, or nothing.
-func (d ruleDef) validParam(param string) string {
+// ValidParam says what's wrong with a rule's parameter, or nothing.
+func (d ruleDef) ValidParam(param string) string {
 	switch d.ParamKind {
 	case "severity":
 		if _, ok := severityRank[param]; !ok || param == "medium" {
@@ -107,8 +107,8 @@ func (d ruleDef) validParam(param string) string {
 	return ""
 }
 
-// paramNumber is a number rule's setting, falling back to its default if an old value is unusable.
-func (r rule) paramNumber() int {
+// ParamNumber is a number rule's setting, falling back to its default if an old value is unusable.
+func (r rule) ParamNumber() int {
 	if n, err := strconv.Atoi(r.Param); err == nil && n > 0 {
 		return n
 	}
@@ -209,16 +209,16 @@ func (s *Server) rules(ctx context.Context) (map[string]rule, error) {
 
 var severityRank = map[string]int{"low": 1, "moderate": 2, "medium": 2, "high": 3, "critical": 4}
 
-// vulnHits lists the reports that affect a version at or above the rule's severity, worst first.
-func (p *pkgPolicy) vulnHits(version string) []malEntry {
-	r := p.rules["cve"]
+// VulnHits lists the reports that affect a version at or above the rule's severity, worst first.
+func (p *pkgPolicy) VulnHits(version string) []malEntry {
+	r := p.Rules["cve"]
 	if r.Mode == modeOff {
 		return nil
 	}
 	min := severityRank[r.Param]
 	var hits []malEntry
-	for _, v := range p.vulns {
-		if severityRank[v.Sev()] >= min && v.matches(version) {
+	for _, v := range p.Vulns {
+		if severityRank[v.Sev()] >= min && v.Matches(version) {
 			hits = append(hits, v)
 		}
 	}
@@ -226,48 +226,48 @@ func (p *pkgPolicy) vulnHits(version string) []malEntry {
 	return hits
 }
 
-// signalsFor adds the signals that depend on policy, and drops those whose rule is off.
-func (p *pkgPolicy) signalsFor(version string, facts versionFacts) []riskSignal {
+// SignalsFor adds the signals that depend on policy, and drops those whose rule is off.
+func (p *pkgPolicy) SignalsFor(version string, facts versionFacts) []riskSignal {
 	all := slices.Clone(facts.Signals)
-	if r := p.rules["dormant-release"]; r.Mode != modeOff {
-		if months := r.paramNumber(); facts.ReleaseGap >= time.Duration(months)*30*24*time.Hour {
+	if r := p.Rules["dormant-release"]; r.Mode != modeOff {
+		if months := r.ParamNumber(); facts.ReleaseGap >= time.Duration(months)*30*24*time.Hour {
 			all = append(all, riskSignal{Code: "dormant-release", Detail: fmt.Sprintf("released after %d months of silence", int(facts.ReleaseGap/(30*24*time.Hour)))})
 		}
 	}
-	if r := p.rules["unmaintained"]; r.Mode != modeOff {
-		if years := r.paramNumber(); facts.Idle >= time.Duration(years)*365*24*time.Hour {
+	if r := p.Rules["unmaintained"]; r.Mode != modeOff {
+		if years := r.ParamNumber(); facts.Idle >= time.Duration(years)*365*24*time.Hour {
 			all = append(all, riskSignal{Code: "unmaintained", Detail: fmt.Sprintf("no release for %d years", int(facts.Idle/(365*24*time.Hour)))})
 		}
 	}
-	if row, ok := p.provenance[version]; ok {
-		all = append(all, provenanceSignals(row, p.rules)...)
+	if row, ok := p.Provenance[version]; ok {
+		all = append(all, provenanceSignals(row, p.Rules)...)
 	}
-	if detail := p.manifest[version]; detail != "" && p.rules[manifestMismatch].Mode != modeOff {
+	if detail := p.Manifest[version]; detail != "" && p.Rules[manifestMismatch].Mode != modeOff {
 		all = append(all, riskSignal{Code: manifestMismatch, Detail: detail})
 	}
-	if p.rules["deprecated"].Mode != modeOff && facts.Deprecated != "" {
+	if p.Rules["deprecated"].Mode != modeOff && facts.Deprecated != "" {
 		all = append(all, riskSignal{Code: "deprecated", Detail: facts.Deprecated})
 	}
-	if hits := p.vulnHits(version); len(hits) > 0 {
+	if hits := p.VulnHits(version); len(hits) > 0 {
 		detail := fmt.Sprintf("%s (%s): %s", hits[0].ID, hits[0].Sev(), hits[0].Summary)
 		if len(hits) > 1 {
 			detail += fmt.Sprintf(", and %d more", len(hits)-1)
 		}
 		all = append(all, riskSignal{Code: "cve", Detail: detail})
 	}
-	if r := p.rules["license"]; r.Param != "" && licenseDenied(facts.License, r.Param) {
+	if r := p.Rules["license"]; r.Param != "" && licenseDenied(facts.License, r.Param) {
 		license := facts.License
 		if license == "" {
 			license = "unknown"
 		}
 		all = append(all, riskSignal{Code: "license", Detail: "the license is " + license})
 	}
-	if p.typosquatOf != "" && !facts.Established {
-		all = append(all, riskSignal{Code: "typosquat", Detail: "the name is very close to the popular package " + p.typosquatOf})
+	if p.TyposquatOf != "" && !facts.Established {
+		all = append(all, riskSignal{Code: "typosquat", Detail: "the name is very close to the popular package " + p.TyposquatOf})
 	}
 	out := all[:0]
 	for _, sig := range all {
-		if p.rules[sig.Code].Mode != modeOff {
+		if p.Rules[sig.Code].Mode != modeOff {
 			out = append(out, sig)
 		}
 	}
@@ -665,7 +665,7 @@ func (s *Server) uiSetRule(w http.ResponseWriter, r *http.Request) {
 			known, def = true, d
 		}
 	}
-	if !known || !def.validMode(mode) || len(param) > 500 {
+	if !known || !def.ValidMode(mode) || len(param) > 500 {
 		s.message(w, r, http.StatusBadRequest, "That rule wasn't saved", "The rule or its setting isn't valid.")
 		return
 	}
@@ -675,7 +675,7 @@ func (s *Server) uiSetRule(w http.ResponseWriter, r *http.Request) {
 	if def.ParamKind == "severity" {
 		param = strings.ToLower(param)
 	}
-	if problem := def.validParam(param); problem != "" {
+	if problem := def.ValidParam(param); problem != "" {
 		s.message(w, r, http.StatusBadRequest, "That rule wasn't saved", problem)
 		return
 	}

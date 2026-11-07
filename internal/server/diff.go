@@ -295,7 +295,7 @@ func (s *Server) versionCheck(ctx context.Context, eco, name, version string) (v
 	if err != nil {
 		return verdict{}, err
 	}
-	return pol.check(version, info.Published, info.Facts), nil
+	return pol.Check(version, info.Published, info.Facts), nil
 }
 
 type comparison struct {
