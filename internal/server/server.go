@@ -23,6 +23,8 @@ import (
 	"syscall"
 	"time"
 
+	"github.com/justpolidor/pratique/internal/tlsreload"
+
 	"github.com/coreos/go-oidc/v3/oidc"
 	"golang.org/x/sync/singleflight"
 )
@@ -588,7 +590,7 @@ func run(configPath string) error {
 	}()
 	slog.Info("pratique listening", "url", cfg.PublicURL, "quarantine", cfg.Quarantine.String(), "sso", cfg.OIDCIssuer != "")
 	if cfg.TLSCert != "" {
-		srv.TLSConfig, err = tlsConfig(cfg.TLSCert, cfg.TLSKey)
+		srv.TLSConfig, err = tlsreload.Config(cfg.TLSCert, cfg.TLSKey)
 		if err != nil {
 			return err
 		}

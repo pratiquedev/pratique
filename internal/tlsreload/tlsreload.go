@@ -1,4 +1,5 @@
-package server
+// Package tlsreload serves a certificate from files and picks up a renewal without a restart.
+package tlsreload
 
 import (
 	"crypto/tls"
@@ -9,10 +10,10 @@ import (
 	"time"
 )
 
-// tlsConfig serves a certificate from files and picks up a renewed one without a restart, so a
+// Config serves a certificate from files and picks up a renewed one without a restart, so a
 // renewal job only has to replace the files. If a renewed pair can't be read, as when only one of
 // the two has been replaced so far, the last good certificate stays in use.
-func tlsConfig(certFile, keyFile string) (*tls.Config, error) {
+func Config(certFile, keyFile string) (*tls.Config, error) {
 	load := func() (*tls.Certificate, error) {
 		cert, err := tls.LoadX509KeyPair(certFile, keyFile)
 		return &cert, err
