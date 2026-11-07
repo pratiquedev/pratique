@@ -583,7 +583,7 @@ p.empty.panel { padding: 28px 20px; text-align: center; }
 .facts > div:last-child { padding-bottom: 0; }
 .facts dt { color: var(--muted); }
 .facts dd { text-align: right; font-weight: 500; overflow-wrap: anywhere; }
-.dlist { display: grid; grid-template-columns: minmax(7rem, max-content) minmax(0, 1fr); gap: 8px 20px; font-size: 13.5px; }
+.dlist { display: grid; grid-template-columns: minmax(7rem, max-content) minmax(0, 1fr); gap: 10px 20px; align-content: start; font-size: 13.5px; }
 .dlist dt { color: var(--muted); }
 .dlist dd { overflow-wrap: anywhere; }
 
@@ -702,7 +702,7 @@ a.code:hover { text-decoration: underline; }
 
 .pager { margin-top: 12px; }
 .pager-numbered { display: flex; flex-wrap: wrap; justify-content: space-between; align-items: center; gap: 8px; }
-.pager-links { display: flex; gap: 8px; }
+.pager-links { display: flex; align-items: center; gap: 8px; }
 
 /* ---------- Disclosures, lists, rows ---------- */
 
@@ -1062,3 +1062,40 @@ a.time-cell:hover { color: var(--text); text-decoration: underline; }
 .histo .panel-head { margin-bottom: 6px; align-items: center; }
 .inline-remove { margin-top: 6px; }
 a.tag:hover { border-color: var(--border-strong); text-decoration: underline; }
+
+/* ---------- Motion: things that appear do so briefly, and never when motion is reduced ---------- */
+
+@keyframes pop-in { from { opacity: 0; transform: translateY(-4px) scale(0.98); } to { opacity: 1; transform: none; } }
+@keyframes fade-in { from { opacity: 0; transform: translateY(-2px); } to { opacity: 1; transform: none; } }
+.row-menu[open] > .row-menu-list, .facet[open] > .facet-menu, .disclosure-row[open] > form { animation: pop-in 140ms cubic-bezier(0.2, 0.8, 0.2, 1); transform-origin: top right; }
+.facet[open] > .facet-menu { transform-origin: top left; }
+.disclosure[open] > :not(summary), .chart-table[open] > :not(summary), .login-token[open] > :not(summary), .decision-panel[open] > :not(summary), .tree details[open] > ul, .vuln-summary[open] > :not(summary) { animation: fade-in 160ms ease-out; }
+.why, .event-detail, .notice, .alert { animation: fade-in 180ms ease-out; }
+.disclosure > summary, .chart-table > summary, .login-token > summary, .vuln-summary > summary { display: inline-flex; align-items: center; gap: 6px; list-style: none; }
+.disclosure > summary::-webkit-details-marker, .chart-table > summary::-webkit-details-marker, .login-token > summary::-webkit-details-marker, .vuln-summary > summary::-webkit-details-marker { display: none; }
+.disclosure > summary::before, .chart-table > summary::before, .login-token > summary::before, .vuln-summary > summary::before {
+  content: ""; width: 6px; height: 6px; border-right: 1.5px solid currentColor; border-bottom: 1.5px solid currentColor; rotate: -45deg; transition: rotate 150ms ease-out; margin-right: 2px;
+}
+.disclosure[open] > summary::before, .chart-table[open] > summary::before, .login-token[open] > summary::before, .vuln-summary[open] > summary::before { rotate: 45deg; }
+.row-menu > summary, .facet > summary, .tabs a, .segmented a, .views a, .sidebar nav a, .tag, a.kpi { transition: background-color 120ms ease-out, color 120ms ease-out, border-color 120ms ease-out, box-shadow 120ms ease-out; }
+.row-menu[open] > summary { background: var(--muted-bg); color: var(--text); }
+.facet[open] > summary { background: var(--hover); border-style: solid; }
+@media (prefers-reduced-motion: reduce) {
+  .row-menu[open] > .row-menu-list, .facet[open] > .facet-menu, .disclosure-row[open] > form,
+  .disclosure[open] > :not(summary), .chart-table[open] > :not(summary), .login-token[open] > :not(summary), .decision-panel[open] > :not(summary),
+  .tree details[open] > ul, .vuln-summary[open] > :not(summary), .why, .event-detail, .notice, .alert { animation: none; }
+}
+
+/* Row menus hold short actions, not forms. */
+.row-menu-list { min-width: 13rem; }
+.row-menu-list form { margin: 0; }
+.menu-danger { color: var(--refused-text) !important; }
+.menu-note { display: block; padding: 6px 8px; font-size: 12.5px; color: var(--muted); }
+.why-action { margin-top: 18px; padding-top: 16px; border-top: 1px solid var(--border); scroll-margin-top: 16px; }
+.why-action h3 { margin: 0 0 10px; font-size: 14px; }
+.why-fields { display: flex; flex-wrap: wrap; gap: 10px; margin-bottom: 12px; }
+.why-fields .field:not(.field-grow) { width: 12rem; }
+.why { scroll-margin-top: 16px; }
+.js .facet-apply { display: none; }
+.js-only { display: none; }
+.js .js-only { display: inline-flex; }

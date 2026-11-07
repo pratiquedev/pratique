@@ -522,3 +522,33 @@ func TestExceptionRemovableFromItsVersion(t *testing.T) {
 		t.Fatal("it should be gone")
 	}
 }
+
+// Exception forms live in the version's explanation, and menus only link to them.
+func TestExceptionFormsSitWithTheExplanation(t *testing.T) {
+	w := newWorld(t)
+	w.addNPMSpec("gated", []npmSpec{{Version: "1.0.0", Time: days(60), Publisher: "a", License: "MIT"}, {Version: "1.1.0", Time: days(1), Publisher: "a", License: "MIT"}})
+	admin := w.adminBrowser()
+	_, page := w.page(admin, "/packages/npm/gated")
+	if !strings.Contains(page, `href="/packages/npm/gated?version=1.1.0#exception"`) || strings.Contains(page, `action="/overrides"`) {
+		t.Fatal("the row menu should link to the form, not hold it")
+	}
+	_, page = w.page(admin, "/packages/npm/gated?version=1.1.0")
+	if !strings.Contains(page, `id="exception"`) || !strings.Contains(page, `action="/overrides"`) || !strings.Contains(page, "Allow 1.1.0") {
+		t.Fatal("the explanation should hold the exception form")
+	}
+	w.s.cfg.Allowed = []string{"@example.com"}
+	_, page = w.page(w.sessionFor("dev@example.com"), "/packages/npm/gated?version=1.1.0")
+	if !strings.Contains(page, `action="/requests"`) || strings.Contains(page, `action="/overrides"`) {
+		t.Fatal("a viewer gets the request form")
+	}
+	resp, err := admin.Get(w.front.URL + "/assets/app.js")
+	if err != nil || resp.StatusCode != 200 || !strings.Contains(resp.Header.Get("Content-Type"), "javascript") {
+		t.Fatalf("the script should be served: %v", err)
+	}
+	resp.Body.Close()
+	resp, _ = admin.Get(w.front.URL + "/")
+	if csp := resp.Header.Get("Content-Security-Policy"); !strings.Contains(csp, "script-src 'self'") || strings.Contains(csp, "unsafe-inline") {
+		t.Fatalf("csp: %s", csp)
+	}
+	resp.Body.Close()
+}

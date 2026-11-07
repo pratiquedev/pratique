@@ -86,6 +86,7 @@ type evidence struct {
 
 type whyCard struct {
 	Version, Status, Summary string
+	Pending                  bool
 	Verdict                  policy.Verdict
 	Steps                    []policy.Step
 	Evidence                 []evidence
@@ -99,7 +100,7 @@ func shortHash(h string) string {
 }
 
 func (s *Server) explainRelease(rel release, pol *policy.Policy, infos map[string]versionInfo, st versionStat) *whyCard {
-	w := &whyCard{Version: rel.Version, Status: rel.Status, Verdict: rel.Verdict, Summary: titleCase(rel.Verdict.Reason)}
+	w := &whyCard{Version: rel.Version, Status: rel.Status, Verdict: rel.Verdict, Summary: titleCase(rel.Verdict.Reason), Pending: rel.Pending}
 	if pol != nil {
 		if info, ok := infos[rel.Version]; ok {
 			w.Verdict, w.Steps = pol.Explain(rel.Version, info.Published, info.Facts)

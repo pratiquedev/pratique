@@ -27,7 +27,7 @@
   <div class="page-actions">
     <details class="row-menu">
       <summary class="button">{{template "icon" "copy"}}Install command</summary>
-      <div class="row-menu-list install-cmd"><pre><code>{{if eq .Eco "npm"}}npm install {{.Name}}{{else if eq .Eco "pypi"}}pip install {{.Name}}{{else if eq .Eco "composer"}}composer require {{.Name}}{{else}}go get {{.Name}}{{end}}</code></pre><p class="muted small">Through Pratique once the client is <a href="/connect">connected</a>.</p></div>
+      <div class="row-menu-list install-cmd"><pre><code id="install-cmd">{{if eq .Eco "npm"}}npm install {{.Name}}{{else if eq .Eco "pypi"}}pip install {{.Name}}{{else if eq .Eco "composer"}}composer require {{.Name}}{{else}}go get {{.Name}}{{end}}</code></pre><button type="button" class="button button-small js-only" data-copy="install-cmd">{{template "icon" "copy"}}Copy</button><p class="muted small">Through Pratique once the client is <a href="/connect">connected</a>.</p></div>
     </details>
     {{if $admin}}<a class="button" href="{{$base}}?tab=policy#quarantine">Set quarantine</a>
     <a class="button button-danger" href="{{$base}}?tab=policy#exceptions">{{template "icon" "ban"}}Block package</a>{{end}}
@@ -96,16 +96,16 @@
   <div class="search"><label class="sr" for="vq">Filter versions</label>{{template "icon" "search"}}<input id="vq" name="vq" value="{{.Facets.VQ}}" placeholder="Filter versions" autocomplete="off" spellcheck="false"></div>
   <details class="facet">
     <summary>{{template "icon" "plus"}}Decision{{range .Facets.Decisions}}{{if .Checked}}<span class="facet-chips"><span class="chip">{{.Label}}</span></span>{{end}}{{end}}</summary>
-    <div class="facet-menu">{{range .Facets.Decisions}}<label><input type="checkbox" name="d" value="{{.Value}}" {{if .Checked}}checked{{end}}><span class="dot dot-{{.Value}}" aria-hidden="true"></span>{{.Label}}<span class="count">{{.Count}}</span></label>{{end}}<button type="submit" class="button button-small">Apply</button></div>
+    <div class="facet-menu">{{range .Facets.Decisions}}<label><input type="checkbox" name="d" value="{{.Value}}" {{if .Checked}}checked{{end}}><span class="dot dot-{{.Value}}" aria-hidden="true"></span>{{.Label}}<span class="count">{{.Count}}</span></label>{{end}}<button type="submit" class="button button-small facet-apply">Apply</button></div>
   </details>
   <details class="facet">
     <summary>{{template "icon" "plus"}}Rule{{range .Facets.Rules}}{{if .Checked}}<span class="facet-chips"><span class="chip">{{.Label}}</span></span>{{end}}{{end}}</summary>
-    <div class="facet-menu">{{range .Facets.Rules}}<label><input type="checkbox" name="rule" value="{{.Value}}" {{if .Checked}}checked{{end}}>{{.Label}}<span class="count">{{.Count}}</span></label>{{end}}<button type="submit" class="button button-small">Apply</button></div>
+    <div class="facet-menu">{{range .Facets.Rules}}<label><input type="checkbox" name="rule" value="{{.Value}}" {{if .Checked}}checked{{end}}>{{.Label}}<span class="count">{{.Count}}</span></label>{{end}}<button type="submit" class="button button-small facet-apply">Apply</button></div>
   </details>
   {{if .Teams}}
   <details class="facet">
     <summary>{{template "icon" "plus"}}Team policy{{with .ViewTeam}}<span class="facet-chips"><span class="chip">{{.}}</span></span>{{end}}</summary>
-    <div class="facet-menu">{{$v := .ViewTeam}}<label><input type="radio" name="team" value="" {{if not $v}}checked{{end}}>Everyone</label>{{range .Teams}}<label><input type="radio" name="team" value="{{.Name}}" {{if eq .Name $v}}checked{{end}}>{{.Name}}</label>{{end}}<button type="submit" class="button button-small">Apply</button></div>
+    <div class="facet-menu">{{$v := .ViewTeam}}<label><input type="radio" name="team" value="" {{if not $v}}checked{{end}}>Everyone</label>{{range .Teams}}<label><input type="radio" name="team" value="{{.Name}}" {{if eq .Name $v}}checked{{end}}>{{.Name}}</label>{{end}}<button type="submit" class="button button-small facet-apply">Apply</button></div>
   </details>
   {{end}}
   <button type="submit" class="button button-small">Filter</button>
@@ -132,29 +132,13 @@
       <td class="cell-actions">
         <details class="row-menu">
           <summary aria-label="Actions for {{.Version}}">{{template "icon" "dots"}}</summary>
-          <div class="row-menu-list">
-            <a href="{{$base}}?version={{.Version}}#why">Why {{.Status}}</a>
-            {{if and $admin (index $.Data.Removable .Version)}}<form action="/overrides/delete" method="post"><input type="hidden" name="eco" value="{{$eco}}"><input type="hidden" name="name" value="{{$name}}"><input type="hidden" name="version" value="{{.Version}}"><button type="submit">Remove the exception on {{.Version}}</button></form>{{end}}
-            {{if and .Version (eq .Status "cleared")}}<a href="/diff/{{$eco}}/{{$name}}?to={{.Version}}">See changes</a>{{end}}
-            {{if $admin}}
-            <form action="/overrides" method="post" class="stack menu-form">
-              <input type="hidden" name="eco" value="{{$eco}}"><input type="hidden" name="name" value="{{$name}}"><input type="hidden" name="version" value="{{.Version}}">
-              <p class="small"><strong>Set an exception for {{.Version}}</strong></p>
-              {{if eq .Verdict.Rule "malware"}}<p class="form-error">This version is reported as malware. Allow it only if you've confirmed the report is wrong.</p>{{end}}
-              <div class="field"><label for="reason-{{.Version}}">Reason</label><input id="reason-{{.Version}}" name="reason" required maxlength="500"></div>
-              <div class="field"><label for="owner-{{.Version}}">Owner</label><input id="owner-{{.Version}}" name="owner" maxlength="200" placeholder="You, unless you name someone"></div>
-              <div class="field"><label for="exp-{{.Version}}">Allow expires</label><select id="exp-{{.Version}}" name="expires_days">{{range $expiries}}<option value="{{.Days}}">{{.Label}}</option>{{end}}</select></div>
-              <div class="button-row">{{if ne .Status "cleared"}}<button type="submit" name="action" value="allow" class="button button-small">Allow</button>{{end}}<button type="submit" name="action" value="block" class="button button-small button-danger">Block</button></div>
-            </form>
-            {{else if .Pending}}
-            <p class="small muted menu-form">Request pending</p>
-            {{else if ne .Status "cleared"}}
-            <form action="/requests" method="post" class="stack menu-form">
-              <input type="hidden" name="eco" value="{{$eco}}"><input type="hidden" name="name" value="{{$name}}"><input type="hidden" name="version" value="{{.Version}}">
-              <div class="field"><label for="why-{{.Version}}">Why do you need {{.Version}}?</label><input id="why-{{.Version}}" name="reason" required maxlength="500"></div>
-              <button type="submit" class="button button-small">Request exception</button>
-            </form>
-            {{end}}
+          <div class="row-menu-list" role="menu">
+            <a role="menuitem" href="{{$base}}?version={{.Version}}#why">Why it's {{.Status}}</a>
+            {{if and .Version (eq .Status "cleared")}}<a role="menuitem" href="/diff/{{$eco}}/{{$name}}?to={{.Version}}">See changes</a>{{end}}
+            {{if $admin}}<a role="menuitem" href="{{$base}}?version={{.Version}}#exception">Set exception…</a>
+            {{if index $.Data.Removable .Version}}<form action="/overrides/delete" method="post"><input type="hidden" name="eco" value="{{$eco}}"><input type="hidden" name="name" value="{{$name}}"><input type="hidden" name="version" value="{{.Version}}"><button type="submit" role="menuitem" class="menu-danger">Remove the exception</button></form>{{end}}
+            {{else if .Pending}}<span class="menu-note">Exception request pending</span>
+            {{else if ne .Status "cleared"}}<a role="menuitem" href="{{$base}}?version={{.Version}}#exception">Request exception…</a>{{end}}
           </div>
         </details>
       </td>
@@ -191,6 +175,34 @@
     </div>
     {{end}}
   </div>
+  {{$w := .}}
+  {{if not $private}}
+  <div class="why-action" id="exception">
+    {{if $admin}}
+    <form action="/overrides" method="post" class="why-form">
+      <input type="hidden" name="eco" value="{{$eco}}"><input type="hidden" name="name" value="{{$name}}"><input type="hidden" name="version" value="{{$w.Version}}">
+      <h3>Set an exception for <span class="mono">{{$w.Version}}</span></h3>
+      {{if eq $w.Verdict.Rule "malware"}}<p class="form-error">This version is reported as malware. Allow it only if you've confirmed the report is wrong.</p>{{end}}
+      <div class="why-fields">
+        <div class="field field-grow"><label for="ex-reason">Reason</label><input id="ex-reason" name="reason" required maxlength="500" placeholder="Why this version is allowed or blocked"></div>
+        <div class="field"><label for="ex-owner">Owner</label><input id="ex-owner" name="owner" maxlength="200" placeholder="You"></div>
+        <div class="field"><label for="ex-exp">Allow expires</label><select id="ex-exp" name="expires_days">{{range $expiries}}<option value="{{.Days}}">{{.Label}}</option>{{end}}</select></div>
+      </div>
+      <div class="button-row">{{if ne $w.Status "cleared"}}<button type="submit" name="action" value="allow" class="button button-primary">Allow {{$w.Version}}</button>{{end}}<button type="submit" name="action" value="block" class="button button-danger">Block {{$w.Version}}</button>
+        {{if index $.Data.Removable $w.Version}}<button type="submit" formaction="/overrides/delete" formnovalidate class="button">Remove the current exception</button>{{end}}</div>
+    </form>
+    {{else if $w.Pending}}
+    <p class="muted">An exception request for {{$w.Version}} is waiting for an admin.</p>
+    {{else if ne $w.Status "cleared"}}
+    <form action="/requests" method="post" class="why-form">
+      <input type="hidden" name="eco" value="{{$eco}}"><input type="hidden" name="name" value="{{$name}}"><input type="hidden" name="version" value="{{$w.Version}}">
+      <h3>Request an exception for <span class="mono">{{$w.Version}}</span></h3>
+      <div class="why-fields"><div class="field field-grow"><label for="ex-why">Why do you need it?</label><input id="ex-why" name="reason" required maxlength="500"></div></div>
+      <div class="button-row"><button type="submit" class="button button-primary">Send request</button></div>
+    </form>
+    {{end}}
+  </div>
+  {{end}}
 </section>
 {{end}}
 {{end}}
