@@ -460,7 +460,7 @@ func (s *Server) goLatest(w http.ResponseWriter, r *http.Request, path string) {
 		return
 	}
 	if len(versions) > 0 {
-		http.Error(w, "pratique: no version of "+path+" is cleared. "+s.exceptionHint("go", path), http.StatusForbidden)
+		http.Error(w, "pratique: no version of "+path+" is cleared. "+s.exceptionHint("go", path, ""), http.StatusForbidden)
 		return
 	}
 	http.Error(w, "pratique: "+path+" has no tagged release, so ask for a specific version", http.StatusNotFound)
@@ -488,7 +488,7 @@ func (s *Server) goInfoFile(w http.ResponseWriter, r *http.Request, path, raw st
 		return
 	}
 	if v := pol.Check(version, info.Published, info.Facts); !v.OK {
-		http.Error(w, fmt.Sprintf("pratique: %s %s@%s: %s. %s", v.Status(), path, version, v.Reason, s.exceptionHint("go", path)), http.StatusForbidden)
+		http.Error(w, fmt.Sprintf("pratique: %s %s@%s: %s.%s %s", v.Status(), path, version, v.Reason, refusalAdvice(v.Rule), s.exceptionHint("go", path, version)), http.StatusForbidden)
 		return
 	}
 	writeJSON(w, http.StatusOK, map[string]any{"Version": version, "Time": info.Published.UTC().Format(time.RFC3339)})

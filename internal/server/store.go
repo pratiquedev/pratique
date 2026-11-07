@@ -408,7 +408,7 @@ func (s *Server) serveArtifact(w http.ResponseWriter, r *http.Request, a artifac
 		e := base
 		e.Action, e.Rule, e.Detail = v.Status(), v.Rule, v.Reason
 		s.logEvent(ctx, e)
-		http.Error(w, fmt.Sprintf("pratique: %s %s@%s: %s. %s", v.Status(), a.Name, a.Version, v.Reason, s.exceptionHint(a.Eco, a.Name)), http.StatusForbidden)
+		clientRefusal(w, r, http.StatusForbidden, fmt.Sprintf("pratique: %s %s@%s: %s.%s %s", v.Status(), a.Name, a.Version, v.Reason, refusalAdvice(v.Rule), s.exceptionHint(a.Eco, a.Name, a.Version)))
 		return
 	}
 	if a.Declared == "" {
@@ -544,7 +544,7 @@ func (s *Server) storeBlob(ctx context.Context, src io.Reader, inspect func(path
 func (s *Server) refuse(w http.ResponseWriter, r *http.Request, e event, rule, reason string) {
 	e.Action, e.Rule, e.Detail = "refused", rule, reason
 	s.logEvent(r.Context(), e)
-	http.Error(w, fmt.Sprintf("pratique: refused %s@%s: %s", e.Name, e.Version, reason), http.StatusForbidden)
+	clientRefusal(w, r, http.StatusForbidden, fmt.Sprintf("pratique: refused %s@%s: %s.%s %s", e.Name, e.Version, reason, refusalAdvice(rule), s.exceptionHint(e.Eco, e.Name, e.Version)))
 }
 
 func (s *Server) unavailable(w http.ResponseWriter, err error) {

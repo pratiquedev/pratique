@@ -242,7 +242,7 @@ func (s *Server) pypiProject(w http.ResponseWriter, r *http.Request, rawName str
 		})
 	}
 	if len(kept) == 0 && withheld > 0 {
-		http.Error(w, fmt.Sprintf("pratique: no file of %s is cleared. %s. %s", name, newestVerdict.Reason, s.exceptionHint("pypi", name)), http.StatusForbidden)
+		http.Error(w, fmt.Sprintf("pratique: no file of %s is cleared. %s. %s", name, newestVerdict.Reason, s.exceptionHint("pypi", name, "")), http.StatusForbidden)
 		return
 	}
 

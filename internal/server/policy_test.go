@@ -2,6 +2,7 @@ package server
 
 import (
 	"bytes"
+	"encoding/json"
 	"fmt"
 	"io"
 	"net/http"
@@ -507,5 +508,28 @@ func TestHeldReleasesAreNeverDownloaded(t *testing.T) {
 	w.form(admin, "/overrides", url.Values{"eco": {"npm"}, "name": {"waiting"}, "version": {"1.0.1"}, "action": {"allow"}, "reason": {"checked"}})
 	if code, page := w.page(admin, "/diff/npm/waiting?to=1.0.1"); code != 200 || !strings.Contains(page, "line-add") {
 		t.Fatalf("compare after an allow: %d", code)
+	}
+}
+
+// A refused download tells the developer why, in the form their client shows, and links to that version.
+func TestRefusalsReachTheDeveloper(t *testing.T) {
+	w := newWorld(t)
+	w.addNPMSpec("fresh-one", []npmSpec{{Version: "1.0.0", Time: days(60), Publisher: "a", License: "MIT"}, {Version: "1.1.0", Time: days(1), Publisher: "a", License: "MIT"}})
+	resp, err := http.Get(w.front.URL + "/npm/fresh-one/-/fresh-one-1.1.0.tgz")
+	if err != nil {
+		t.Fatal(err)
+	}
+	var body struct{ Error string }
+	json.NewDecoder(resp.Body).Decode(&body)
+	resp.Body.Close()
+	if resp.StatusCode != http.StatusForbidden || !strings.Contains(resp.Header.Get("Content-Type"), "json") ||
+		!strings.Contains(body.Error, "in quarantine until") || !strings.Contains(body.Error, "/packages/npm/fresh-one?version=1.1.0#why") {
+		t.Fatalf("npm prints the error field: %d %q", resp.StatusCode, body.Error)
+	}
+	w.addNPMSpec("bad-one", []npmSpec{{Version: "1.0.0", Time: days(60), Publisher: "a", License: "MIT"}})
+	w.osv["bad-one"] = `{"vulns":[{"id":"MAL-7","summary":"Malicious code","affected":[{"package":{"name":"bad-one","ecosystem":"npm"},"versions":["1.0.0"]}]}]}`
+	_, text := w.get("/npm/bad-one/-/bad-one-1.0.0.tgz")
+	if !strings.Contains(text, "treat that machine as compromised") {
+		t.Fatalf("malware should say what to do: %s", text)
 	}
 }

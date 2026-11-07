@@ -10,6 +10,7 @@ import (
 	"io"
 	"log/slog"
 	"net/http"
+	"net/url"
 	"path"
 	"slices"
 	"strings"
@@ -152,9 +153,32 @@ func (s *Server) quarantineFor(ctx context.Context, eco, name string) (time.Dura
 	return s.cfg.Quarantine, "default", nil
 }
 
-// exceptionHint tells a blocked developer where to ask for an exception.
-func (s *Server) exceptionHint(eco, name string) string {
-	return "To request an exception, open " + s.cfg.PublicURL + "/packages/" + eco + "/" + name
+// exceptionHint tells a blocked developer where to read why, and ask for an exception. With a version,
+// the link opens that version's explanation, where the request button is.
+func (s *Server) exceptionHint(eco, name, version string) string {
+	link := s.cfg.PublicURL + "/packages/" + eco + "/" + name
+	if version != "" {
+		link += "?version=" + url.QueryEscape(version) + "#why"
+	}
+	return "To see why, or request an exception, open " + link
+}
+
+// refusalAdvice adds what a developer should do, when there's something to do beyond waiting.
+func refusalAdvice(rule string) string {
+	if rule == "malware" {
+		return " If this version is already installed anywhere, treat that machine as compromised and tell your security team."
+	}
+	return ""
+}
+
+// clientRefusal answers a package client in the form it shows its user. npm prints the "error" field of
+// a JSON body and ignores plain text, so an npm developer would otherwise see only "403 Forbidden".
+func clientRefusal(w http.ResponseWriter, r *http.Request, code int, msg string) {
+	if strings.HasPrefix(r.URL.Path, "/npm/") {
+		writeJSON(w, code, map[string]string{"error": msg})
+		return
+	}
+	http.Error(w, msg, code)
 }
 
 func (s *Server) overridesFor(ctx context.Context, eco, name string) ([]policy.Override, error) {

@@ -431,7 +431,7 @@ func (s *Server) composerMetadata(w http.ResponseWriter, r *http.Request, name s
 		})
 	}
 	if len(kept) == 0 && withheld > 0 {
-		http.Error(w, fmt.Sprintf("pratique: no version of %s is cleared. %s. %s", name, newestVerdict.Reason, s.exceptionHint("composer", name)), http.StatusForbidden)
+		http.Error(w, fmt.Sprintf("pratique: no version of %s is cleared. %s. %s", name, newestVerdict.Reason, s.exceptionHint("composer", name, "")), http.StatusForbidden)
 		return
 	}
 	serveBytes(w, r, map[string]any{"packages": map[string]any{name: kept}}, "application/json")
