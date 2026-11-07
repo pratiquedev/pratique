@@ -1108,3 +1108,4 @@ a.tag:hover { border-color: var(--border-strong); text-decoration: underline; }
 .request-status { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; margin-bottom: 12px; font-size: 13.5px; }
 .incident-links { margin: 12px 0 4px; }
 .incident-resolution { margin-top: 12px; padding: 8px 12px; background: var(--muted-bg); border-radius: var(--r); }
+.search-summary { margin-bottom: 16px; }

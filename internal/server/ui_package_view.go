@@ -303,6 +303,7 @@ func (s *Server) packageTree(ctx context.Context, eco, name, filter string, rels
 	rows.Close()
 	for _, e := range []string{"npm", "pypi", "composer", "go"} {
 		te := treeEco{Eco: e, Label: ecoLabel(e), Count: counts[e], Open: e == eco || t.Filter != ""}
+		// While searching, only registries with a match open.
 		t.Total += te.Count
 		if te.Open {
 			like := "%" + strings.NewReplacer("%", "", "_", "").Replace(t.Filter) + "%"

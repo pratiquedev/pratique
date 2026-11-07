@@ -51,9 +51,17 @@ func newUI() (*uiT, error) {
 		"ruleLabel":  policy.RuleLabel,
 		"isAIHold":   func(reason string) bool { return strings.HasPrefix(reason, policy.AIHoldPrefix) },
 		"comma":      comma,
-		"int":        func(v int64) int { return int(v) },
-		"ruleName":   ruleName,
-		"shortHash":  shortHash,
+		"anyPackages": func(ecos []treeEco) bool {
+			for _, e := range ecos {
+				if len(e.Packages) > 0 {
+					return true
+				}
+			}
+			return false
+		},
+		"int":       func(v int64) int { return int(v) },
+		"ruleName":  ruleName,
+		"shortHash": shortHash,
 		"tabs": func(current string, specs ...string) []map[string]any {
 			out := make([]map[string]any, 0, len(specs))
 			for _, sp := range specs {

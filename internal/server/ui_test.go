@@ -366,7 +366,10 @@ func TestPackagesArePaged(t *testing.T) {
 	// A search keeps its terms from page to page, with the exact name first.
 	w.seedPackages("exact", 1)
 	w.seedPackages("exact-000-more", 60)
-	list, body := names("/packages?q=exact-000&eco=npm")
+	if code, _ := w.page(w.adminBrowser(), "/packages?q=exact-000&eco=npm"); code != http.StatusSeeOther {
+		t.Fatalf("an exact name opens its package: %d", code)
+	}
+	list, body := names("/packages?q=exact-000&eco=npm&page=1")
 	if len(list) != 50 || list[0] != "exact-000" {
 		t.Fatalf("exact name should lead: %v", list[:3])
 	}
@@ -374,7 +377,7 @@ func TestPackagesArePaged(t *testing.T) {
 		t.Fatal("the next page should keep the search")
 	}
 	// An existing package is never reported as unknown.
-	if _, body := names("/packages?q=widget-119&eco=npm"); strings.Contains(body, "Nobody has requested") {
+	if _, body := names("/packages?q=widget-119&eco=npm&page=1"); strings.Contains(body, "Nobody has requested") {
 		t.Fatal("an existing package was reported as never requested")
 	}
 	// A name nobody has requested still goes to its page, on any page number.
@@ -563,5 +566,30 @@ func TestHeldVersionsSayWhoAlreadyHasThem(t *testing.T) {
 	_, page := w.page(admin, "/packages/npm/late")
 	if !strings.Contains(page, "1 version now held or refused was already downloaded") || !strings.Contains(page, "Already pulled by anonymous") {
 		t.Fatal("the page should warn that the hold doesn't reach existing copies")
+	}
+}
+
+// One search box: an exact name opens its package in whichever registry, and an unknown name is offered
+// in every registry where it's valid, rather than assumed to be npm.
+func TestSearchLeadsToThePackage(t *testing.T) {
+	w := newWorld(t)
+	w.seedPackages("solo", 1)
+	admin := w.adminBrowser()
+	resp, err := admin.Get(w.front.URL + "/packages?q=solo-000")
+	if err != nil {
+		t.Fatal(err)
+	}
+	resp.Body.Close()
+	if loc := resp.Header.Get("Location"); resp.StatusCode != http.StatusSeeOther || loc != "/packages/npm/solo-000" {
+		t.Fatalf("%d to %s", resp.StatusCode, loc)
+	}
+	_, page := w.page(admin, "/packages?q=nobody-asked")
+	for _, want := range []string{`href="/packages/npm/nobody-asked"`, `href="/packages/pypi/nobody-asked"`} {
+		if !strings.Contains(page, want) {
+			t.Fatalf("missing lookup %q", want)
+		}
+	}
+	if strings.Contains(page, `id="tq"`) || strings.Contains(page, `id="q"`) {
+		t.Fatal("there should be one search box, the sidebar's")
 	}
 }

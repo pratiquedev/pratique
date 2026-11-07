@@ -6,25 +6,10 @@
   <div><h1>Packages</h1><p class="page-sub">Everything requested through Pratique, plus your private packages. Search for any package to see which versions would be cleared and set its quarantine, even if nobody has requested it yet.</p></div>
 </header>
 
-<form class="toolbar" action="/packages" method="get" role="search">
-  <div class="field field-grow">
-    <label for="q">Package name</label>
-    <input id="q" name="q" value="{{.Q}}" autocomplete="off" spellcheck="false" placeholder="lodash">
-  </div>
-  <div class="field">
-    <label for="eco">Registry</label>
-    <select id="eco" name="eco">
-      <option value="npm" {{if eq .Eco "npm"}}selected{{end}}>npm</option>
-      <option value="pypi" {{if eq .Eco "pypi"}}selected{{end}}>Python</option>
-      <option value="composer" {{if eq .Eco "composer"}}selected{{end}}>Composer</option>
-      <option value="go" {{if eq .Eco "go"}}selected{{end}}>Go</option>
-    </select>
-  </div>
-  <button type="submit" class="button">Search</button>
-</form>
+{{if .Q}}<p class="search-summary">Results for <strong class="mono">{{.Q}}</strong>. <a href="/packages">Clear</a></p>{{else}}<p class="muted search-summary">Use the search box at the top of the sidebar to find any package, requested or not.</p>{{end}}
 
-{{if .CanLookup}}
-<p class="callout">Nobody has requested exactly this name on {{ecoLabel .Eco}} yet. <a href="{{pkgpath .Eco .LookupName}}">Look up {{.LookupName}} on {{ecoLabel .Eco}}</a>.</p>
+{{with .Lookups}}
+<p class="callout">Look up <span class="mono">{{$.Data.Q}}</span>, even though nobody has requested it yet:{{range .}} <a href="{{pkgpath .Eco .Name}}">{{ecoLabel .Eco}}</a>{{end}}</p>
 {{end}}
 
 {{if or .Rules .ManagedRules}}

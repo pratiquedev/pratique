@@ -34,7 +34,8 @@ const (
 func (s *Server) uiPackages(w http.ResponseWriter, r *http.Request) {
 	q := strings.TrimSpace(r.URL.Query().Get("q"))
 	eco := r.URL.Query().Get("eco")
-	if ecoLabel(eco) == "" {
+	chosen := ecoLabel(eco) != ""
+	if !chosen {
 		eco = "npm"
 	}
 	ctx := r.Context()
@@ -56,6 +57,29 @@ func (s *Server) uiPackages(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	exact := exactMatches > 0
+	// One search box leads everywhere, so an exact name opens its package, in whichever registry it's in.
+	if q != "" && r.URL.Query().Get("page") == "" {
+		var hits []string
+		rows, err := s.db.QueryContext(ctx, seen+` SELECT DISTINCT eco || '/' || name FROM seen WHERE lower(name)=lower(?) AND (?='' OR eco=?)`, q, r.URL.Query().Get("eco"), r.URL.Query().Get("eco"))
+		if err != nil {
+			s.serverError(w, r, err)
+			return
+		}
+		for rows.Next() {
+			var h string
+			if err := rows.Scan(&h); err != nil {
+				rows.Close()
+				s.serverError(w, r, err)
+				return
+			}
+			hits = append(hits, h)
+		}
+		rows.Close()
+		if len(hits) == 1 {
+			http.Redirect(w, r, "/packages/"+hits[0], http.StatusSeeOther)
+			return
+		}
+	}
 	page := newPager(r, total, packagesPageSize)
 	// The counts are only worked out for the page being shown. The exact name comes first in a search.
 	rows, err := s.db.QueryContext(ctx, seen+`, shown AS (
@@ -86,12 +110,26 @@ func (s *Server) uiPackages(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	canLookup := q != "" && !exact && validName(eco, lookupName)
-	// A package nobody has requested yet is looked up upstream by its own page.
-	if canLookup && len(list) == 0 {
+	// A package nobody has requested yet is looked up upstream by its own page, when the registry is known.
+	if chosen && canLookup && len(list) == 0 {
 		http.Redirect(w, r, "/packages/"+eco+"/"+lookupName, http.StatusSeeOther)
 		return
 	}
-	data := map[string]any{"Q": q, "Eco": eco, "List": list, "CanLookup": canLookup, "LookupName": lookupName, "Pager": page}
+	// Otherwise offer it in every registry where the name is valid.
+	type lookup struct{ Eco, Name string }
+	var lookups []lookup
+	if q != "" {
+		for _, e := range []string{"npm", "pypi", "composer", "go"} {
+			if n := policy.NormalizeName(e, q); validName(e, n) {
+				var seenThere int
+				s.db.QueryRowContext(ctx, seen+` SELECT count(*) FROM seen WHERE eco=? AND name=?`, e, n).Scan(&seenThere)
+				if seenThere == 0 {
+					lookups = append(lookups, lookup{e, n})
+				}
+			}
+		}
+	}
+	data := map[string]any{"Q": q, "Eco": eco, "List": list, "CanLookup": canLookup, "LookupName": lookupName, "Pager": page, "Lookups": lookups}
 	if q == "" && page.Page == 1 {
 		rules, managed, err := s.packageQuarantines(r.Context())
 		if err != nil {
