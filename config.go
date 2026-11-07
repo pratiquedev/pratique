@@ -84,9 +84,10 @@ type fileConfig struct {
 		ComposerDistHosts []string `yaml:"composer_dist_hosts,omitempty"`
 	} `yaml:"upstreams,omitempty"`
 	Access struct {
-		RequireTokens *bool             `yaml:"require_tokens,omitempty"`
-		Reserved      []string          `yaml:"reserved,omitempty"`
-		ClientTokens  map[string]string `yaml:"client_tokens,omitempty"`
+		RequireTokens  *bool             `yaml:"require_tokens,omitempty"`
+		ClaimNeedsTeam *bool             `yaml:"claim_needs_team,omitempty"`
+		Reserved       []string          `yaml:"reserved,omitempty"`
+		ClientTokens   map[string]string `yaml:"client_tokens,omitempty"`
 	} `yaml:"access,omitempty"`
 	Quarantine struct {
 		Default  string            `yaml:"default,omitempty"`
@@ -129,6 +130,7 @@ type teamEntry struct {
 	Quarantine string               `yaml:"quarantine,omitempty"`
 	Rules      map[string]ruleEntry `yaml:"rules,omitempty"`
 	Tokens     []string             `yaml:"tokens,omitempty"` // names under access.client_tokens
+	Groups     []string             `yaml:"groups,omitempty"` // identity provider groups whose people join
 }
 
 type exceptionEntry struct {
@@ -320,6 +322,7 @@ func parseConfigFile(path string) (*fileConfig, *managedSettings, error) {
 			}
 			t.Quarantine = &d
 		}
+		t.Groups = e.Groups
 		for code, r := range e.Rules {
 			var def ruleDef
 			known := false
@@ -484,6 +487,7 @@ func applyConfigToEnv(f *fileConfig) error {
 		"PRATIQUE_GO_SUMDB":           f.Upstreams.GoSumDB,
 		"PRATIQUE_PACKAGIST_API":      f.Upstreams.PackagistAPI,
 		"PRATIQUE_REQUIRE_TOKENS":     boolText(f.Access.RequireTokens),
+		"PRATIQUE_CLAIM_NEEDS_TEAM":   boolText(f.Access.ClaimNeedsTeam),
 		"PRATIQUE_QUARANTINE":         holdAsGoDuration(f.Quarantine.Default),
 		"PRATIQUE_OSV_URL":            f.ThreatFeeds.OSV.URL,
 		"PRATIQUE_OSV_FEED_URL":       f.ThreatFeeds.OSV.FeedURL,

@@ -134,9 +134,9 @@ uses a package. Strict isolation between teams isn't a goal unless a customer's 
 
 - [x] Ownership and write protection: a project or build belongs to a team, or to whoever reported it first,
       and only an admin can change that
-- [ ] Teams from the identity provider: groups map to teams, so people and their tokens get one automatically.
-      This also closes what write protection can't yet: a person with no team can claim a new name
-- [ ] OIDC groups: `admin_groups` and team mapping only read groups from SAML, LDAP and SCIM so far
+- [x] Teams from the identity provider: groups map to teams, so people and their tokens get one automatically,
+      and `claim_needs_team` stops someone with no team claiming a new name
+- [x] OIDC groups: `admin_groups` and team mapping read the `groups` claim
 - [ ] Scoped views: "My activity", team views by default, and other people's names hidden
 - [ ] Team self-service: team leads manage their team's bot tokens, which survive someone leaving
 - [ ] Token rules: a company-wide maximum lifetime, and expiry reminders
@@ -191,6 +191,7 @@ Both read the same lockfiles today, and project reports overwrite each other acr
 - Removing a person from the SSO allow list doesn't revoke their access tokens yet.
 - A project or build name is claimed by whoever reports it first, so a team can take a new name before its
   rightful owner does. An admin can reassign it, and the audit log shows who claimed it.
+- Without SCIM, someone who leaves a team keeps it on their personal tokens until they next sign in.
 - Webhook retries are held in memory, so an alert can be lost on restart. Incidents themselves are
   stored.
 - GitHub Actions, IDE extensions and container images are not covered.

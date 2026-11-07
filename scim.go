@@ -761,19 +761,8 @@ func (s *Server) scimAdmin(ctx context.Context, email string) bool {
 	if len(s.cfg.AdminGroups) == 0 {
 		return false
 	}
-	rows, err := s.db.QueryContext(ctx, `SELECT g.name FROM people_groups g JOIN people_group_members m ON m.group_id=g.id JOIN people p ON p.id=m.person_id WHERE p.email=? AND p.active=1`, email)
-	if err != nil {
-		return false
-	}
-	defer rows.Close()
-	var groups []string
-	for rows.Next() {
-		var g string
-		if rows.Scan(&g) == nil {
-			groups = append(groups, g)
-		}
-	}
-	return s.inAdminGroup(groups)
+	groups, err := s.personSCIMGroups(ctx, email)
+	return err == nil && s.inAdminGroup(groups)
 }
 
 // --- The People page

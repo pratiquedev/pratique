@@ -153,6 +153,9 @@ func (s *Server) lookupClientToken(ctx context.Context, tok string) (principal, 
 	if bot {
 		return principal{Actor: botPrefix + name, Email: owner, Publish: publish, Triage: triage, WhoPulled: whoPulled, Team: team}, true, nil
 	}
+	if team, err = s.personalTeam(ctx, owner, team); err != nil {
+		return principal{}, false, err
+	}
 	return principal{Actor: owner + " (" + name + ")", Email: owner, Publish: publish, Team: team}, true, nil
 }
 
@@ -491,7 +494,7 @@ func (s *Server) uiSSOCallback(w http.ResponseWriter, r *http.Request) {
 		s.ssoFailed(w, r, "sso", errors.New("state mismatch"))
 		return
 	}
-	email, err := s.exchangeCode(r.Context(), r.URL.Query().Get("code"), saved)
+	email, groups, err := s.exchangeCode(r.Context(), r.URL.Query().Get("code"), saved)
 	if errors.Is(err, errEmailUnverified) {
 		s.ssoFailed(w, r, "email", err)
 		return
@@ -511,7 +514,11 @@ func (s *Server) uiSSOCallback(w http.ResponseWriter, r *http.Request) {
 		s.ssoFailed(w, r, "denied", nil)
 		return
 	}
-	if err := s.startSession(r.Context(), w, email); err != nil {
+	if err := s.rememberGroups(r.Context(), email, groups); err != nil {
+		s.serverError(w, r, err)
+		return
+	}
+	if err := s.startSessionAs(r.Context(), w, email, s.inAdminGroup(groups)); err != nil {
 		s.serverError(w, r, err)
 		return
 	}
@@ -522,37 +529,38 @@ func (s *Server) uiSSOCallback(w http.ResponseWriter, r *http.Request) {
 var errEmailUnverified = errors.New("email not verified by the identity provider")
 
 // exchangeCode redeems the code and verifies the ID token's signature, issuer, audience, expiry
-// and nonce. It returns the lowercased, verified email.
-func (s *Server) exchangeCode(ctx context.Context, code string, saved url.Values) (string, error) {
+// and nonce. It returns the lowercased, verified email and the groups the provider listed.
+func (s *Server) exchangeCode(ctx context.Context, code string, saved url.Values) (string, []string, error) {
 	p, err := s.provider()
 	if err != nil {
-		return "", err
+		return "", nil, err
 	}
 	octx := s.oidcContext(ctx)
 	tok, err := s.oauthConfig(p).Exchange(octx, code, oauth2.VerifierOption(saved.Get("v")))
 	if err != nil {
-		return "", fmt.Errorf("exchanging code: %w", err)
+		return "", nil, fmt.Errorf("exchanging code: %w", err)
 	}
 	raw, ok := tok.Extra("id_token").(string)
 	if !ok {
-		return "", errors.New("the token response has no id_token")
+		return "", nil, errors.New("the token response has no id_token")
 	}
 	idt, err := p.Verifier(&oidc.Config{ClientID: s.cfg.OIDCClientID, Now: s.now}).Verify(octx, raw)
 	if err != nil {
-		return "", fmt.Errorf("verifying id_token: %w", err)
+		return "", nil, fmt.Errorf("verifying id_token: %w", err)
 	}
 	if !tokenEqual(idt.Nonce, saved.Get("n")) {
-		return "", errors.New("nonce mismatch")
+		return "", nil, errors.New("nonce mismatch")
 	}
 	var claims struct {
-		Email    string `json:"email"`
-		Verified *bool  `json:"email_verified"`
+		Email    string     `json:"email"`
+		Verified *bool      `json:"email_verified"`
+		Groups   oidcGroups `json:"groups"`
 	}
 	if err := idt.Claims(&claims); err != nil {
-		return "", fmt.Errorf("reading claims: %w", err)
+		return "", nil, fmt.Errorf("reading claims: %w", err)
 	}
 	if claims.Email == "" || (!s.cfg.OIDCTrustEmail && (claims.Verified == nil || !*claims.Verified)) {
-		return "", errEmailUnverified
+		return "", nil, errEmailUnverified
 	}
-	return strings.ToLower(claims.Email), nil
+	return strings.ToLower(claims.Email), claims.Groups, nil
 }

@@ -294,15 +294,16 @@ sso:
 away**, by whichever route they signed in. Tokens they made for bots keep working, because revoking them could
 stop a production build. The audit log says how many remain, so an admin can review them under **Access tokens**.
 
-**Admins from groups.** List the groups that make someone an admin. They can come from SCIM, a SAML attribute
-such as `groups`, or LDAP's `memberOf`, where either the full name or the CN works:
+**Admins from groups.** List the groups that make someone an admin. They can come from SCIM, an OIDC `groups`
+claim in the ID token, a SAML attribute such as `groups`, or LDAP's `memberOf`, where either the full name or the
+CN works:
 
 ```yaml
 sso:
   admin_groups: [pratique-admins]
 ```
 
-A change through SCIM applies at once. SAML and LDAP only say so at sign-in, so it lasts until the session ends,
+A change through SCIM applies at once. OIDC, SAML and LDAP only say so at sign-in, so it lasts until the session ends,
 up to 12 hours. Removing someone through SCIM ends their session, which covers the urgent case.
 
 ## Roles
@@ -389,7 +390,30 @@ matters because these records decide who gets a malware alert and what cleanup k
 
 Records from before this change belong to whoever last reported them. If a different token reports them from
 now on, such as a rotated bot with a new name, reassign the name first. A name nobody owns yet can be taken by
-anyone with a token, so report your important projects early.
+anyone with a token, unless you set `claim_needs_team`, so report your important projects early.
+
+### Teams from identity provider groups
+
+List groups on a team's page, or in the config file, and people join without an admin doing anything:
+
+```yaml
+access:
+  claim_needs_team: true   # someone with no team can't claim a new project or build name
+teams:
+  - name: payments
+    groups: [payments-devs]
+```
+
+- **Personal tokens follow their owner.** A token with no team joins its owner's team, if they have exactly one. If
+  they have several, they choose when creating the token, and can only choose a team they belong to.
+- **Leaving is automatic.** Once someone leaves a team's groups, their personal tokens stop acting for it, and an
+  admin's earlier choice doesn't keep them there.
+- **How fresh it is.** SCIM applies at once. OIDC, SAML and LDAP are as fresh as the person's last sign-in, so without
+  SCIM someone who left keeps the team on their tokens until they next sign in.
+- **If a provider sends no groups,** people lose their teams instead of keeping stale ones. Microsoft Entra ID sends
+  group IDs instead of names unless told otherwise, and leaves them out for people in too many groups, so use SCIM
+  or a filtered groups claim there.
+- **Bot tokens** don't follow a person, so their team stays what an admin chose.
 
 ## Risk rules
 

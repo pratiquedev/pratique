@@ -37,6 +37,7 @@ type Config struct {
 	ClientTokens    map[string]string // CI identities from the environment: name -> token
 	AllowAnonymous  bool              // only ever true on loopback with no configured client tokens
 	AdminToken      string            // break-glass and automation; empty disables it
+	ClaimNeedsTeam  bool              // someone with no team can't claim a new project or build name
 	TrustProxy      bool
 
 	OIDCIssuer                                                                                     string
@@ -122,6 +123,7 @@ func configFromEnv() (Config, error) {
 		Listen:            env("PRATIQUE_LISTEN", "127.0.0.1:8484"),
 		DataDir:           env("PRATIQUE_DATA", "./data"),
 		AdminToken:        os.Getenv("PRATIQUE_ADMIN_TOKEN"),
+		ClaimNeedsTeam:    os.Getenv("PRATIQUE_CLAIM_NEEDS_TEAM") == "true",
 		ClientTokens:      map[string]string{},
 		Reserved:          csvList(os.Getenv("PRATIQUE_RESERVED")),
 		TrustProxy:        os.Getenv("PRATIQUE_TRUST_PROXY") == "true",

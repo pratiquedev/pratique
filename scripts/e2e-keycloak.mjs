@@ -1,16 +1,9 @@
 // Drives Pratique's sign-in through Keycloak's real pages, without a browser. See e2e-keycloak.sh.
 const base = process.argv[2];
 let fails = 0;
-let gaps = 0;
 const check = (ok, what, detail = '') => {
   console.log(`${ok ? 'PASS' : 'FAIL'}  ${what}${!ok && detail ? `\n      ${String(detail).slice(0, 300)}` : ''}`);
   if (!ok) fails++;
-};
-// A gap is behaviour this run confirms is missing, recorded in PLAN.md. It's reported, and it fails the run
-// once it's fixed, so the note can't go stale.
-const gap = (stillMissing, what) => {
-  console.log(`${stillMissing ? 'GAP ' : 'FAIL'}  ${what}${stillMissing ? '' : ' (this now works: update this check and PLAN.md)'}`);
-  if (stillMissing) gaps++; else fails++;
 };
 
 const unescape = (s) => s.replace(/&amp;/g, '&').replace(/&quot;/g, '"').replace(/&#34;/g, '"').replace(/&#39;/g, "'").replace(/&#x3D;/gi, '=').replace(/&#43;/g, '+').replace(/&#x2B;/gi, '+');
@@ -111,7 +104,7 @@ check((await boss.code('/people')) === 200, 'someone in PRATIQUE_ADMINS is an ad
 const secOidc = new Browser();
 await secOidc.signIn(OIDC, 'sec@example.com');
 check((await secOidc.code('/')) === 200, 'someone in the admin group signs in over OIDC');
-gap((await secOidc.code('/people')) === 403, 'OIDC ignores the groups claim, so admin_groups gives no admin rights over OIDC');
+check((await secOidc.code('/people')) === 200, 'the admin group gives admin rights over OIDC');
 
 const unverified = new Browser();
 await unverified.signIn(OIDC, 'unverified@example.com');
@@ -160,6 +153,21 @@ check((await report(token, 'dev/app', [{ registry: 'npm', name: 'lodash', versio
 check((await report(token2, 'dev/app')).status === 403, "a colleague's token can't overwrite it");
 check((await report('prq_not-a-real-token', 'dev/app')).status === 401, 'a made-up token is refused');
 check((await fetch(`${base}/api/inventory`, { method: 'POST', body: '{}' })).status === 401, 'no token is refused');
+
+console.log('--- Teams from groups');
+await boss.post('/teams', { name: 'developers' });
+const savedTeam = await boss.post('/teams/developers', { quarantine: 'inherit', groups: 'developers' });
+check(savedTeam.status === 303, 'an admin maps the developers group to a team', `${savedTeam.status}`);
+check((await tokensPage(dev)).includes('in team developers'), 'a developer sees the team their group put them in');
+const secToken = (await (await secOidc.post('/tokens', { name: 'sec', expires_days: '30' })).text()).match(/prq_[0-9a-f]+/)?.[0];
+check((await report(token, 'team/app', [{ registry: 'npm', name: 'lodash', version: '4.17.21' }])).status === 200, 'an existing token joins the team, and reports for it');
+check((await report(token2, 'team/app')).status === 200, 'a teammate can report the same project, with no admin involved');
+check((await report(secToken, 'team/app')).status === 403, 'someone outside the group is refused');
+check((await report(token2, 'dev/app')).status === 403, 'a name someone owns personally stays theirs until their token next reports it');
+check((await report(token, 'dev/app', [{ registry: 'npm', name: 'lodash', version: '4.17.21' }])).status === 200, "the owner's next report moves the name to the team");
+check((await report(token2, 'dev/app')).status === 200, 'then a teammate can report it too');
+const notMine = await dev.post('/tokens', { name: 'x', expires_days: '30', team: 'someone-elses' });
+check(notMine.status === 403, "a developer can't put a token in a team they aren't in", `${notMine.status}`);
 
 console.log('--- Sign-out');
 await dev2.post('/logout', {});
@@ -224,7 +232,6 @@ await stillWorks.signIn(SAML, 'dev@example.com');
 check((await stillWorks.code('/')) === 200, 'a normal SAML sign-in still works after the attacks');
 
 console.log();
-console.log(gaps ? `${gaps} known gap(s), recorded in PLAN.md` : 'No known gaps');
 if (fails > 0) {
   console.log(`${fails} check(s) failed`);
   process.exit(1);

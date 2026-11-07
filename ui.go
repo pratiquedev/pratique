@@ -1605,8 +1605,13 @@ func (s *Server) renderTokens(w http.ResponseWriter, r *http.Request, created st
 		s.serverError(w, r, err)
 		return
 	}
+	mine, err := s.myTeams(r.Context(), principalOf(r).Email)
+	if err != nil {
+		s.serverError(w, r, err)
+		return
+	}
 	s.render(w, r, http.StatusOK, "tokens", "Access tokens", map[string]any{
-		"List": list, "Pager": page, "Created": created, "Teams": teams, "Expiries": []struct {
+		"MyTeams": mine, "List": list, "Pager": page, "Created": created, "Teams": teams, "Expiries": []struct {
 			Days  int
 			Label string
 		}{{90, "90 days"}, {30, "30 days"}, {365, "1 year"}, {0, "No expiry"}},
@@ -1636,8 +1641,15 @@ func (s *Server) uiCreateToken(w http.ResponseWriter, r *http.Request) {
 	opts := tokenOptions{Publish: publish, Bot: kind == "bot" || kind == "agent", Triage: kind == "agent", WhoPulled: kind == "agent" && r.PostFormValue("who_pulled") == "on"}
 	if team := r.PostFormValue("team"); team != "" {
 		if !p.Admin {
-			s.message(w, r, http.StatusForbidden, "Admin access required", "Only admins can put a token in a team.")
-			return
+			mine, err := s.myTeams(r.Context(), p.Email)
+			if err != nil {
+				s.serverError(w, r, err)
+				return
+			}
+			if !slices.Contains(mine, team) {
+				s.message(w, r, http.StatusForbidden, "That token wasn't created", "You can only put a token in a team you belong to.")
+				return
+			}
 		}
 		t, err := s.loadTeam(r.Context(), team)
 		if err != nil {

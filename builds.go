@@ -120,7 +120,7 @@ func (s *Server) saveBuild(ctx context.Context, p principal, in buildInput) (bui
 	}
 	defer tx.Rollback()
 	now := s.now().Unix()
-	owner, err := claimName(ctx, tx, p, in.Name)
+	owner, err := claimName(ctx, tx, p, in.Name, s.cfg.ClaimNeedsTeam)
 	var refused ownerError
 	if errors.As(err, &refused) {
 		tx.Rollback()

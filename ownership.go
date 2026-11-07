@@ -57,6 +57,9 @@ func ownerLabel(owner string) string {
 type ownerError struct{ Name, Owner string }
 
 func (e ownerError) Error() string {
+	if e.Owner == "" {
+		return fmt.Sprintf("%s has no owner yet, and only a team can claim it. Ask an admin to put your token in a team", e.Name)
+	}
 	return fmt.Sprintf("%s belongs to %s. Report it with that owner's token, or ask an admin to change its owner", e.Name, ownerLabel(e.Owner))
 }
 
@@ -77,8 +80,9 @@ func nameOwner(ctx context.Context, q rowQuerier, name string) (owner string, fo
 }
 
 // claimName decides whether this client may write a name, and returns the owner to store. A token moved
-// into a team brings its own names along. An admin can write anything without taking it over.
-func claimName(ctx context.Context, q rowQuerier, p principal, name string) (string, error) {
+// into a team brings its own names along. An admin can write anything without taking it over. needTeam stops
+// someone with no team from claiming a new name.
+func claimName(ctx context.Context, q rowQuerier, p principal, name string, needTeam bool) (string, error) {
 	owner, found, err := nameOwner(ctx, q, name)
 	if err != nil {
 		return "", err
@@ -86,6 +90,9 @@ func claimName(ctx context.Context, q rowQuerier, p principal, name string) (str
 	mine := writerOwner(p)
 	switch {
 	case !found || owner == "":
+		if needTeam && p.Team == "" && !p.Admin {
+			return "", ownerError{name, ""}
+		}
 		return mine, nil
 	case p.Admin:
 		return owner, nil

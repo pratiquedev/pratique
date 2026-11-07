@@ -79,6 +79,10 @@ func (s *Server) finishSignIn(w http.ResponseWriter, r *http.Request, email, met
 		s.ssoFailed(w, r, "denied", nil)
 		return
 	}
+	if err := s.rememberGroups(ctx, email, groups); err != nil {
+		s.serverError(w, r, err)
+		return
+	}
 	if err := s.startSessionAs(ctx, w, email, s.inAdminGroup(groups)); err != nil {
 		s.serverError(w, r, err)
 		return

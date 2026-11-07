@@ -7,6 +7,11 @@
 
 <form action="/teams/{{$t.Name}}" method="post">
 <section class="panel">
+  <div class="panel-head"><h2>People</h2></div>
+  <div class="field"><label for="groups">Identity provider groups</label><input id="groups" name="groups" value="{{join $t.Groups ", "}}" placeholder="payments-devs, payments-leads" {{if $locked}}disabled{{end}}></div>
+  <p class="muted small panel-note">People in these groups join this team, and so do their personal tokens. Separate groups with commas.</p>
+</section>
+<section class="panel section">
   <div class="panel-head"><h2>Quarantine</h2></div>
   {{if .QuarantineLocked}}<p class="callout">A registry's quarantine is set in the config file, and a team made here can't change it for that registry.</p>{{end}}
   <fieldset class="choice" {{if $locked}}disabled{{end}}>

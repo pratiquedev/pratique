@@ -320,7 +320,7 @@ func (s *Server) saveInventory(ctx context.Context, p principal, project, source
 	}
 	defer tx.Rollback()
 	now := s.now().Unix()
-	owner, err := claimName(ctx, tx, p, project)
+	owner, err := claimName(ctx, tx, p, project, s.cfg.ClaimNeedsTeam)
 	var refused ownerError
 	if errors.As(err, &refused) {
 		tx.Rollback()
@@ -641,7 +641,14 @@ func (s *Server) uiUploadLockfile(w http.ResponseWriter, r *http.Request) {
 		s.message(w, r, http.StatusBadRequest, "That lockfile wasn't added", "It couldn't be read, so check that it's a complete "+path.Base(header.Filename)+".")
 		return
 	}
-	_, err = s.saveInventory(r.Context(), principalOf(r), project, "Uploaded "+path.Base(filepath.ToSlash(header.Filename)), list)
+	p := principalOf(r)
+	if !p.Admin {
+		if p.Team, err = s.personalTeam(r.Context(), p.Email, p.Team); err != nil {
+			s.serverError(w, r, err)
+			return
+		}
+	}
+	_, err = s.saveInventory(r.Context(), p, project, "Uploaded "+path.Base(filepath.ToSlash(header.Filename)), list)
 	var refused ownerError
 	if errors.As(err, &refused) {
 		s.message(w, r, http.StatusForbidden, "That lockfile wasn't added", err.Error()+".")

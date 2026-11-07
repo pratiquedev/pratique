@@ -212,6 +212,9 @@ ALTER TABLE builds ADD COLUMN owner TEXT NOT NULL DEFAULT '';
 UPDATE projects SET owner='actor:'||updated_by;
 UPDATE builds SET owner='actor:'||recorded_by;
 CREATE INDEX builds_name ON builds (name, created_at);
+`, `
+CREATE TABLE person_groups (email TEXT NOT NULL, name TEXT NOT NULL, PRIMARY KEY (email, name));
+CREATE TABLE team_groups (team TEXT NOT NULL, name TEXT NOT NULL, PRIMARY KEY (team, name));
 `}
 
 type event struct {

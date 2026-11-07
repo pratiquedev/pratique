@@ -32,6 +32,7 @@ type team struct {
 	Actor      string
 	UpdatedAt  time.Time
 	Tokens     int
+	Groups     []string // identity provider groups whose people join
 }
 
 type teamKey struct{}
@@ -89,7 +90,12 @@ func (s *Server) loadTeam(ctx context.Context, name string) (*team, error) {
 		}
 		t.Rules[code] = r
 	}
-	return t, rows.Err()
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	rows.Close()
+	t.Groups, err = s.queryStrings(ctx, `SELECT name FROM team_groups WHERE team=? ORDER BY name`, name)
+	return t, err
 }
 
 // applyTeam changes a package's quarantine and rules for a team. A rule for that one package still
@@ -423,11 +429,24 @@ func (s *Server) uiSaveTeam(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 	}
+	if _, err := tx.ExecContext(ctx, `DELETE FROM team_groups WHERE team=?`, name); err != nil {
+		s.serverError(w, r, err)
+		return
+	}
+	groups := csvList(strings.ToLower(r.PostFormValue("groups")))
+	slices.Sort(groups)
+	groups = slices.Compact(groups)
+	for _, g := range groups {
+		if _, err := tx.ExecContext(ctx, `INSERT INTO team_groups (team, name) VALUES (?,?)`, name, g); err != nil {
+			s.serverError(w, r, err)
+			return
+		}
+	}
 	if err := tx.Commit(); err != nil {
 		s.serverError(w, r, err)
 		return
 	}
-	s.logEvent(ctx, event{Actor: actorOf(r), IP: s.clientIP(r), Action: "setting", Rule: "team", Detail: fmt.Sprintf("team %s saved, with %s of its own", name, plural(len(list), "rule"))})
+	s.logEvent(ctx, event{Actor: actorOf(r), IP: s.clientIP(r), Action: "setting", Rule: "team", Detail: fmt.Sprintf("team %s saved, with %s of its own and groups %q", name, plural(len(list), "rule"), groups)})
 	noticeRedirect(w, r, teamPath(name), "team-saved")
 }
 
@@ -438,7 +457,7 @@ func (s *Server) uiDeleteTeam(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	ctx := r.Context()
-	for _, q := range []string{`UPDATE tokens SET team='' WHERE team=?`, `DELETE FROM team_rules WHERE team=?`, `DELETE FROM teams WHERE name=?`} {
+	for _, q := range []string{`DELETE FROM team_groups WHERE team=?`, `UPDATE tokens SET team='' WHERE team=?`, `DELETE FROM team_rules WHERE team=?`, `DELETE FROM teams WHERE name=?`} {
 		if _, err := s.db.ExecContext(ctx, q, name); err != nil {
 			s.serverError(w, r, err)
 			return
