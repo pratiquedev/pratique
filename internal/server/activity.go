@@ -612,3 +612,21 @@ func (s *Server) uiExceptions(w http.ResponseWriter, r *http.Request) {
 		"MoreExceptions": moreExceptions, "ExceptionLimit": maxActiveExceptions, "Truncated": snap.truncated, "Limit": maxBlockedPackages,
 	})
 }
+
+// activityFilters map a filter to event actions. The list is fixed, so it's safe to build SQL from.
+type activityFilter struct {
+	Value, Label string
+	Actions      string
+}
+
+var activityFilters = []activityFilter{
+	{"", "All", ""},
+	{"cleared", "Cleared", "'cleared'"},
+	{"held", "Held", "'held'"},
+	{"flagged", "Flagged", "'flagged'"},
+	{"refused", "Refused", "'refused'"},
+	{"incident", "Incidents", "'incident'"},
+	{"exceptions", "Exceptions", "'override','request'"},
+	{"ai", "AI", "'assessment','hold','ai-access'"},
+	{"admin", "Admin", "'setting','token','login','published','inventory','person','build','write-refused'"},
+}

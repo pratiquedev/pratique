@@ -1,0 +1,414 @@
+package server
+
+import (
+	"context"
+	"database/sql"
+	"errors"
+	"net/http"
+	"slices"
+	"sort"
+	"strings"
+	"time"
+
+	"golang.org/x/mod/module"
+)
+
+type seenPackage struct {
+	Eco, Name string
+	Private   bool
+	SeenAt    time.Time
+	Cleared   int
+	Blocked   int
+}
+
+const (
+	packagesPageSize  = 50
+	incidentsPageSize = 25
+	requestsPageSize  = 25
+	tokensPageSize    = 50
+)
+
+func (s *Server) uiPackages(w http.ResponseWriter, r *http.Request) {
+	q := strings.TrimSpace(r.URL.Query().Get("q"))
+	eco := r.URL.Query().Get("eco")
+	if ecoLabel(eco) == "" {
+		eco = "npm"
+	}
+	ctx := r.Context()
+	const seen = `WITH seen AS (
+		  SELECT eco, name, 0 AS private, fetched_at AS seen_at FROM meta WHERE eco<>'pypi-json'
+		  UNION ALL
+		  SELECT eco, name, 1, max(published_at) FROM private_files GROUP BY eco, name)`
+	const matching = ` FROM seen WHERE ?='' OR lower(name) LIKE '%' || lower(?) || '%'`
+	var total int
+	if err := s.db.QueryRowContext(ctx, seen+` SELECT count(*)`+matching, q, q).Scan(&total); err != nil {
+		s.serverError(w, r, err)
+		return
+	}
+	lookupName := normalizeForEco(eco, q)
+	// Asked separately, because the exact match can be on any page of a search.
+	var exactMatches int
+	if err := s.db.QueryRowContext(ctx, seen+` SELECT count(*) FROM seen WHERE eco=? AND name=?`, eco, lookupName).Scan(&exactMatches); err != nil {
+		s.serverError(w, r, err)
+		return
+	}
+	exact := exactMatches > 0
+	page := newPager(r, total, packagesPageSize)
+	// The counts are only worked out for the page being shown. The exact name comes first in a search.
+	rows, err := s.db.QueryContext(ctx, seen+`, shown AS (
+		  SELECT eco, name, private, seen_at`+matching+`
+		  ORDER BY lower(name)=lower(?) DESC, seen_at DESC, eco, name LIMIT ? OFFSET ?)
+		SELECT eco, name, private, seen_at,
+		  (SELECT count(*) FROM events e WHERE e.eco=shown.eco AND e.name=shown.name AND e.action='cleared'),
+		  (SELECT count(*) FROM events e WHERE e.eco=shown.eco AND e.name=shown.name AND e.action IN ('held','refused'))
+		FROM shown ORDER BY lower(name)=lower(?) DESC, seen_at DESC, eco, name`, q, q, q, page.Size, page.Offset(), q)
+	if err != nil {
+		s.serverError(w, r, err)
+		return
+	}
+	defer rows.Close()
+	var list []seenPackage
+	for rows.Next() {
+		var p seenPackage
+		var ts int64
+		if err := rows.Scan(&p.Eco, &p.Name, &p.Private, &ts, &p.Cleared, &p.Blocked); err != nil {
+			s.serverError(w, r, err)
+			return
+		}
+		p.SeenAt = time.Unix(ts, 0)
+		list = append(list, p)
+	}
+	if err := rows.Err(); err != nil {
+		s.serverError(w, r, err)
+		return
+	}
+	canLookup := q != "" && !exact && validName(eco, lookupName)
+	// A package nobody has requested yet is looked up upstream by its own page.
+	if canLookup && len(list) == 0 {
+		http.Redirect(w, r, "/packages/"+eco+"/"+lookupName, http.StatusSeeOther)
+		return
+	}
+	data := map[string]any{"Q": q, "Eco": eco, "List": list, "CanLookup": canLookup, "LookupName": lookupName, "Pager": page}
+	if q == "" && page.Page == 1 {
+		rules, managed, err := s.packageQuarantines(r.Context())
+		if err != nil {
+			s.serverError(w, r, err)
+			return
+		}
+		data["Rules"], data["ManagedRules"] = rules, managed
+	}
+	s.render(w, r, http.StatusOK, "packages", "Packages", data)
+}
+
+func validName(eco, name string) bool {
+	switch eco {
+	case "npm":
+		return npmName.MatchString(name)
+	case "composer":
+		return composerNameRe.MatchString(name)
+	case "go":
+		return module.CheckPath(name) == nil
+	}
+	return eco == "pypi" && pypiNameRe.MatchString(name)
+}
+
+// release is one version as the UI shows it, with the same verdict clients get.
+type release struct {
+	Version     string
+	Published   time.Time
+	Verdict     verdict
+	Status      string
+	PulledBy    []string
+	Pending     bool
+	Assessments []assessment
+	Provenance  *provenanceRow
+	Unique      []riskSignal // warnings explained on this row
+	Repeated    []riskSignal // warnings explained once, above the table
+	Vulns       []malEntry   // the reports behind this version's vulnerability warning
+}
+
+// vulnSummary is one report and how many of a package's versions it affects.
+type vulnSummary struct {
+	malEntry
+	Affected int
+}
+
+// groupVulns lists each report once, worst and widest first, with how many versions have any.
+func groupVulns(rels []release) ([]vulnSummary, int) {
+	byID := map[string]*vulnSummary{}
+	versions := 0
+	for _, r := range rels {
+		if len(r.Vulns) > 0 {
+			versions++
+		}
+		for _, v := range r.Vulns {
+			if byID[v.ID] == nil {
+				byID[v.ID] = &vulnSummary{malEntry: v}
+			}
+			byID[v.ID].Affected++
+		}
+	}
+	out := make([]vulnSummary, 0, len(byID))
+	for _, v := range byID {
+		out = append(out, *v)
+	}
+	sort.Slice(out, func(i, j int) bool {
+		a, b := out[i], out[j]
+		if ra, rb := severityRank[a.Sev()], severityRank[b.Sev()]; ra != rb {
+			return ra > rb
+		}
+		if a.Affected != b.Affected {
+			return a.Affected > b.Affected
+		}
+		return a.ID < b.ID
+	})
+	return out, versions
+}
+
+// repeatedSignal is a warning several versions share, word for word.
+type repeatedSignal struct {
+	riskSignal
+	Versions int
+}
+
+// groupRepeatedSignals finds the warnings shared by several versions, so the same sentence isn't
+// repeated down the table, and leaves anything that differs between versions on its own row.
+// Vulnerabilities are left to groupVulns, because their one-line text hides most of the reports.
+func groupRepeatedSignals(rels []release) []repeatedSignal {
+	counts := map[riskSignal]int{}
+	var order []riskSignal
+	for _, r := range rels {
+		for _, sig := range r.Verdict.Signals {
+			if sig.Code == "cve" {
+				continue
+			}
+			if counts[sig] == 0 {
+				order = append(order, sig)
+			}
+			counts[sig]++
+		}
+	}
+	for i := range rels {
+		for _, sig := range rels[i].Verdict.Signals {
+			if sig.Code == "cve" {
+				continue
+			}
+			if counts[sig] > 1 {
+				rels[i].Repeated = append(rels[i].Repeated, sig)
+			} else {
+				rels[i].Unique = append(rels[i].Unique, sig)
+			}
+		}
+	}
+	var out []repeatedSignal
+	for _, sig := range order {
+		if counts[sig] > 1 {
+			out = append(out, repeatedSignal{sig, counts[sig]})
+		}
+	}
+	sort.SliceStable(out, func(i, j int) bool { return out[i].Versions > out[j].Versions })
+	return out
+}
+
+// releases evaluates every version of a package using the same check as the proxy paths. A
+// Python version is judged by its newest file, the one most recently able to change.
+func (s *Server) releases(ctx context.Context, eco, name string) ([]release, error) {
+	pol, err := s.policyFor(ctx, eco, name)
+	if err != nil {
+		return nil, err
+	}
+	versions, err := s.packageVersions(ctx, eco, name)
+	if err != nil {
+		return nil, err
+	}
+	out := make([]release, 0, len(versions))
+	for v, info := range versions {
+		vd := pol.check(v, info.Published, info.Facts)
+		rel := release{Version: v, Published: info.Published, Verdict: vd, Status: vd.Status()}
+		if slices.ContainsFunc(vd.Signals, func(sig riskSignal) bool { return sig.Code == "cve" }) {
+			rel.Vulns = pol.vulnHits(v)
+		}
+		out = append(out, rel)
+	}
+	sort.Slice(out, func(i, j int) bool {
+		if !out[i].Published.Equal(out[j].Published) {
+			return out[i].Published.After(out[j].Published)
+		}
+		return out[i].Version > out[j].Version
+	})
+	return out, nil
+}
+
+func (s *Server) privateReleases(ctx context.Context, eco, name string) ([]release, error) {
+	files, err := s.privateFiles(ctx, eco, name)
+	if err != nil {
+		return nil, err
+	}
+	seen := map[string]bool{}
+	var out []release
+	for _, f := range files {
+		if seen[f.Version] {
+			continue
+		}
+		seen[f.Version] = true
+		out = append(out, release{Version: f.Version, Published: f.PublishedAt, Status: "cleared",
+			Verdict: verdict{OK: true, Rule: "private", Reason: "Private package published by " + f.Publisher}})
+	}
+	return out, nil
+}
+
+func (s *Server) uiPackage(w http.ResponseWriter, r *http.Request) {
+	ctx := r.Context()
+	teams, err := s.allTeams(ctx)
+	if err != nil {
+		s.serverError(w, r, err)
+		return
+	}
+	viewTeam := r.URL.Query().Get("team")
+	if slices.ContainsFunc(teams, func(t team) bool { return t.Name == viewTeam }) {
+		ctx = withTeam(ctx, viewTeam)
+	} else {
+		viewTeam = ""
+	}
+	eco, name := r.PathValue("eco"), normalizeForEco(r.PathValue("eco"), r.PathValue("name"))
+	if !validName(eco, name) {
+		s.message(w, r, http.StatusNotFound, "No such package", "Package names may use letters, numbers, dots, dashes and underscores. npm scopes are also allowed.")
+		return
+	}
+	private, err := s.isPrivate(ctx, eco, name)
+	if err != nil {
+		s.serverError(w, r, err)
+		return
+	}
+	var rels []release
+	if private {
+		rels, err = s.privateReleases(ctx, eco, name)
+		if err == nil && len(rels) == 0 {
+			s.message(w, r, http.StatusOK, name+" is reserved", "This name matches PRATIQUE_RESERVED, so it's never looked up upstream, and nothing has been published under it yet. Keeping it local is what stops dependency confusion.")
+			return
+		}
+	} else {
+		rels, err = s.releases(ctx, eco, name)
+	}
+	switch {
+	case errors.Is(err, errNotFound):
+		s.message(w, r, http.StatusNotFound, name+" not found", "The upstream "+ecoLabel(eco)+" registry has no package with this name.")
+		return
+	case errors.Is(err, errIntelUnavailable):
+		s.message(w, r, http.StatusServiceUnavailable, "Threat data is unavailable", "Pratique can't reach OSV and has no earlier report for "+name+", so it won't serve this package. Try again once OSV is reachable.")
+		return
+	case err != nil:
+		s.serverError(w, r, err)
+		return
+	}
+
+	repeated := groupRepeatedSignals(rels)
+	vulns, vulnVersions := groupVulns(rels)
+
+	pullers := map[string][]string{}
+	rows, err := s.db.QueryContext(ctx, `SELECT DISTINCT version, actor FROM events WHERE eco=? AND name=? AND action='cleared'`, eco, name)
+	if err != nil {
+		s.serverError(w, r, err)
+		return
+	}
+	defer rows.Close()
+	for rows.Next() {
+		var v, a string
+		if err := rows.Scan(&v, &a); err != nil {
+			s.serverError(w, r, err)
+			return
+		}
+		pullers[v] = append(pullers[v], a)
+	}
+	pending := map[string]bool{}
+	pr, err := s.db.QueryContext(ctx, `SELECT version FROM requests WHERE eco=? AND name=? AND status='pending'`, eco, name)
+	if err != nil {
+		s.serverError(w, r, err)
+		return
+	}
+	defer pr.Close()
+	for pr.Next() {
+		var v string
+		if err := pr.Scan(&v); err != nil {
+			s.serverError(w, r, err)
+			return
+		}
+		pending[v] = true
+	}
+	assessments, err := s.assessmentsFor(ctx, eco, name)
+	if err != nil {
+		s.serverError(w, r, err)
+		return
+	}
+	counts := map[string]int{}
+	total := len(rels)
+	for i := range rels {
+		rels[i].PulledBy = pullers[rels[i].Version]
+		rels[i].Pending = pending[rels[i].Version]
+		rels[i].Assessments = assessments[rels[i].Version]
+		counts[rels[i].Status]++
+	}
+	if len(rels) > maxVersionsShown {
+		rels = rels[:maxVersionsShown]
+	}
+	ovs, err := s.overridesFor(ctx, eco, name)
+	if err != nil {
+		s.serverError(w, r, err)
+		return
+	}
+	events, err := s.recentEvents(ctx, `eco=? AND name=?`, 10, eco, name)
+	if err != nil {
+		s.serverError(w, r, err)
+		return
+	}
+	q, source, err := s.quarantineFor(ctx, eco, name)
+	if err != nil {
+		s.serverError(w, r, err)
+		return
+	}
+	prov, err := s.provenanceFor(ctx, eco, name)
+	if err != nil {
+		s.serverError(w, r, err)
+		return
+	}
+	var latestVerified *provenanceRow
+	for i := range rels {
+		if p, ok := prov[rels[i].Version]; ok {
+			rels[i].Provenance = &p
+		}
+	}
+	for _, p := range prov {
+		if p.Status == "verified" && (latestVerified == nil || p.Published.After(latestVerified.Published)) {
+			c := p
+			latestVerified = &c
+		}
+	}
+	var requiredRepo string
+	if err := s.db.QueryRowContext(ctx, `SELECT repo FROM package_repos WHERE eco=? AND name=?`, eco, name).Scan(&requiredRepo); err != nil && !errors.Is(err, sql.ErrNoRows) {
+		s.serverError(w, r, err)
+		return
+	}
+	qValue, qHours := windowInputs(q)
+	var usedBy []projectUse
+	if all, err := s.projectsUsing(ctx, name, ""); err == nil {
+		for _, u := range all {
+			if u.Eco == eco && u.Name == name {
+				usedBy = append(usedBy, u)
+			}
+		}
+	}
+	builds, err := s.buildsTouching(ctx, eco, name, "")
+	if err != nil {
+		s.serverError(w, r, err)
+		return
+	}
+	s.render(w, r, http.StatusOK, "package", name, map[string]any{
+		"UsedBy": usedBy, "Builds": builds, "RepeatedSignals": repeated, "Vulns": vulns, "VulnVersions": vulnVersions,
+		"Teams": teams, "ViewTeam": viewTeam,
+		"LatestVerified": latestVerified, "RequiredRepo": requiredRepo, "CanRequireRepo": eco == "npm" || eco == "pypi",
+		"Eco": eco, "Name": name, "Private": private, "Releases": rels, "Total": total, "Shown": len(rels),
+		"Cleared": counts["cleared"], "Held": counts["held"], "Refused": counts["refused"],
+		"Overrides": ovs, "Events": events, "Quarantine": q, "QuarantineSource": source, "QuarantineValue": qValue, "QuarantineHours": qHours, "QuarantineManaged": s.managedQuarantine(eco, name),
+		"Expiries": expiryOptions,
+	})
+}
