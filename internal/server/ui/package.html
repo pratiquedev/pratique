@@ -178,6 +178,7 @@
   {{$w := .}}
   {{if not $private}}
   <div class="why-action" id="exception">
+    {{with $w.Request}}<p class="request-status">{{if eq .Status "pending"}}<span class="pill pill-held"><span class="dot" aria-hidden="true"></span>Request pending</span> {{.Requester}} asked for an exception. An admin hasn't decided yet.{{else if eq .Status "approved"}}<span class="pill pill-cleared"><span class="dot" aria-hidden="true"></span>Request approved</span> {{.DecidedBy}} approved {{.Requester}}'s request <span title="{{absolute .DecidedAt}}">{{ago .DecidedAt}}</span>.{{else}}<span class="pill pill-refused"><span class="dot" aria-hidden="true"></span>Request denied</span> {{.DecidedBy}} denied {{.Requester}}'s request <span title="{{absolute .DecidedAt}}">{{ago .DecidedAt}}</span>.{{end}}{{with .Note}} Note: “{{.}}”{{end}}</p>{{end}}
     {{if $admin}}
     <form action="/overrides" method="post" class="why-form">
       <input type="hidden" name="eco" value="{{$eco}}"><input type="hidden" name="name" value="{{$name}}"><input type="hidden" name="version" value="{{$w.Version}}">

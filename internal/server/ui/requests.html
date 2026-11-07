@@ -16,20 +16,22 @@
         <span class="muted small nowrap" title="{{absolute .CreatedAt}}">{{ago .CreatedAt}}</span>
       </div>
       <p class="card-body">{{.Reason}}</p>
-      <p class="muted small">Requested by {{.Requester}}. <a href="{{pkgpath .Eco .Name}}">Open the package</a> to see its warnings and threat reports. Pratique never downloads a release that isn't cleared, so its code can't be compared until someone allows it.</p>
+      <p class="muted small">Requested by {{.Requester}}.</p>
+      <dl class="request-facts">
+        {{with .Decision}}<div><dt>Decision now</dt><dd>{{template "status" .Status}} <span>{{title .Reason}}</span></dd></div>
+        {{if .Signals}}<div><dt>Warnings</dt><dd class="signals-inline">{{range .Signals}}<span class="tag tag-warn" title="{{.Detail}}">{{ruleLabel .Code}}</span>{{end}}</dd></div>{{end}}{{else}}<div><dt>Decision now</dt><dd class="muted">Not checked yet. Open the version to evaluate it.</dd></div>{{end}}
+        <div><dt>Who has it</dt><dd>{{if .Pulled}}<strong class="count-held">Already pulled by {{plural .Pulled "client"}}</strong>{{else}}No client has it yet{{end}}{{if .Projects}}, listed in {{plural .Projects "project lockfile"}}{{end}}</dd></div>
+      </dl>
+      <p class="small"><a href="{{pkgpath .Eco .Name}}?version={{.Version}}#why">See every check for {{.Version}}</a> <span class="muted">Pratique never downloads a release that isn't cleared, so its code can't be compared until someone allows it.</span></p>
       {{with .MalwareWarning}}<p class="form-error">{{.}}</p>{{end}}
       {{range .Assessments}}{{template "assessment" .}}{{end}}
-      {{if $admin}}
-      <div class="decide">
-        <form action="/requests/{{.ID}}/approve" method="post" class="inline-form"><input type="hidden" name="page" value="{{$.Data.Pager.Page}}">
-          <div class="field"><label for="exp-{{.ID}}">Allow for</label><select id="exp-{{.ID}}" name="expires_days">{{range $expiries}}<option value="{{.Days}}">{{.Label}}</option>{{end}}</select></div>
-          <button type="submit" class="button button-primary">Approve</button>
-        </form>
-        <form action="/requests/{{.ID}}/deny" method="post" class="inline-form"><input type="hidden" name="page" value="{{$.Data.Pager.Page}}">
-          <div class="field field-grow"><label for="note-{{.ID}}">Note for the requester (optional)</label><input id="note-{{.ID}}" name="note" maxlength="500"></div>
-          <button type="submit" class="button">Deny</button>
-        </form>
-      </div>
+      {{if $admin}}{{$suggest := .SuggestDays}}
+      <form action="/requests/{{.ID}}/approve" method="post" class="decide-form"><input type="hidden" name="page" value="{{$.Data.Pager.Page}}">
+        <div class="field"><label for="exp-{{.ID}}">Allow for</label><select id="exp-{{.ID}}" name="expires_days">{{range $expiries}}<option value="{{.Days}}" {{if eq .Days $suggest}}selected{{end}}>{{.Label}}</option>{{end}}</select></div>
+        <div class="field field-grow"><label for="note-{{.ID}}">Note for the requester (optional)</label><input id="note-{{.ID}}" name="note" maxlength="500"></div>
+        <div class="button-row"><button type="submit" class="button button-primary">Approve</button><button type="submit" formaction="/requests/{{.ID}}/deny" class="button">Deny</button></div>
+      </form>
+      {{with .Decision}}{{if not .Until.IsZero}}<p class="muted small">Its quarantine ends {{ago .Until}}, so the allow is preset to cover that.</p>{{end}}{{end}}
       {{end}}
     </li>
     {{end}}

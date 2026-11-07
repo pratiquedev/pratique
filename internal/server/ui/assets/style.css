@@ -1099,3 +1099,10 @@ a.tag:hover { border-color: var(--border-strong); text-decoration: underline; }
 .js .facet-apply { display: none; }
 .js-only { display: none; }
 .js .js-only { display: inline-flex; }
+.request-facts { display: grid; gap: 6px; margin: 10px 0; font-size: 13px; }
+.request-facts > div { display: grid; grid-template-columns: 7.5rem minmax(0, 1fr); gap: 12px; align-items: baseline; }
+.request-facts dt { color: var(--muted); }
+.request-facts dd { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; }
+.decide-form { display: flex; flex-wrap: wrap; align-items: flex-end; gap: 10px; margin-top: 14px; padding-top: 14px; border-top: 1px solid var(--border); }
+@media (max-width: 700px) { .request-facts > div { grid-template-columns: minmax(0, 1fr); gap: 2px; } }
+.request-status { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; margin-bottom: 12px; font-size: 13.5px; }

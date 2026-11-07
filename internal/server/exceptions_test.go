@@ -265,3 +265,37 @@ func TestPendingRequestsAreCapped(t *testing.T) {
 		t.Fatalf("over the cap: %d", got)
 	}
 }
+
+// An approver sees the decision and who already has the version, the allow covers the rest of a
+// quarantine, and whoever asked hears the outcome.
+func TestRequestsCarryTheirContext(t *testing.T) {
+	w := newWorld(t)
+	got := w.webhookCapture()
+	w.addNPMSpec("waits", []npmSpec{{Version: "1.0.0", Time: days(60), Publisher: "a", License: "MIT"}, {Version: "1.1.0", Time: days(1), Publisher: "a", License: "MIT"}})
+	w.s.cfg.Allowed = []string{"@example.com"}
+	dev := w.sessionFor("dev@example.com")
+	w.form(dev, "/requests", url.Values{"eco": {"npm"}, "name": {"waits"}, "version": {"1.1.0"}, "reason": {"needed"}})
+	<-got // the request itself
+	admin := w.adminBrowser()
+	_, page := w.page(admin, "/requests")
+	for _, want := range []string{"Decision now", "In quarantine until", "No client has it yet", `<option value="7" selected>`, `formaction="/requests/1/deny"`} {
+		if !strings.Contains(page, want) {
+			t.Fatalf("the request card lacks %q", want)
+		}
+	}
+	if code, _, _ := w.form(admin, "/requests/1/approve", url.Values{"expires_days": {"7"}, "note": {"until it clears"}}); code >= 400 {
+		t.Fatalf("approve: %d", code)
+	}
+	select {
+	case m := <-got:
+		if !strings.Contains(m, "approved") || !strings.Contains(m, "until it clears") {
+			t.Fatalf("the webhook should say so: %s", m)
+		}
+	case <-time.After(2 * time.Second):
+		t.Fatal("no webhook for the decision")
+	}
+	_, page = w.page(dev, "/packages/npm/waits?version=1.1.0")
+	if !strings.Contains(page, "Request approved") || !strings.Contains(page, "until it clears") {
+		t.Fatal("whoever asked should see the outcome on the version")
+	}
+}

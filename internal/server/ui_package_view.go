@@ -87,6 +87,7 @@ type evidence struct {
 type whyCard struct {
 	Version, Status, Summary string
 	Pending                  bool
+	Request                  *exceptionRequest // the latest request for this version, so whoever asked sees the outcome
 	Verdict                  policy.Verdict
 	Steps                    []policy.Step
 	Evidence                 []evidence
@@ -339,4 +340,18 @@ func (s *Server) packageTree(ctx context.Context, eco, name, filter string, rels
 		t.Ecos = append(t.Ecos, te)
 	}
 	return t, nil
+}
+
+func (s *Server) latestRequest(ctx context.Context, eco, name, version string) *exceptionRequest {
+	var e exceptionRequest
+	var decided int64
+	err := s.db.QueryRowContext(ctx, `SELECT id, requester, status, decided_by, note, coalesce(decided_at,0) FROM requests
+		WHERE eco=? AND name=? AND version=? ORDER BY id DESC LIMIT 1`, eco, name, version).Scan(&e.ID, &e.Requester, &e.Status, &e.DecidedBy, &e.Note, &decided)
+	if err != nil {
+		return nil
+	}
+	if decided > 0 {
+		e.DecidedAt = time.Unix(decided, 0)
+	}
+	return &e
 }

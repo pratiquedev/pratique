@@ -386,6 +386,7 @@ func (s *Server) uiPackage(w http.ResponseWriter, r *http.Request) {
 		rels[i].Pinned, rels[i].Pulls30, rels[i].Requests, rels[i].Clients = st.Pinned, st.Pulls30, st.Requests, st.Clients
 		if selected != "" && rels[i].Version == selected {
 			why = s.explainRelease(rels[i], pol, infos, st)
+			why.Request = s.latestRequest(ctx, eco, name, selected)
 		}
 	}
 	allRels := rels

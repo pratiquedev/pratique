@@ -5,7 +5,9 @@ import (
 	"database/sql"
 	"errors"
 	"fmt"
+	"math"
 	"net/http"
+	"net/url"
 	"path/filepath"
 	"regexp"
 	"strconv"
@@ -137,6 +139,39 @@ type exceptionRequest struct {
 	Status, DecidedBy, Note, MalwareWarning string
 	CreatedAt, DecidedAt, ExpiresAt         time.Time
 	Assessments                             []assessment
+	// What an approver needs beside the request: the decision, and who already has the version.
+	Decision         *policy.Verdict
+	Pulled, Projects int
+	SuggestDays      int // the expiry that covers the rest of a quarantine, so the request doesn't recur
+}
+
+// requestContext fills in a pending request's decision from cached data, so the page never waits on a
+// registry, and counts who already has the version.
+func (s *Server) requestContext(ctx context.Context, e *exceptionRequest) {
+	e.SuggestDays = expiryOptions[0].Days
+	if rels, err := s.releases(preferCached(ctx), e.Eco, e.Name); err == nil {
+		for _, rel := range rels {
+			if rel.Version == e.Version {
+				v := rel.Verdict
+				e.Decision = &v
+				break
+			}
+		}
+	}
+	if e.Decision != nil && !e.Decision.Until.IsZero() {
+		need := int(math.Ceil(e.Decision.Until.Sub(s.now()).Hours() / 24))
+		e.SuggestDays = 0
+		for _, o := range expiryOptions {
+			if o.Days >= need {
+				e.SuggestDays = o.Days
+				break
+			}
+		}
+	}
+	s.db.QueryRowContext(ctx, `SELECT
+		(SELECT count(DISTINCT actor) FROM events WHERE eco=? AND name=? AND version=? AND action='cleared'),
+		(SELECT count(*) FROM project_packages WHERE eco=? AND name=? AND version=?)`,
+		e.Eco, e.Name, e.Version, e.Eco, e.Name, e.Version).Scan(&e.Pulled, &e.Projects)
 }
 
 func (s *Server) uiRequests(w http.ResponseWriter, r *http.Request) {
@@ -196,6 +231,7 @@ func (s *Server) uiRequests(w http.ResponseWriter, r *http.Request) {
 		if list, err := s.assessmentsFor(ctx, e.Eco, e.Name); err == nil {
 			e.Assessments = list[e.Version]
 		}
+		s.requestContext(ctx, &e)
 		pending = append(pending, e)
 	}
 	s.render(w, r, http.StatusOK, "requests", "Exception requests", map[string]any{"Pending": pending, "Decided": decided, "Expiries": expiryOptions, "Pager": page})
@@ -274,8 +310,13 @@ func (s *Server) uiApproveRequest(w http.ResponseWriter, r *http.Request) {
 	}
 	defer tx.Rollback()
 	var eco, name, version, reason, requester string
-	err = tx.QueryRowContext(ctx, `UPDATE requests SET status='approved', decided_by=?, decided_at=?, expires_at=? WHERE id=? AND status='pending'
-		RETURNING eco, name, version, reason, requester`, actorOf(r), s.now().Unix(), expires, id).Scan(&eco, &name, &version, &reason, &requester)
+	note := strings.TrimSpace(r.PostFormValue("note"))
+	if len(note) > 500 {
+		s.message(w, r, http.StatusBadRequest, "That note is too long", "Keep the note to 500 characters or fewer.")
+		return
+	}
+	err = tx.QueryRowContext(ctx, `UPDATE requests SET status='approved', decided_by=?, decided_at=?, expires_at=?, note=? WHERE id=? AND status='pending'
+		RETURNING eco, name, version, reason, requester`, actorOf(r), s.now().Unix(), expires, note, id).Scan(&eco, &name, &version, &reason, &requester)
 	if errors.Is(err, sql.ErrNoRows) {
 		s.message(w, r, http.StatusConflict, "This request was already decided", "Another admin may have just reviewed it. Check the list of requests.")
 		return
@@ -293,6 +334,7 @@ func (s *Server) uiApproveRequest(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	s.logEvent(ctx, event{Actor: actorOf(r), IP: s.clientIP(r), Eco: eco, Name: name, Version: version, Action: "request", Rule: "approved", Detail: "requested by " + requester + ": " + reason})
+	s.notifyRequester(eco, name, version, requester, "approved", note)
 	noticeRedirect(w, r, samePage(r, "/requests"), "request-approved")
 }
 
@@ -320,5 +362,16 @@ func (s *Server) uiDenyRequest(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	s.logEvent(ctx, event{Actor: actorOf(r), IP: s.clientIP(r), Eco: eco, Name: name, Version: version, Action: "request", Rule: "denied", Detail: "requested by " + requester + ". " + note})
+	s.notifyRequester(eco, name, version, requester, "denied", note)
 	noticeRedirect(w, r, samePage(r, "/requests"), "request-denied")
+}
+
+// notifyRequester tells the alert webhook a request was decided, so whoever asked doesn't have to keep
+// checking. The requester also sees it on the version's page.
+func (s *Server) notifyRequester(eco, name, version, requester, outcome, note string) {
+	body := "Requested by " + requester + ". " + s.cfg.PublicURL + "/packages/" + eco + "/" + name + "?version=" + url.QueryEscape(version) + "#why"
+	if note != "" {
+		body = "Note: " + note + "\n" + body
+	}
+	s.notify(fmt.Sprintf("Pratique: exception request for %s@%s %s", name, version, outcome), body)
 }
