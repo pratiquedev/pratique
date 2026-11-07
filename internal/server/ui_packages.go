@@ -469,7 +469,7 @@ func (s *Server) uiPackage(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 	s.render(w, r, http.StatusOK, "package", name, map[string]any{
-		"Tab": tab, "Selected": selected, "VPager": vpage, "Matched": matched, "Why": why, "Facets": facets, "Tree": tree, "PkgPath": pkgPath(eco, name),
+		"Removable": removableExceptions(ovs), "Tab": tab, "Selected": selected, "VPager": vpage, "Matched": matched, "Why": why, "Facets": facets, "Tree": tree, "PkgPath": pkgPath(eco, name),
 		"UsedBy": usedBy, "Builds": builds, "RepeatedSignals": repeated, "Vulns": vulns, "VulnVersions": vulnVersions,
 		"Teams": teams, "ViewTeam": viewTeam,
 		"LatestVerified": latestVerified, "RequiredRepo": requiredRepo, "CanRequireRepo": eco == "npm" || eco == "pypi",
@@ -478,4 +478,16 @@ func (s *Server) uiPackage(w http.ResponseWriter, r *http.Request) {
 		"Overrides": ovs, "Events": events, "Quarantine": q, "QuarantineSource": source, "QuarantineValue": qValue, "QuarantineHours": qHours, "QuarantineManaged": s.managedQuarantine(eco, name),
 		"Expiries": expiryOptions,
 	})
+}
+
+// removableExceptions are the versions with an exception someone can remove here, which excludes ones
+// set in the config file.
+func removableExceptions(ovs []policy.Override) map[string]bool {
+	out := map[string]bool{}
+	for _, o := range ovs {
+		if !o.Managed {
+			out[o.Version] = true
+		}
+	}
+	return out
 }

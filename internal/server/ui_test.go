@@ -506,3 +506,19 @@ func TestActivityQueryBar(t *testing.T) {
 		t.Fatalf("missing event: %d", code)
 	}
 }
+
+// An exception can be removed from the version it's on, not only from the Policy tab.
+func TestExceptionRemovableFromItsVersion(t *testing.T) {
+	w := newWorld(t)
+	w.addNPMSpec("pinned", []npmSpec{{Version: "1.0.0", Time: days(60), Publisher: "a", License: "MIT"}})
+	admin := w.adminBrowser()
+	w.form(admin, "/overrides", url.Values{"eco": {"npm"}, "name": {"pinned"}, "version": {"1.0.0"}, "action": {"block"}, "reason": {"Testing"}, "expires_days": {"0"}})
+	_, page := w.page(admin, "/packages/npm/pinned")
+	if !strings.Contains(page, "Remove exception<span class=\"sr\"> for 1.0.0") || !strings.Contains(page, `href="/packages/npm/pinned?tab=policy#exceptions"`) {
+		t.Fatal("the versions table should offer to remove it")
+	}
+	w.form(admin, "/overrides/delete", url.Values{"eco": {"npm"}, "name": {"pinned"}, "version": {"1.0.0"}})
+	if _, page := w.page(admin, "/packages/npm/pinned"); strings.Contains(page, "Remove exception") {
+		t.Fatal("it should be gone")
+	}
+}

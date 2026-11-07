@@ -1060,3 +1060,5 @@ a.time-cell:hover { color: var(--text); text-decoration: underline; }
 .query-help p { margin-top: 6px; max-width: 90ch; }
 .event-note { padding: 0 18px 16px; }
 .histo .panel-head { margin-bottom: 6px; align-items: center; }
+.inline-remove { margin-top: 6px; }
+a.tag:hover { border-color: var(--border-strong); text-decoration: underline; }

@@ -14,11 +14,11 @@
       <h1 class="code-title">{{.Name}}</h1>
       <div class="pkg-badges">
         <span class="tag tag-secondary">{{ecoLabel .Eco}}</span>
-        {{if .Private}}<span class="tag tag-solid">Private</span>{{else}}<span class="tag">Quarantine {{window .Quarantine}}</span>{{end}}
+        {{if .Private}}<span class="tag tag-solid">Private</span>{{else}}<a class="tag" href="{{$base}}?tab=policy#quarantine" title="{{if eq .QuarantineSource "package"}}Set for this package{{else}}Inherited{{end}}. Change it on the Policy tab">Quarantine {{window .Quarantine}}{{if eq .QuarantineSource "package"}}, set here{{end}}</a>{{end}}
         {{if .RequiredRepo}}<span class="tag tag-good">{{template "icon" "check"}}Provenance required</span>{{end}}
         {{with .LatestVerified}}<span class="tag tag-good" title="{{.RepoName}}">Verified builds</span>{{end}}
         {{if .UsedBy}}<span class="tag">Used by {{plural (len .UsedBy) "project"}}</span>{{end}}
-        {{if .Overrides}}<span class="tag tag-warn">{{plural (len .Overrides) "exception"}}</span>{{end}}
+        {{if .Overrides}}<a class="tag tag-warn" href="{{$base}}?tab=policy#exceptions" title="See or remove them on the Policy tab">{{plural (len .Overrides) "exception"}}</a>{{end}}
         {{if .Refused}}<span class="tag tag-refused">{{.Refused}} refused</span>{{end}}
       </div>
     </div>
@@ -123,7 +123,7 @@
     <tr {{if and $sel (eq .Version $sel)}}aria-selected="true"{{end}}>
       <td class="nowrap">{{if .Version}}<a class="pkg-link" href="{{$base}}?version={{.Version}}#why">{{.Version}}</a>{{else}}<span class="muted">Unreadable filename</span>{{end}}</td>
       <td class="nowrap" data-label="Decision">{{template "status" .Status}}</td>
-      <td class="cell-why" data-label="Rule">{{ruleName .Verdict.Rule}}{{if ne .Verdict.Rule "age"}}<span class="cell-sub">{{title .Verdict.Reason}}</span>{{end}}{{if .Verdict.Signals}}<ul class="signals">{{range .Unique}}<li title="{{.Detail}}"><strong>{{ruleLabel .Code}}:</strong> {{.Detail}}</li>{{end}}{{range .Repeated}}<li title="{{.Detail}}"><strong>{{ruleLabel .Code}}</strong></li>{{end}}{{if .Vulns}}<li><details class="vuln-summary"><summary><strong>Known vulnerabilities:</strong> {{len .Vulns}}{{with (index .Vulns 0).Sev}}, worst {{.}}{{end}}</summary><ul class="vuln-list">{{range .Vulns}}<li>{{template "vuln" .}}</li>{{end}}</ul></details></li>{{end}}</ul>{{end}}{{range .Assessments}}{{template "assessment" .}}{{end}}</td>
+      <td class="cell-why" data-label="Rule">{{ruleName .Verdict.Rule}}{{if ne .Verdict.Rule "age"}}<span class="cell-sub">{{title .Verdict.Reason}}</span>{{end}}{{if and $admin (eq .Verdict.Rule "override") (index $.Data.Removable .Version)}}<form action="/overrides/delete" method="post" class="inline-remove"><input type="hidden" name="eco" value="{{$eco}}"><input type="hidden" name="name" value="{{$name}}"><input type="hidden" name="version" value="{{.Version}}"><button type="submit" class="button button-small">Remove exception<span class="sr"> for {{.Version}}</span></button></form>{{end}}{{if .Verdict.Signals}}<ul class="signals">{{range .Unique}}<li title="{{.Detail}}"><strong>{{ruleLabel .Code}}:</strong> {{.Detail}}</li>{{end}}{{range .Repeated}}<li title="{{.Detail}}"><strong>{{ruleLabel .Code}}</strong></li>{{end}}{{if .Vulns}}<li><details class="vuln-summary"><summary><strong>Known vulnerabilities:</strong> {{len .Vulns}}{{with (index .Vulns 0).Sev}}, worst {{.}}{{end}}</summary><ul class="vuln-list">{{range .Vulns}}<li>{{template "vuln" .}}</li>{{end}}</ul></details></li>{{end}}</ul>{{end}}{{range .Assessments}}{{template "assessment" .}}{{end}}</td>
       <td class="nowrap" data-label="Published">{{if .Published.IsZero}}<span class="muted">Unknown</span>{{else}}<span title="{{absolute .Published}}">{{.Published.UTC.Format "2 Jan 2006"}}</span>{{end}}<span class="cell-sub">{{if eq .Status "held"}}{{with .Verdict.Until}}{{if not .IsZero}}Clears {{ago .}}{{end}}{{end}}{{else if .Requests}}Requested {{plural .Requests "time"}}{{else if .PulledBy}}Pulled by {{plural (len .PulledBy) "client"}}{{else}}Not requested{{end}}</span></td>
       {{if not $private}}
       <td class="nowrap mono small" data-label="Pinned sha256">{{if .Pinned}}<span title="{{.Pinned}}">{{shortHash .Pinned}}</span>{{else}}<span class="muted">Not stored</span>{{end}}</td>
@@ -134,6 +134,7 @@
           <summary aria-label="Actions for {{.Version}}">{{template "icon" "dots"}}</summary>
           <div class="row-menu-list">
             <a href="{{$base}}?version={{.Version}}#why">Why {{.Status}}</a>
+            {{if and $admin (index $.Data.Removable .Version)}}<form action="/overrides/delete" method="post"><input type="hidden" name="eco" value="{{$eco}}"><input type="hidden" name="name" value="{{$name}}"><input type="hidden" name="version" value="{{.Version}}"><button type="submit">Remove the exception on {{.Version}}</button></form>{{end}}
             {{if and .Version (eq .Status "cleared")}}<a href="/diff/{{$eco}}/{{$name}}?to={{.Version}}">See changes</a>{{end}}
             {{if $admin}}
             <form action="/overrides" method="post" class="stack menu-form">
