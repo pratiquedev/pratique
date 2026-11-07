@@ -1,6 +1,7 @@
 package server
 
 import (
+	"compress/gzip"
 	"context"
 	"encoding/json"
 	"errors"
@@ -9,7 +10,6 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"net/url"
-	"regexp"
 	"strconv"
 	"strings"
 	"sync/atomic"
@@ -17,15 +17,123 @@ import (
 	"time"
 )
 
-// bigNPM adds a package whose document is big enough to be cached.
-func (w *world) bigNPM(name string) {
-	w.t.Helper()
-	w.addNPMSpec(name, []npmSpec{{Version: "1.0.0", Time: days(60)}, {Version: "1.1.0", Time: days(30)}, {Version: "2.0.0", Time: days(1)}})
-	var d map[string]any
-	json.Unmarshal([]byte(w.docs["/"+name]), &d)
-	d["readme"] = strings.Repeat("x", npmCacheMinBody)
-	b, _ := json.Marshal(d)
-	w.docs["/"+name] = string(b)
+// Opening the list a second time mustn't look at every package again, and a change someone just made
+// must show straight away.
+func TestBlockedListIsReusedUntilSomethingChanges(t *testing.T) {
+	w := newWorld(t)
+	w.logBlocked("kept", "held", 2)
+	w.s.blockedMaxAge = time.Minute
+	admin := w.adminBrowser()
+	if _, page := w.page(admin, "/exceptions"); !strings.Contains(page, ">kept-00<") {
+		t.Fatal("first look")
+	}
+	first := w.s.blockedSnap.Load()
+	w.page(admin, "/exceptions?q=kept")
+	if w.s.blockedSnap.Load() != first {
+		t.Fatal("a second look should reuse the list")
+	}
+	w.form(admin, "/overrides", url.Values{"eco": {"npm"}, "name": {"kept-00"}, "version": {"1.0.1"}, "action": {"allow"}, "reason": {"fine"}, "expires_days": {"30"}})
+	if _, page := w.page(admin, "/exceptions"); strings.Contains(page, `<td class="cell-pkg"><a class="code" href="/packages/npm/kept-00">`) && strings.Contains(page, "Held now") && strings.Count(page, "kept-00") > 2 {
+		t.Fatal("an allow should take it off the held list straight away")
+	}
+	// Past its age, the old list is shown at once, and replaced behind the scenes.
+	before := w.s.blockedSnap.Load()
+	w.s.now = func() time.Time { return clock.Add(2 * time.Minute) }
+	admin = w.adminBrowser()
+	if code, _ := w.page(admin, "/exceptions"); code != 200 {
+		t.Fatal(code)
+	}
+	for range 200 {
+		if w.s.blockedSnap.Load() != before {
+			return
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
+	t.Fatal("an old list should be refreshed")
+}
+
+// A preview looks back, so it must not wait on upstream for what's cached.
+func TestPreviewDoesntWaitOnUpstream(t *testing.T) {
+	w := newWorld(t)
+	w.addNPMSpec("looked", []npmSpec{{Version: "1.0.0", Time: days(60), Publisher: "a"}})
+	w.get("/npm/looked/-/looked-1.0.0.tgz")
+	w.advance(metaTTL + 2*time.Hour)
+	before := w.upstream.Load()
+	if code, _ := w.page(w.adminBrowser(), "/simulate?code=dormant-release&param=12&mode=warn"); code != http.StatusOK {
+		t.Fatal(code)
+	}
+	if got := w.upstream.Load(); got != before {
+		t.Fatalf("%d upstream requests", got-before)
+	}
+}
+
+func TestMetadataGzipAndRevalidation(t *testing.T) {
+	w := newWorld(t)
+	versions := map[string]string{}
+	for i := range 40 {
+		versions[fmt.Sprintf("1.0.%d", i)] = oldTime
+	}
+	w.addNPM("big", "1.0.39", versions)
+	client := &http.Client{Transport: &http.Transport{DisableCompression: true}}
+	req, _ := http.NewRequest("GET", w.front.URL+"/npm/big", nil)
+	req.Header.Set("Accept-Encoding", "gzip")
+	resp, err := client.Do(req)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer resp.Body.Close()
+	if resp.Header.Get("Content-Encoding") != "gzip" || !strings.Contains(resp.Header.Get("Vary"), "Accept-Encoding") {
+		t.Fatalf("no gzip: %v", resp.Header)
+	}
+	zr, err := gzip.NewReader(resp.Body)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var doc map[string]any
+	if err := json.NewDecoder(zr).Decode(&doc); err != nil {
+		t.Fatal(err)
+	}
+	if doc["name"] != "big" {
+		t.Fatalf("doc: %v", doc["name"])
+	}
+	req, _ = http.NewRequest("GET", w.front.URL+"/npm/big", nil)
+	req.Header.Set("If-None-Match", resp.Header.Get("ETag"))
+	r2, err := client.Do(req)
+	if err != nil {
+		t.Fatal(err)
+	}
+	r2.Body.Close()
+	if r2.StatusCode != 304 {
+		t.Fatalf("revalidation: %d", r2.StatusCode)
+	}
+}
+
+func TestMetadataWaitsForMemory(t *testing.T) {
+	w := newWorld(t)
+	w.addNPM("demo", "1.0.0", map[string]string{"1.0.0": oldTime})
+	if err := metaMemory.Acquire(t.Context(), maxMetaBytes); err != nil {
+		t.Fatal(err)
+	}
+	done := make(chan int, 1)
+	go func() {
+		code, _ := w.get("/npm/demo")
+		done <- code
+	}()
+	select {
+	case code := <-done:
+		metaMemory.Release(maxMetaBytes)
+		t.Fatalf("didn't wait: %d", code)
+	case <-time.After(200 * time.Millisecond):
+	}
+	metaMemory.Release(maxMetaBytes)
+	if code := <-done; code != 200 {
+		t.Fatal(code)
+	}
+	// Everything was given back.
+	if !metaMemory.TryAcquire(maxMetaBytes) {
+		t.Fatal("metadata memory leaked")
+	}
+	metaMemory.Release(maxMetaBytes)
 }
 
 // Sharing parsed documents must save work without freezing a decision.
@@ -328,225 +436,5 @@ func TestMetadataCacheInTheConfigFile(t *testing.T) {
 	}
 	if _, page := w.page(admin, "/settings"); !strings.Contains(page, "Set in the config file") {
 		t.Fatal("the page should say where it's set")
-	}
-}
-
-func TestPagerKeepsTheSearchAndStaysInRange(t *testing.T) {
-	at := func(target string, total int) pager {
-		return newPager(httptest.NewRequest(http.MethodGet, target, nil), total, 50)
-	}
-	p := at("/packages?q=vite&eco=npm&page=2&notice=x", 120)
-	if p.Page != 2 || p.First != 51 || p.Last != 100 || p.Offset() != 50 {
-		t.Fatalf("%+v", p)
-	}
-	if p.PrevHref != "/packages?eco=npm&q=vite" || p.NextHref != "/packages?eco=npm&page=3&q=vite" {
-		t.Fatalf("links keep the search and drop the notice: %q %q", p.PrevHref, p.NextHref)
-	}
-	if p := at("/x?page=99", 120); p.Page != 3 || p.Last != 120 || p.NextHref != "" {
-		t.Fatalf("past the end should show the last page: %+v", p)
-	}
-	for _, bad := range []string{"0", "-3", "soon", "99999999999999999999"} {
-		if p := at("/x?page="+bad, 120); p.Page != 1 || p.Offset() != 0 {
-			t.Errorf("page=%s: %+v", bad, p)
-		}
-	}
-	if p := at("/x?page=5", 0); p.Page != 1 || p.First != 0 || p.NextHref != "" || p.PrevHref != "" {
-		t.Fatalf("an empty list: %+v", p)
-	}
-	if p := at("/x", 50); p.NextHref != "" {
-		t.Fatalf("exactly one page: %+v", p)
-	}
-}
-
-func (w *world) seedPackages(prefix string, n int) {
-	w.t.Helper()
-	for i := range n {
-		if _, err := w.s.db.Exec(`INSERT INTO meta (eco, name, body, etag, fetched_at) VALUES ('npm',?,?,'',?)`,
-			fmt.Sprintf("%s-%03d", prefix, i), []byte("{}"), clock.Unix()-int64(i)); err != nil {
-			w.t.Fatal(err)
-		}
-	}
-}
-
-var rowLinks = regexp.MustCompile(`<td class="cell-pkg"><a class="code" href="/packages/npm/([^"]+)"`)
-
-func TestPackagesArePaged(t *testing.T) {
-	w := newWorld(t)
-	w.seedPackages("widget", 120)
-	admin := w.adminBrowser()
-	names := func(path string) (list []string, page string) {
-		t.Helper()
-		code, body := w.page(admin, path)
-		if code != http.StatusOK {
-			t.Fatalf("%s: %d", path, code)
-		}
-		for _, m := range rowLinks.FindAllStringSubmatch(body, -1) {
-			list = append(list, m[1])
-		}
-		return list, body
-	}
-	seen := map[string]bool{}
-	for n, want := range []int{50, 50, 20} {
-		list, body := names(fmt.Sprintf("/packages?page=%d", n+1))
-		if len(list) != want {
-			t.Fatalf("page %d: %d rows", n+1, len(list))
-		}
-		for _, name := range list {
-			if seen[name] {
-				t.Fatalf("%s is on two pages", name)
-			}
-			seen[name] = true
-		}
-		if n == 0 && !strings.Contains(body, "Showing 1 to 50 of 120") {
-			t.Fatal("the page should say how much there is")
-		}
-	}
-	if len(seen) != 120 {
-		t.Fatalf("every package should be reachable, got %d", len(seen))
-	}
-
-	// A search keeps its terms from page to page, with the exact name first.
-	w.seedPackages("exact", 1)
-	w.seedPackages("exact-000-more", 60)
-	list, body := names("/packages?q=exact-000&eco=npm")
-	if len(list) != 50 || list[0] != "exact-000" {
-		t.Fatalf("exact name should lead: %v", list[:3])
-	}
-	if !strings.Contains(body, `href="/packages?eco=npm&amp;page=2&amp;q=exact-000"`) {
-		t.Fatal("the next page should keep the search")
-	}
-	// An existing package is never reported as unknown.
-	if _, body := names("/packages?q=widget-119&eco=npm"); strings.Contains(body, "Nobody has requested") {
-		t.Fatal("an existing package was reported as never requested")
-	}
-	// A name nobody has requested still goes to its page, on any page number.
-	if code, _ := w.page(admin, "/packages?q=not-here&eco=npm&page=3"); code != http.StatusSeeOther {
-		t.Fatalf("lookup: %d", code)
-	}
-}
-
-func TestIncidentsRequestsAndTokensArePaged(t *testing.T) {
-	w := newWorld(t)
-	for i := range incidentsPageSize + 5 {
-		w.s.openIncident(t.Context(), "hash-changed", "npm", fmt.Sprintf("inc-%02d", i), "1.0.0", "x")
-	}
-	for i := range requestsPageSize + 5 {
-		status := "denied"
-		if i == 0 { // the oldest, and still the first thing on the page
-			status = "pending"
-		}
-		if _, err := w.s.db.Exec(`INSERT INTO requests (eco, name, version, reason, requester, created_at, status) VALUES ('npm',?,'1.0.0','r','dev@example.com',1,?)`, fmt.Sprintf("req-%02d", i), status); err != nil {
-			t.Fatal(err)
-		}
-	}
-	for i := range tokensPageSize + 5 {
-		if _, err := w.s.createToken(t.Context(), "dev@example.com", fmt.Sprintf("tok-%02d", i), tokenOptions{}, 0); err != nil {
-			t.Fatal(err)
-		}
-	}
-	admin := w.adminBrowser()
-	_, body := w.page(admin, "/incidents?page=2")
-	if !strings.Contains(body, fmt.Sprintf("Showing %d to %d of %d", incidentsPageSize+1, incidentsPageSize+5, incidentsPageSize+5)) {
-		t.Fatal("incidents should page")
-	}
-	_, body = w.page(admin, "/requests")
-	if !strings.Contains(body, "req-00") || !strings.Contains(body, "rel=\"next\"") {
-		t.Fatal("a waiting request must be on the first page, however old")
-	}
-	_, body = w.page(admin, "/tokens?page=2")
-	if !strings.Contains(body, "tok-00") {
-		t.Fatal("every token must be reachable, so it can be revoked")
-	}
-	// A token that's on a later page can still be revoked, and it returns to that page.
-	var id int64
-	if err := w.s.db.QueryRow(`SELECT id FROM tokens WHERE name='tok-00'`).Scan(&id); err != nil {
-		t.Fatal(err)
-	}
-	_, _, resp := w.form(admin, fmt.Sprintf("/tokens/%d/revoke", id), url.Values{"page": {"2"}})
-	if loc := resp.Header.Get("Location"); loc != "/tokens?page=2&notice=token-revoked" {
-		t.Fatalf("redirect: %q", loc)
-	}
-}
-
-// Held releases are far more common than refusals, and mustn't push one off the page.
-func TestBlockedListKeepsRefusalsPastTheCutOff(t *testing.T) {
-	w := newWorld(t)
-	w.s.logEvent(t.Context(), event{Actor: "dev", Eco: "npm", Name: "refused-old", Version: "1.0.0", Action: "refused", Rule: "malware", Detail: "x"})
-	defer func(n int) { maxBlockedRows = n }(maxBlockedRows)
-	maxBlockedRows = 50
-	for i := range maxBlockedRows + 5 {
-		w.s.logEvent(t.Context(), event{Actor: "dev", Eco: "npm", Name: fmt.Sprintf("held-%03d", i), Version: "1.0.0", Action: "held", Rule: "quarantine", Detail: "x"})
-	}
-	rows, err := w.s.loggedBlocks(t.Context(), clock.Unix()-3600)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if len(rows) != maxBlockedRows || rows[0].Name != "refused-old" {
-		t.Fatalf("got %d rows, first %q", len(rows), rows[0].Name)
-	}
-}
-
-// Pratique never fetches a release that clients can't have. A compare, an exception request or an
-// AI's question all stop short of downloading it.
-func TestHeldReleasesAreNeverDownloaded(t *testing.T) {
-	w := newWorld(t)
-	w.addNPMArchive("waiting", []npmRel{
-		{"1.0.0", 60, map[string]string{"index.js": "one\n"}},
-		{"1.0.1", 1, map[string]string{"index.js": "two\n"}},
-	})
-	w.packument("waiting")
-	admin := w.adminBrowser()
-	before := w.upstream.Load()
-
-	// Holding the newest release fetches nothing, even after asking for it in every way there is.
-	if code, page := w.page(admin, "/diff/npm/waiting?to=1.0.1"); code != 200 || !strings.Contains(page, "downloaded it and can") {
-		t.Fatalf("compare: %d", code)
-	}
-	w.form(admin, "/requests", url.Values{"eco": {"npm"}, "name": {"waiting"}, "version": {"1.0.1"}, "reason": {"please"}})
-	agent := w.agent(w.agentToken(nil))
-	callOK(t, agent, "get_release", rel("waiting", "1.0.1"))
-	if text := callOK(t, agent, "diff_release", rel("waiting", "1.0.1")); !strings.Contains(text, "hasn't downloaded it") {
-		t.Fatalf("diff_release: %s", text)
-	}
-	if got := w.upstream.Load(); got != before {
-		t.Fatalf("%d upstream requests for a held release", got-before)
-	}
-	var stored int
-	if err := w.s.db.QueryRow(`SELECT count(*) FROM artifacts WHERE name='waiting'`).Scan(&stored); err != nil {
-		t.Fatal(err)
-	}
-	if stored != 0 {
-		t.Fatalf("%d files stored for a held release", stored)
-	}
-
-	// A release reported as malware isn't fetched even if a person allows it.
-	w.addNPMArchive("marked", []npmRel{
-		{"1.0.0", 60, map[string]string{"index.js": "one\n"}},
-		{"1.0.1", 30, map[string]string{"index.js": "two\n"}},
-	})
-	w.osv["marked"] = `{"vulns":[{"id":"MAL-9","affected":[{"package":{"name":"marked","ecosystem":"npm"},"versions":["1.0.1"]}]}]}`
-	w.form(admin, "/overrides", url.Values{"eco": {"npm"}, "name": {"marked"}, "version": {"1.0.1"}, "action": {"allow"}, "reason": {"sure"}})
-	if code, page := w.page(admin, "/diff/npm/marked?to=1.0.1"); code != 200 || !strings.Contains(page, "reported as malware") {
-		t.Fatalf("compare: %d", code)
-	}
-	if err := w.s.db.QueryRow(`SELECT count(*) FROM artifacts WHERE name='marked' AND version='1.0.1'`).Scan(&stored); err != nil {
-		t.Fatal(err)
-	}
-	if stored != 0 {
-		t.Fatal("a release reported as malware was downloaded")
-	}
-
-	// Comparing is available once a release is cleared, which a person's allow also does.
-	w.form(admin, "/overrides", url.Values{"eco": {"npm"}, "name": {"waiting"}, "version": {"1.0.1"}, "action": {"allow"}, "reason": {"checked"}})
-	if code, page := w.page(admin, "/diff/npm/waiting?to=1.0.1"); code != 200 || !strings.Contains(page, "line-add") {
-		t.Fatalf("compare after an allow: %d", code)
-	}
-}
-
-// A rule left over in a config file gets a clear answer, not a generic one.
-func TestRemovedRuleExplainsItself(t *testing.T) {
-	p := writeConfig(t, "rules:\n  suspicious-code: { action: warn }\n")
-	if _, _, err := parseConfigFile(p); err == nil || !strings.Contains(err.Error(), "has been removed") {
-		t.Fatalf("got %v", err)
 	}
 }

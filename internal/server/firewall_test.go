@@ -8,23 +8,6 @@ import (
 	"time"
 )
 
-func firewallWorld(t *testing.T) *world {
-	t.Helper()
-	w := newWorld(t)
-	w.s.cfg.Firewall = true
-	return w
-}
-
-// sweep ages the clock past the short-lived window and removes what's no longer kept. The collector
-// compares with a file's real age, and the test clock is behind today, so it jumps well ahead.
-func (w *world) sweep() {
-	w.t.Helper()
-	w.cleanupAt(400 * 24 * time.Hour)
-	if _, err := w.s.gc(w.t.Context()); err != nil {
-		w.t.Fatal(err)
-	}
-}
-
 func TestFirewallModeKeepsNoFiles(t *testing.T) {
 	w := firewallWorld(t)
 	w.addNPMSpec("passing", []npmSpec{{Version: "1.0.0", Time: days(60), Publisher: "a", License: "MIT"}})

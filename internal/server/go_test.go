@@ -4,7 +4,6 @@ import (
 	"archive/zip"
 	"bytes"
 	"errors"
-	"fmt"
 	"io"
 	"net/http"
 	"net/url"
@@ -15,68 +14,6 @@ import (
 	"testing"
 	"time"
 )
-
-// goRelease is a module version on the fake proxy, with hashes the fake checksum database vouches for.
-type goRelease struct {
-	Version string
-	Age     int
-	Code    string
-}
-
-func (w *world) addGoModule(path string, releases []goRelease) {
-	w.t.Helper()
-	sums := map[string][2]string{}
-	var list []string
-	escaped := goEscape(path)
-	for _, rel := range releases {
-		list = append(list, rel.Version)
-		w.docs["/"+escaped+"/@v/"+rel.Version+".info"] = fmt.Sprintf(`{"Version":%q,"Time":%q}`, rel.Version, days(rel.Age))
-		mod := []byte("module " + path + "\n")
-		var buf bytes.Buffer
-		zw := zip.NewWriter(&buf)
-		for name, body := range map[string]string{"go.mod": string(mod), "lib.go": rel.Code} {
-			f, err := zw.Create(path + "@" + rel.Version + "/" + name)
-			if err != nil {
-				w.t.Fatal(err)
-			}
-			io.WriteString(f, body)
-		}
-		zw.Close()
-		// The fake upstream serves files by their decoded path.
-		base := "/" + escaped + "/@v/" + rel.Version
-		w.files[base+".zip"] = buf.Bytes()
-		w.files[base+".mod"] = mod
-		tmp := filepath.Join(w.t.TempDir(), "m.zip")
-		if err := os.WriteFile(tmp, buf.Bytes(), 0o600); err != nil {
-			w.t.Fatal(err)
-		}
-		zipHash, err := verifyGoFile("x.zip", tmp)
-		if err != nil {
-			w.t.Fatal(err)
-		}
-		modTmp := filepath.Join(w.t.TempDir(), "go.mod")
-		os.WriteFile(modTmp, mod, 0o600)
-		modHash, err := verifyGoFile("x.mod", modTmp)
-		if err != nil {
-			w.t.Fatal(err)
-		}
-		sums[rel.Version] = [2]string{zipHash, modHash}
-	}
-	w.docs["/"+escaped+"/@v/list"] = strings.Join(list, "\n") + "\n"
-	previous := w.s.goSumLookup
-	w.s.goSumLookup = func(p, v string) (string, string, error) {
-		if p == path {
-			if s, ok := sums[v]; ok {
-				return s[0], s[1], nil
-			}
-			return "", "", errors.New("not in the checksum database")
-		}
-		if previous != nil {
-			return previous(p, v)
-		}
-		return "", "", errors.New("not in the checksum database")
-	}
-}
 
 func TestGoProxyOffersOnlyWhatsCleared(t *testing.T) {
 	w := newWorld(t)
@@ -317,5 +254,40 @@ func TestLiveGoModule(t *testing.T) {
 	w.s.db.QueryRow(`SELECT h1_zip FROM go_versions WHERE module='rsc.io/quote/v3' AND version='v3.1.0'`).Scan(&want)
 	if want == "" || !strings.Contains(string(sum), want) {
 		t.Fatalf("Pratique's checksum %q should match go.sum:\n%s", want, sum)
+	}
+}
+
+func TestGoProxyMayOnlyRedirectToItsOwnBucket(t *testing.T) {
+	w := newWorld(t)
+	w.s.cfg.GoProxy = "https://proxy.golang.org"
+	const goFile = "https://proxy.golang.org/github.com/a/b/@v/v1.0.0.zip"
+	const bucket = "https://storage.googleapis.com/proxy-golang-org-prod/abc-github.com:a:b-v1.0.0.zip?Expires=1"
+	for _, c := range []struct {
+		name, from, to string
+		ok             bool
+	}{
+		{"the Go proxy's bucket", goFile, bucket, true},
+		{"someone else's bucket", goFile, "https://storage.googleapis.com/evil/x.zip", false},
+		{"a bucket with a similar name", goFile, "https://storage.googleapis.com/proxy-golang-org-prod-evil/x.zip", false},
+		{"climbing out of the bucket", goFile, "https://storage.googleapis.com/proxy-golang-org-prod/../evil/x.zip", false},
+		{"climbing out, encoded", goFile, "https://storage.googleapis.com/proxy-golang-org-prod/%2e%2e/evil/x.zip", false},
+		{"plain http", goFile, "http://storage.googleapis.com/proxy-golang-org-prod/x.zip", false},
+		{"credentials in the URL", goFile, "https://u:p@storage.googleapis.com/proxy-golang-org-prod/x.zip", false},
+		{"a lookalike host", goFile, "https://storage.googleapis.com.evil.example/proxy-golang-org-prod/x.zip", false},
+		{"not from the Go proxy", "https://registry.npmjs.org/a/-/a-1.0.0.tgz", bucket, false},
+		{"from another bucket", "https://storage.googleapis.com/evil/x", bucket, false},
+	} {
+		to, err := url.Parse(c.to)
+		if err != nil {
+			t.Fatal(err)
+		}
+		from, err := url.Parse(c.from)
+		if err != nil {
+			t.Fatal(err)
+		}
+		err = w.s.http.CheckRedirect(&http.Request{URL: to}, []*http.Request{{URL: from}})
+		if (err == nil) != c.ok {
+			t.Errorf("%s: allowed=%v, want %v (%v)", c.name, err == nil, c.ok, err)
+		}
 	}
 }

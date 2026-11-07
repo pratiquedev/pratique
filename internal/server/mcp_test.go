@@ -13,85 +13,6 @@ import (
 	"github.com/modelcontextprotocol/go-sdk/mcp"
 )
 
-type bearerTransport struct {
-	token string
-	base  http.RoundTripper
-}
-
-func (b bearerTransport) RoundTrip(r *http.Request) (*http.Response, error) {
-	r = r.Clone(r.Context())
-	r.Header.Set("Authorization", "Bearer "+b.token)
-	return b.base.RoundTrip(r)
-}
-
-// agent connects with the official MCP client, the way a real AI host does.
-func (w *world) agent(token string) *mcp.ClientSession {
-	w.t.Helper()
-	client := mcp.NewClient(&mcp.Implementation{Name: "test-agent", Version: "1"}, nil)
-	session, err := client.Connect(context.Background(), &mcp.StreamableClientTransport{
-		Endpoint:             w.front.URL + "/mcp",
-		HTTPClient:           &http.Client{Transport: bearerTransport{token, http.DefaultTransport}},
-		DisableStandaloneSSE: true,
-	}, nil)
-	if err != nil {
-		w.t.Fatalf("connect: %v", err)
-	}
-	w.t.Cleanup(func() { session.Close() })
-	return session
-}
-
-func (w *world) agentToken(extra url.Values) string {
-	w.t.Helper()
-	form := url.Values{"name": {"triage"}, "kind": {"agent"}, "expires_days": {"365"}}
-	for k, v := range extra {
-		form[k] = v
-	}
-	return w.mintToken(w.adminBrowser(), form)
-}
-
-func toolText(t *testing.T, s *mcp.ClientSession, name string, args map[string]any) (string, bool) {
-	t.Helper()
-	res, err := s.CallTool(context.Background(), &mcp.CallToolParams{Name: name, Arguments: args})
-	if err != nil {
-		t.Fatalf("%s: %v", name, err)
-	}
-	var b strings.Builder
-	for _, c := range res.Content {
-		if tc, ok := c.(*mcp.TextContent); ok {
-			b.WriteString(tc.Text)
-		}
-	}
-	return b.String(), res.IsError
-}
-
-func callOK(t *testing.T, s *mcp.ClientSession, name string, args map[string]any) string {
-	t.Helper()
-	text, isErr := toolText(t, s, name, args)
-	if isErr {
-		t.Fatalf("%s failed: %s", name, text)
-	}
-	return text
-}
-
-func callFails(t *testing.T, s *mcp.ClientSession, name string, args map[string]any, want string) {
-	t.Helper()
-	text, isErr := toolText(t, s, name, args)
-	if !isErr || !strings.Contains(text, want) {
-		t.Fatalf("%s should fail with %q, got error=%v: %s", name, want, isErr, text)
-	}
-}
-
-func rel(name, version string) map[string]any {
-	return map[string]any{"registry": "npm", "name": name, "version": version}
-}
-
-func with(m map[string]any, kv ...any) map[string]any {
-	for i := 0; i+1 < len(kv); i += 2 {
-		m[kv[i].(string)] = kv[i+1]
-	}
-	return m
-}
-
 // The whole safety model: the tool list is the permission list.
 func TestAICanNeverLetAPackageIn(t *testing.T) {
 	w := newWorld(t)
@@ -483,5 +404,85 @@ func TestPreviewToolChangesNothing(t *testing.T) {
 	callFails(t, s, "preview_policy", map[string]any{}, "give a rule")
 	if code, _ := w.get("/npm/scripty/-/scripty-1.0.0.tgz"); code != 200 {
 		t.Fatalf("a preview changed policy: %d", code)
+	}
+}
+
+func TestAIHoldsCantOverridePeople(t *testing.T) {
+	w := newWorld(t)
+	w.addNPM("demo", "2.0.0", map[string]string{"1.0.0": oldTime, "2.0.0": newTime})
+	s := w.agent(w.agentToken(nil))
+	admin := w.adminBrowser()
+	hold := with(rel("demo", "2.0.0"), "reason", "looks bad", "days", 14)
+	callOK(t, s, "extend_hold", hold)
+
+	// A person lifts it, and it stays lifted.
+	if code, _, _ := w.form(admin, "/overrides/delete", url.Values{"eco": {"npm"}, "name": {"demo"}, "version": {"2.0.0"}}); code != 303 {
+		t.Fatal(code)
+	}
+	if text, isErr := toolText(t, s, "extend_hold", hold); !isErr || !strings.Contains(text, "already been held") {
+		t.Fatalf("hold placed again: %s", text)
+	}
+
+	// A person's whole-package allow beats a running hold, and the hold can't be extended past it.
+	w.addNPM("other", "2.0.0", map[string]string{"1.0.0": oldTime, "2.0.0": newTime})
+	otherHold := with(rel("other", "2.0.0"), "reason", "looks bad", "days", 14)
+	callOK(t, s, "extend_hold", otherHold)
+	if code, _ := w.get("/npm/other/-/other-2.0.0.tgz"); code != 403 {
+		t.Fatalf("held: %d", code)
+	}
+	if code, body, _ := w.form(admin, "/overrides", url.Values{"eco": {"npm"}, "name": {"other"}, "version": {"*"}, "action": {"allow"}, "reason": {"trusted"}, "expires_days": {"0"}}); code != 303 {
+		t.Fatalf("%d %s", code, body)
+	}
+	if text, isErr := toolText(t, s, "extend_hold", otherHold); !isErr || !strings.Contains(text, "whole package") {
+		t.Fatalf("extended: %s", text)
+	}
+	if code, _ := w.get("/npm/other/-/other-2.0.0.tgz"); code != 200 {
+		t.Fatalf("after a person's allow: %d", code)
+	}
+
+	// Only a real AI hold can be extended, whatever a person's reason happens to say.
+	w.addNPM("third", "2.0.0", map[string]string{"1.0.0": oldTime, "2.0.0": newTime})
+	w.form(admin, "/overrides", url.Values{"eco": {"npm"}, "name": {"third"}, "version": {"2.0.0"}, "action": {"allow"}, "reason": {aiHoldPrefix + "reviewed, it was wrong"}, "expires_days": {"1"}})
+	var before, after int64
+	w.s.db.QueryRow(`SELECT expires_at FROM overrides WHERE name='third'`).Scan(&before)
+	if text, isErr := toolText(t, s, "extend_hold", with(rel("third", "2.0.0"), "reason", "extend", "days", 14)); !isErr {
+		t.Fatalf("extended a person's allow: %s", text)
+	}
+	w.s.db.QueryRow(`SELECT expires_at FROM overrides WHERE name='third'`).Scan(&after)
+	if before != after {
+		t.Fatalf("expiry moved from %d to %d", before, after)
+	}
+}
+
+func TestAgentWithoutWhoPulledDoesntSeeApprovers(t *testing.T) {
+	w := newWorld(t)
+	w.s.cfg.Allowed = []string{"@example.com"}
+	w.s.cfg.Admins = []string{"alice@example.com"}
+	w.addNPM("demo", "2.0.0", map[string]string{"1.0.0": oldTime, "2.0.0": newTime})
+	if code, body, _ := w.form(w.sessionFor("alice@example.com"), "/overrides", url.Values{"eco": {"npm"}, "name": {"demo"}, "version": {"2.0.0"}, "action": {"allow"}, "reason": {"reviewed"}, "expires_days": {"0"}}); code != 303 {
+		t.Fatalf("%d %s", code, body)
+	}
+	if text := callOK(t, w.agent(w.agentToken(nil)), "get_release", rel("demo", "2.0.0")); strings.Contains(text, "alice") || !strings.Contains(text, "a person") {
+		t.Fatalf("no permission: %s", text)
+	}
+	if text := callOK(t, w.agent(w.agentToken(url.Values{"who_pulled": {"on"}})), "get_release", rel("demo", "2.0.0")); !strings.Contains(text, "alice@example.com") {
+		t.Fatalf("with permission: %s", text)
+	}
+}
+
+func TestRepeatedAssessmentsAlertOnce(t *testing.T) {
+	w := newWorld(t)
+	got := w.webhookCapture()
+	w.addNPM("demo", "2.0.0", map[string]string{"1.0.0": oldTime, "2.0.0": newTime})
+	s := w.agent(w.agentToken(nil))
+	args := with(rel("demo", "2.0.0"), "verdict", "suspicious", "confidence", "low", "reasoning", "odd")
+	for range 3 {
+		callOK(t, s, "submit_assessment", args)
+	}
+	<-got
+	select {
+	case m := <-got:
+		t.Fatalf("second alert: %s", m)
+	case <-time.After(300 * time.Millisecond):
 	}
 }
