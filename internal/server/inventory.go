@@ -23,6 +23,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/justpolidor/pratique/internal/lockfile"
 	"gopkg.in/yaml.v3"
 )
 
@@ -65,7 +66,7 @@ func parseLockfile(file string, data []byte) ([]projectPackage, bool, error) {
 	case "uv.lock", "poetry.lock":
 		return parseTomlLock(data), true, nil
 	}
-	if isRequirements(base) {
+	if lockfile.IsRequirements(base) {
 		return parseRequirements(data), true, nil
 	}
 	if base == "go.sum" {
@@ -721,7 +722,7 @@ func runInventory(args []string) error {
 				return err
 			}
 			if d.IsDir() {
-				if p != root && slices.Contains(lockSkipDirs, d.Name()) {
+				if p != root && slices.Contains(lockfile.SkipDirs, d.Name()) {
 					return filepath.SkipDir
 				}
 				return nil
@@ -790,7 +791,7 @@ func runInventory(args []string) error {
 // readLockfile reads a file if its name is one a lockfile could have.
 func readLockfile(p string) ([]byte, error) {
 	base := filepath.Base(p)
-	if _, known := lockSources[base]; !known && !isRequirements(base) && base != "go.sum" {
+	if _, known := lockfile.Sources[base]; !known && !lockfile.IsRequirements(base) && base != "go.sum" {
 		return nil, nil
 	}
 	return os.ReadFile(p)

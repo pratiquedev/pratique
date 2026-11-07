@@ -22,6 +22,7 @@ import (
 	"time"
 
 	"github.com/go-jose/go-jose/v4"
+	"github.com/justpolidor/pratique/internal/lockfile"
 )
 
 // browser is a cookie-keeping client that doesn't follow redirects unless asked.
@@ -871,7 +872,7 @@ func TestLockcheck(t *testing.T) {
 	}
 	for _, c := range cases {
 		t.Run(c.file, func(t *testing.T) {
-			got, err := scanLockfile(strings.NewReader(c.content), c.file, host)
+			got, err := lockfile.Scan(strings.NewReader(c.content), c.file, host)
 			if err != nil {
 				t.Fatal(err)
 			}

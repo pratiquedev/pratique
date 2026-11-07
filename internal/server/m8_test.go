@@ -625,29 +625,6 @@ func TestConfigExpansion(t *testing.T) {
 	}
 }
 
-func TestLockcheckReadsYarnBerry(t *testing.T) {
-	lock := `__metadata:
-  version: 8
-
-"evil@https://evil.example/x.tgz":
-  version: 1.0.0
-  resolution: "evil@https://evil.example/x.tgz#hash=abc"
-
-"@scope/git@git@github.com:x/y.git":
-  resolution: "@scope/git@git@github.com:x/y.git#commit=abc"
-
-"fine@npm:^1.0.0":
-  resolution: "fine@npm:1.0.0"
-`
-	got, err := scanLockfile(strings.NewReader(lock), "yarn.lock", "pratique.example.com")
-	if err != nil {
-		t.Fatal(err)
-	}
-	if len(got) != 2 {
-		t.Fatalf("%+v", got)
-	}
-}
-
 func TestHeadIsntADownload(t *testing.T) {
 	w := newWorld(t)
 	w.addNPM("demo", "1.0.0", map[string]string{"1.0.0": oldTime})

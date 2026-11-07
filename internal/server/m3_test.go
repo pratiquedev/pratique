@@ -725,36 +725,6 @@ func TestOldThreatDataShapeIsRefreshed(t *testing.T) {
 	}
 }
 
-func TestLockcheckComposer(t *testing.T) {
-	lock := `{
-  "packages": [
-    {"name": "a/clean", "homepage": "https://github.com/a/clean",
-     "dist": {"type": "zip", "url": "https://pratique.example.com/composer/dists/a/clean/1.0.0.zip"},
-     "support": {"issues": "https://github.com/a/clean/issues"},
-     "funding": [{"url": "https://github.com/sponsors/a", "type": "github"}]},
-    {"name": "b/bypass",
-     "source": {"type": "git", "url": "https://github.com/b/bypass.git"},
-     "dist": {"type": "zip", "url": "https://pratique.example.com/composer/dists/b/bypass/1.0.0.zip"}}
-  ],
-  "packages-dev": [
-    {"name": "c/dev", "dist": {"type": "zip", "url": "https://api.github.com/repos/c/dev/zipball/abc"}}
-  ]
-}`
-	got, err := scanLockfile(strings.NewReader(lock), "composer.lock", "pratique.example.com")
-	if err != nil {
-		t.Fatal(err)
-	}
-	if len(got) != 2 || !strings.Contains(got[0].Source, "b/bypass.git") || !strings.Contains(got[1].Source, "api.github.com") {
-		t.Fatalf("findings: %+v", got)
-	}
-	if got[0].Line != 8 {
-		t.Errorf("line = %d", got[0].Line)
-	}
-	if _, err := scanLockfile(strings.NewReader("not json"), "composer.lock", "x"); err == nil {
-		t.Fatal("an unreadable lockfile must fail, not pass")
-	}
-}
-
 func TestTrustedPublishingIsNotANewPublisher(t *testing.T) {
 	doc, err := parseNPM([]byte(fmt.Sprintf(`{"versions":{
 		"1.0.0":{"_npmUser":{"name":"alice"},"dist":{}},

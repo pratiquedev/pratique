@@ -21,6 +21,8 @@ import (
 	"strconv"
 	"strings"
 	"time"
+
+	"github.com/justpolidor/pratique/internal/lockfile"
 )
 
 // A build record links what a CI run made to what went into it. It answers two questions that come up
@@ -607,7 +609,7 @@ func runBuild(args []string) error {
 				return err
 			}
 			if d.IsDir() {
-				if p != root && slices.Contains(lockSkipDirs, d.Name()) {
+				if p != root && slices.Contains(lockfile.SkipDirs, d.Name()) {
 					return filepath.SkipDir
 				}
 				return nil
