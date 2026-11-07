@@ -1,4 +1,5 @@
-package server
+// Package database opens SQLite or Postgres behind one interface, and keeps the schema up to date.
+package database
 
 import (
 	"context"
@@ -11,14 +12,14 @@ import (
 	_ "modernc.org/sqlite"
 )
 
-// dbT lets one set of queries run on SQLite and Postgres. Queries are written with ? placeholders
+// DB lets one set of queries run on SQLite and Postgres. Queries are written with ? placeholders
 // in SQL that both accept, and this translates the placeholders for Postgres.
-type dbT struct {
+type DB struct {
 	*sql.DB
 	pg bool
 }
 
-type txT struct {
+type Tx struct {
 	*sql.Tx
 	pg bool
 }
@@ -45,60 +46,60 @@ func rebind(pg bool, q string) string {
 	return b.String()
 }
 
-func (d *dbT) Exec(q string, args ...any) (sql.Result, error) {
+func (d *DB) Exec(q string, args ...any) (sql.Result, error) {
 	return d.DB.Exec(rebind(d.pg, q), args...)
 }
-func (d *dbT) ExecContext(ctx context.Context, q string, args ...any) (sql.Result, error) {
+func (d *DB) ExecContext(ctx context.Context, q string, args ...any) (sql.Result, error) {
 	return d.DB.ExecContext(ctx, rebind(d.pg, q), args...)
 }
-func (d *dbT) Query(q string, args ...any) (*sql.Rows, error) {
+func (d *DB) Query(q string, args ...any) (*sql.Rows, error) {
 	return d.DB.Query(rebind(d.pg, q), args...)
 }
-func (d *dbT) QueryContext(ctx context.Context, q string, args ...any) (*sql.Rows, error) {
+func (d *DB) QueryContext(ctx context.Context, q string, args ...any) (*sql.Rows, error) {
 	return d.DB.QueryContext(ctx, rebind(d.pg, q), args...)
 }
-func (d *dbT) QueryRow(q string, args ...any) *sql.Row {
+func (d *DB) QueryRow(q string, args ...any) *sql.Row {
 	return d.DB.QueryRow(rebind(d.pg, q), args...)
 }
-func (d *dbT) QueryRowContext(ctx context.Context, q string, args ...any) *sql.Row {
+func (d *DB) QueryRowContext(ctx context.Context, q string, args ...any) *sql.Row {
 	return d.DB.QueryRowContext(ctx, rebind(d.pg, q), args...)
 }
-func (d *dbT) BeginTx(ctx context.Context, opts *sql.TxOptions) (*txT, error) {
+func (d *DB) BeginTx(ctx context.Context, opts *sql.TxOptions) (*Tx, error) {
 	tx, err := d.DB.BeginTx(ctx, opts)
 	if err != nil {
 		return nil, err
 	}
-	return &txT{tx, d.pg}, nil
+	return &Tx{tx, d.pg}, nil
 }
-func (d *dbT) Begin() (*txT, error) { return d.BeginTx(context.Background(), nil) }
+func (d *DB) Begin() (*Tx, error) { return d.BeginTx(context.Background(), nil) }
 
-func (t *txT) Exec(q string, args ...any) (sql.Result, error) {
+func (t *Tx) Exec(q string, args ...any) (sql.Result, error) {
 	return t.Tx.Exec(rebind(t.pg, q), args...)
 }
-func (t *txT) ExecContext(ctx context.Context, q string, args ...any) (sql.Result, error) {
+func (t *Tx) ExecContext(ctx context.Context, q string, args ...any) (sql.Result, error) {
 	return t.Tx.ExecContext(ctx, rebind(t.pg, q), args...)
 }
-func (t *txT) QueryRow(q string, args ...any) *sql.Row {
+func (t *Tx) QueryRow(q string, args ...any) *sql.Row {
 	return t.Tx.QueryRow(rebind(t.pg, q), args...)
 }
-func (t *txT) QueryRowContext(ctx context.Context, q string, args ...any) *sql.Row {
+func (t *Tx) QueryRowContext(ctx context.Context, q string, args ...any) *sql.Row {
 	return t.Tx.QueryRowContext(ctx, rebind(t.pg, q), args...)
 }
 
-// openDatabase picks Postgres when a URL is configured, and SQLite in the data directory otherwise.
-func openDatabase(databaseURL, sqlitePath string) (*dbT, error) {
+// Open picks Postgres when a URL is configured, and SQLite in the data directory otherwise.
+func Open(databaseURL, sqlitePath string) (*DB, error) {
 	if databaseURL != "" {
 		return openPostgres(databaseURL)
 	}
-	return openDB(sqlitePath)
+	return OpenSQLite(sqlitePath)
 }
 
-func openDB(path string) (*dbT, error) {
+func OpenSQLite(path string) (*DB, error) {
 	raw, err := sql.Open("sqlite", "file:"+path+"?_pragma=busy_timeout(10000)&_pragma=journal_mode(WAL)&_pragma=synchronous(NORMAL)")
 	if err != nil {
 		return nil, err
 	}
-	db := &dbT{DB: raw}
+	db := &DB{DB: raw}
 	var version int
 	if err := db.QueryRow(`PRAGMA user_version`).Scan(&version); err != nil {
 		return nil, err
@@ -134,14 +135,14 @@ func pgSchema(m string) string {
 }
 
 // openPostgres applies migrations under an advisory lock, so replicas starting together take turns.
-func openPostgres(databaseURL string) (*dbT, error) {
+func openPostgres(databaseURL string) (*DB, error) {
 	raw, err := sql.Open("pgx", databaseURL)
 	if err != nil {
 		return nil, err
 	}
 	raw.SetMaxOpenConns(25)
 	raw.SetConnMaxIdleTime(5 * time.Minute)
-	db := &dbT{DB: raw, pg: true}
+	db := &DB{DB: raw, pg: true}
 	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Minute)
 	defer cancel()
 	tx, err := db.BeginTx(ctx, nil)
@@ -174,3 +175,6 @@ func openPostgres(databaseURL string) (*dbT, error) {
 	}
 	return db, tx.Commit()
 }
+
+// Postgres says whether this is a Postgres database rather than SQLite.
+func (d *DB) Postgres() bool { return d.pg }

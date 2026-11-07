@@ -21,6 +21,7 @@ import (
 	"time"
 
 	"github.com/justpolidor/pratique/internal/blobstore"
+	"github.com/justpolidor/pratique/internal/database"
 	"golang.org/x/mod/module"
 )
 
@@ -1974,8 +1975,8 @@ func (s *Server) uiDeleteQuarantine(w http.ResponseWriter, r *http.Request) {
 	noticeRedirect(w, r, quarantineBack(r, eco, name), "quarantine-removed")
 }
 
-func databaseLabel(d *dbT) string {
-	if d.pg {
+func databaseLabel(d *database.DB) string {
+	if d.Postgres() {
 		return "Postgres"
 	}
 	return "SQLite"

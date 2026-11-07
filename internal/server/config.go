@@ -17,6 +17,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/justpolidor/pratique/internal/database"
 	"gopkg.in/yaml.v3"
 )
 
@@ -610,7 +611,7 @@ func runConfig(args []string) error {
 
 // exportTeams adds teams to an export. Their tokens stay out of the file, because tokens made in the UI
 // are secrets stored as hashes, so they keep their team through the database.
-func exportTeams(ctx context.Context, db *dbT, f *fileConfig) error {
+func exportTeams(ctx context.Context, db *database.DB, f *fileConfig) error {
 	rows, err := db.QueryContext(ctx, `SELECT name, coalesce(quarantine_seconds, -1) FROM teams ORDER BY name`)
 	if err != nil {
 		return err
@@ -679,7 +680,7 @@ func runConfigExport() error {
 	if err != nil {
 		return err
 	}
-	db, err := openDatabase(cfg.DatabaseURL, filepath.Join(cfg.DataDir, "pratique.db"))
+	db, err := database.Open(cfg.DatabaseURL, filepath.Join(cfg.DataDir, "pratique.db"))
 	if err != nil {
 		return err
 	}

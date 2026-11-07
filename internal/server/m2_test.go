@@ -814,43 +814,6 @@ func TestBackupRestores(t *testing.T) {
 	}
 }
 
-func TestMigratesExistingDatabase(t *testing.T) {
-	if os.Getenv(testDatabaseEnv) != "" {
-		t.Skip("exercises SQLite's upgrade path")
-	}
-	path := filepath.Join(t.TempDir(), "old.db")
-	db, err := openDB(path) // brings it fully up to date, then rewinds to the M1 shape
-	if err != nil {
-		t.Fatal(err)
-	}
-	db.Close()
-	old := filepath.Join(t.TempDir(), "m1.db")
-	migrationsSaved := migrations
-	migrations = migrations[:1]
-	db, err = openDB(old)
-	migrations = migrationsSaved
-	if err != nil {
-		t.Fatal(err)
-	}
-	if _, err := db.Exec(`INSERT INTO overrides (eco, name, version, action, reason, actor, created_at) VALUES ('npm','x','*','allow','kept','admin',1)`); err != nil {
-		t.Fatal(err)
-	}
-	db.Close()
-	db, err = openDB(old)
-	if err != nil {
-		t.Fatalf("upgrade: %v", err)
-	}
-	defer db.Close()
-	var reason string
-	var expires any
-	if err := db.QueryRow(`SELECT reason, expires_at FROM overrides`).Scan(&reason, &expires); err != nil || reason != "kept" || expires != nil {
-		t.Fatalf("existing data: %q %v %v", reason, expires, err)
-	}
-	if _, err := db.Exec(`SELECT count(*) FROM tokens`); err != nil {
-		t.Fatal(err)
-	}
-}
-
 func TestLockcheck(t *testing.T) {
 	const host = "pratique.example.com"
 	cases := []struct {

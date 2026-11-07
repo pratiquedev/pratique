@@ -24,6 +24,7 @@ import (
 	"time"
 
 	"github.com/justpolidor/pratique/internal/blobstore"
+	"github.com/justpolidor/pratique/internal/database"
 	"github.com/justpolidor/pratique/internal/tlsreload"
 
 	"github.com/coreos/go-oidc/v3/oidc"
@@ -86,7 +87,7 @@ type Config struct {
 
 type Server struct {
 	cfg               Config
-	db                *dbT
+	db                *database.DB
 	store             blobstore.Store
 	scratch           string // local temp files, on the same filesystem as a local store
 	http              *http.Client
@@ -294,7 +295,7 @@ func newServer(cfg Config) (*Server, error) {
 	if err := os.MkdirAll(scratch, 0o700); err != nil {
 		return nil, err
 	}
-	db, err := openDatabase(cfg.DatabaseURL, filepath.Join(cfg.DataDir, "pratique.db"))
+	db, err := database.Open(cfg.DatabaseURL, filepath.Join(cfg.DataDir, "pratique.db"))
 	if err != nil {
 		return nil, err
 	}

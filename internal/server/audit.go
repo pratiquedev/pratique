@@ -16,6 +16,8 @@ import (
 	"os"
 	"path/filepath"
 	"time"
+
+	"github.com/justpolidor/pratique/internal/database"
 )
 
 // The audit log is a hash chain: each event's hash covers its fields and the previous hash, so
@@ -102,7 +104,7 @@ type chainReport struct {
 // verifyChain walks the log in order and returns an error at the first problem. A public key
 // requires every chained event to be signed. An anchor is a head published earlier, which must
 // still be in the chain, and that's what catches the newest events being removed.
-func verifyChain(ctx context.Context, db *dbT, pub ed25519.PublicKey, anchor string) (chainReport, error) {
+func verifyChain(ctx context.Context, db *database.DB, pub ed25519.PublicKey, anchor string) (chainReport, error) {
 	var r chainReport
 	rows, err := db.QueryContext(ctx, `SELECT id, ts, actor, ip, eco, name, version, file, action, rule, detail, prev, hash, sig FROM events ORDER BY id`)
 	if err != nil {
@@ -197,7 +199,7 @@ func runVerifyLog(args []string) error {
 		}
 		pub = raw
 	}
-	db, err := openDatabase(os.Getenv("PRATIQUE_DATABASE_URL"), filepath.Join(env("PRATIQUE_DATA", "./data"), "pratique.db"))
+	db, err := database.Open(os.Getenv("PRATIQUE_DATABASE_URL"), filepath.Join(env("PRATIQUE_DATA", "./data"), "pratique.db"))
 	if err != nil {
 		return err
 	}

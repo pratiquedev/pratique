@@ -18,6 +18,8 @@ import (
 	"path/filepath"
 	"strings"
 	"time"
+
+	"github.com/justpolidor/pratique/internal/database"
 )
 
 const maxAuditBytes = 64 << 20
@@ -196,7 +198,7 @@ func runBackup(args []string) error {
 	dbPath := filepath.Join(dst, "pratique.db")
 	tmp := dbPath + ".new"
 	os.Remove(tmp)
-	db, err := openDB(filepath.Join(src, "pratique.db"))
+	db, err := database.OpenSQLite(filepath.Join(src, "pratique.db"))
 	if err != nil {
 		return err
 	}
