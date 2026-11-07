@@ -19,6 +19,8 @@ import (
 	"testing"
 	"time"
 
+	"github.com/justpolidor/pratique/internal/blobstore"
+	"github.com/minio/minio-go/v7/pkg/credentials"
 	"github.com/minio/minio-go/v7"
 )
 
@@ -60,14 +62,14 @@ func applyTestBackends(t *testing.T, cfg *Config) {
 		cfg.S3AccessKey = os.Getenv("PRATIQUE_TEST_S3_ACCESS_KEY")
 		cfg.S3SecretKey = os.Getenv("PRATIQUE_TEST_S3_SECRET_KEY")
 		cfg.S3Prefix = "test-" + id + "/"
-		store, err := newS3Store(*cfg)
+		client, err := minio.New(endpoint, &minio.Options{Creds: credentials.NewStaticV4(cfg.S3AccessKey, cfg.S3SecretKey, "")})
 		if err != nil {
 			t.Fatal(err)
 		}
-		if ok, err := store.client.BucketExists(context.Background(), cfg.S3Bucket); err != nil {
+		if ok, err := client.BucketExists(context.Background(), cfg.S3Bucket); err != nil {
 			t.Fatal(err)
 		} else if !ok {
-			if err := store.client.MakeBucket(context.Background(), cfg.S3Bucket, minio.MakeBucketOptions{}); err != nil {
+			if err := client.MakeBucket(context.Background(), cfg.S3Bucket, minio.MakeBucketOptions{}); err != nil {
 				t.Fatal(err)
 			}
 		}
@@ -348,12 +350,12 @@ type remoteBody struct{ io.Reader }
 func (remoteBody) Close() error { return nil }
 
 type fakeRemoteStore struct {
-	blobStore
+	blobstore.Store
 	replace []byte
 }
 
 func (c fakeRemoteStore) Open(ctx context.Context, sum string) (io.ReadCloser, int64, error) {
-	rc, n, err := c.blobStore.Open(ctx, sum)
+	rc, n, err := c.Store.Open(ctx, sum)
 	if err != nil {
 		return nil, 0, err
 	}
@@ -375,7 +377,7 @@ func TestTamperedRemoteStorageNeverDeliversACompleteFile(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			serve := func(store blobStore) (int, []byte, error) {
+			serve := func(store blobstore.Store) (int, []byte, error) {
 				srv := httptest.NewServer(http.HandlerFunc(func(rw http.ResponseWriter, r *http.Request) { w.s.serveBlob(rw, r, sum) }))
 				defer srv.Close()
 				w.s.store = store
@@ -388,12 +390,12 @@ func TestTamperedRemoteStorageNeverDeliversACompleteFile(t *testing.T) {
 				return resp.StatusCode, b, err
 			}
 			real := w.s.store
-			code, body, err := serve(fakeRemoteStore{blobStore: real})
+			code, body, err := serve(fakeRemoteStore{Store: real})
 			if err != nil || code != 200 || !bytes.Equal(body, good) {
 				t.Fatalf("an intact file must be delivered: %d %d bytes %v", code, len(body), err)
 			}
 			evil := bytes.Repeat([]byte("e"), size)
-			_, body, err = serve(fakeRemoteStore{blobStore: real, replace: evil})
+			_, body, err = serve(fakeRemoteStore{Store: real, replace: evil})
 			if err == nil && len(body) == size {
 				t.Fatalf("the client received a complete tampered file of %d bytes", size)
 			}
@@ -490,7 +492,7 @@ func TestReadyChecksStorage(t *testing.T) {
 	}
 }
 
-type failingStore struct{ blobStore }
+type failingStore struct{ blobstore.Store }
 
 func (failingStore) Ready(context.Context) error { return fmt.Errorf("down") }
 

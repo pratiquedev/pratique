@@ -23,6 +23,7 @@ import (
 	"syscall"
 	"time"
 
+	"github.com/justpolidor/pratique/internal/blobstore"
 	"github.com/justpolidor/pratique/internal/tlsreload"
 
 	"github.com/coreos/go-oidc/v3/oidc"
@@ -86,7 +87,7 @@ type Config struct {
 type Server struct {
 	cfg               Config
 	db                *dbT
-	store             blobStore
+	store             blobstore.Store
 	scratch           string // local temp files, on the same filesystem as a local store
 	http              *http.Client
 	plain             *http.Client // webhooks and the identity provider, which pick their own hosts
@@ -283,6 +284,11 @@ func env(k, def string) string {
 	return def
 }
 
+func (c Config) s3Options() blobstore.S3Options {
+	return blobstore.S3Options{Endpoint: c.S3Endpoint, Region: c.S3Region, Bucket: c.S3Bucket, Prefix: c.S3Prefix,
+		AccessKey: c.S3AccessKey, SecretKey: c.S3SecretKey, Insecure: c.S3Insecure}
+}
+
 func newServer(cfg Config) (*Server, error) {
 	scratch := filepath.Join(cfg.DataDir, "blobs")
 	if err := os.MkdirAll(scratch, 0o700); err != nil {
@@ -292,9 +298,9 @@ func newServer(cfg Config) (*Server, error) {
 	if err != nil {
 		return nil, err
 	}
-	var store blobStore = &localStore{dir: scratch}
+	var store blobstore.Store = blobstore.NewLocal(scratch)
 	if cfg.S3Bucket != "" {
-		if store, err = newS3Store(cfg); err != nil {
+		if store, err = blobstore.NewS3(cfg.s3Options()); err != nil {
 			return nil, err
 		}
 	}

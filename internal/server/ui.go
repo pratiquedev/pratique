@@ -20,6 +20,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/justpolidor/pratique/internal/blobstore"
 	"golang.org/x/mod/module"
 )
 
@@ -1980,9 +1981,9 @@ func databaseLabel(d *dbT) string {
 	return "SQLite"
 }
 
-func storageLabel(b blobStore) string {
-	if s3, ok := b.(*s3Store); ok {
-		return "S3 bucket " + s3.bucket
+func storageLabel(b blobstore.Store) string {
+	if s3, ok := b.(*blobstore.S3); ok {
+		return "S3 bucket " + s3.Bucket()
 	}
 	return "Local disk"
 }

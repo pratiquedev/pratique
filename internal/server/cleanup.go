@@ -8,6 +8,8 @@ import (
 	"fmt"
 	"log/slog"
 	"net/http"
+	"os"
+	"path/filepath"
 	"slices"
 	"sort"
 	"strconv"
@@ -417,4 +419,69 @@ func (s *Server) uiRunCleanup(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	noticeRedirect(w, r, "/storage", "cleanup-ran")
+}
+
+// orphanGrace protects files that have been stored but not recorded yet.
+const orphanGrace = time.Hour
+
+// gc deletes stored files nothing refers to, and temp files left by interrupted requests. Cached
+// packages stay unless a cleanup policy marks them removed, in cleanup.go.
+func (s *Server) gc(ctx context.Context) (int, error) {
+	used := map[string]bool{}
+	for _, q := range []string{`SELECT sha256 FROM artifacts WHERE evicted_at=0`, `SELECT sha256 FROM private_files`} {
+		rows, err := s.db.QueryContext(ctx, q)
+		if err != nil {
+			return 0, err
+		}
+		for rows.Next() {
+			var sum string
+			if err := rows.Scan(&sum); err != nil {
+				rows.Close()
+				return 0, err
+			}
+			used[sum] = true
+		}
+		rows.Close()
+		if err := rows.Err(); err != nil {
+			return 0, err
+		}
+	}
+	grace := orphanGrace
+	if s.cfg.Firewall {
+		grace = firewallKeep
+	}
+	cutoff := s.now().Add(-grace)
+	removed := 0
+	var orphans []string
+	err := s.store.List(ctx, func(sum string, modified time.Time) error {
+		if !used[sum] && modified.Before(cutoff) {
+			orphans = append(orphans, sum)
+		}
+		return nil
+	})
+	if err != nil {
+		return 0, err
+	}
+	for _, sum := range orphans {
+		if err := s.store.Delete(ctx, sum); err != nil {
+			return removed, fmt.Errorf("deleting %s: %w", sum, err)
+		}
+		removed++
+	}
+	entries, err := os.ReadDir(s.scratch)
+	if err != nil {
+		return removed, err
+	}
+	for _, e := range entries {
+		if !strings.HasPrefix(e.Name(), "incoming-") {
+			continue
+		}
+		info, err := e.Info()
+		if err == nil && info.ModTime().Before(cutoff) {
+			if err := os.Remove(filepath.Join(s.scratch, e.Name())); err != nil {
+				slog.Warn("could not remove a temp file", "name", e.Name(), "err", err)
+			}
+		}
+	}
+	return removed, nil
 }
