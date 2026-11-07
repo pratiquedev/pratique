@@ -35,6 +35,13 @@
   {{end}}
 </header>
 
+{{if .ExposedVersions}}
+<div class="alert alert-held" role="status">
+  {{template "icon" "alert"}}
+  <p class="alert-text"><strong>{{plural .ExposedVersions "version"}} now held or refused {{if eq .ExposedVersions 1}}was{{else}}were{{end}} already downloaded</strong> by {{plural .ExposedClients "client"}}. Stopping it now doesn't remove copies they have.</p>
+  <a class="button button-small" href="{{$base}}?d=held&amp;d=refused">Show them</a>
+</div>
+{{end}}
 <nav class="tabs" aria-label="Package sections">
   {{range (tabs .Tab "overview:Overview" "versions:Versions" "policy:Policy" "provenance:Provenance" "dependents:Dependents" "builds:Builds" "audit:Audit log")}}
   <a href="{{$base}}?tab={{.Key}}" {{if .Current}}aria-current="page"{{end}}>{{.Label}}{{if eq .Key "versions"}} <span class="count">{{$.Data.Total}}</span>{{else if eq .Key "dependents"}}{{with $.Data.UsedBy}} <span class="count">{{len .}}</span>{{end}}{{else if eq .Key "builds"}}{{with $.Data.Builds}} <span class="count">{{len .}}</span>{{end}}{{end}}</a>
@@ -124,7 +131,7 @@
       <td class="nowrap">{{if .Version}}<a class="pkg-link" href="{{$base}}?version={{.Version}}#why">{{.Version}}</a>{{else}}<span class="muted">Unreadable filename</span>{{end}}</td>
       <td class="nowrap" data-label="Decision">{{template "status" .Status}}</td>
       <td class="cell-why" data-label="Rule">{{ruleName .Verdict.Rule}}{{if ne .Verdict.Rule "age"}}<span class="cell-sub">{{title .Verdict.Reason}}</span>{{end}}{{if and $admin (eq .Verdict.Rule "override") (index $.Data.Removable .Version)}}<form action="/overrides/delete" method="post" class="inline-remove"><input type="hidden" name="eco" value="{{$eco}}"><input type="hidden" name="name" value="{{$name}}"><input type="hidden" name="version" value="{{.Version}}"><button type="submit" class="button button-small">Remove exception<span class="sr"> for {{.Version}}</span></button></form>{{end}}{{if .Verdict.Signals}}<ul class="signals">{{range .Unique}}<li title="{{.Detail}}"><strong>{{ruleLabel .Code}}:</strong> {{.Detail}}</li>{{end}}{{range .Repeated}}<li title="{{.Detail}}"><strong>{{ruleLabel .Code}}</strong></li>{{end}}{{if .Vulns}}<li><details class="vuln-summary"><summary><strong>Known vulnerabilities:</strong> {{len .Vulns}}{{with (index .Vulns 0).Sev}}, worst {{.}}{{end}}</summary><ul class="vuln-list">{{range .Vulns}}<li>{{template "vuln" .}}</li>{{end}}</ul></details></li>{{end}}</ul>{{end}}{{range .Assessments}}{{template "assessment" .}}{{end}}</td>
-      <td class="nowrap" data-label="Published">{{if .Published.IsZero}}<span class="muted">Unknown</span>{{else}}<span title="{{absolute .Published}}">{{.Published.UTC.Format "2 Jan 2006"}}</span>{{end}}<span class="cell-sub">{{if eq .Status "held"}}{{with .Verdict.Until}}{{if not .IsZero}}Clears {{ago .}}{{end}}{{end}}{{else if .Requests}}Requested {{plural .Requests "time"}}{{else if .PulledBy}}Pulled by {{plural (len .PulledBy) "client"}}{{else}}Not requested{{end}}</span></td>
+      <td class="nowrap" data-label="Published">{{if .Published.IsZero}}<span class="muted">Unknown</span>{{else}}<span title="{{absolute .Published}}">{{.Published.UTC.Format "2 Jan 2006"}}</span>{{end}}<span class="cell-sub">{{if eq .Status "held"}}{{with .Verdict.Until}}{{if not .IsZero}}Clears {{ago .}}{{end}}{{end}}{{else if .Requests}}Requested {{plural .Requests "time"}}{{else if .PulledBy}}Pulled by {{plural (len .PulledBy) "client"}}{{else}}Not requested{{end}}</span>{{if and (ne .Status "cleared") .PulledBy}}<span class="cell-sub count-held">Already pulled by {{join .PulledBy ", "}}</span>{{end}}</td>
       {{if not $private}}
       <td class="nowrap mono small" data-label="Pinned sha256">{{if .Pinned}}<span title="{{.Pinned}}">{{shortHash .Pinned}}</span>{{else}}<span class="muted">Not stored</span>{{end}}</td>
       <td class="nowrap" data-label="Provenance">{{with .Provenance}}{{if eq .Status "verified"}}<span class="tag tag-good" title="Signed by {{.RepoName}}">Verified</span>{{else if eq .Status "invalid"}}<span class="tag tag-bad">Doesn't verify</span>{{else if .PinMismatch}}<span class="tag tag-bad">Wrong repo</span>{{else}}<span class="tag">{{title .Status}}</span>{{end}}{{else}}<span class="tag">None</span>{{end}}</td>

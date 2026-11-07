@@ -552,3 +552,16 @@ func TestExceptionFormsSitWithTheExplanation(t *testing.T) {
 	}
 	resp.Body.Close()
 }
+
+// Holding a version someone already has says so, because the hold doesn't reach their copy.
+func TestHeldVersionsSayWhoAlreadyHasThem(t *testing.T) {
+	w := newWorld(t)
+	w.addNPMSpec("late", []npmSpec{{Version: "1.0.0", Time: days(60), Publisher: "a", License: "MIT"}, {Version: "1.1.0", Time: days(20), Publisher: "a", License: "MIT"}})
+	w.get("/npm/late/-/late-1.1.0.tgz")
+	admin := w.adminBrowser()
+	w.form(admin, "/settings/quarantine", url.Values{"eco": {"npm"}, "name": {"late"}, "value": {"30"}, "unit": {"days"}, "back": {"package"}})
+	_, page := w.page(admin, "/packages/npm/late")
+	if !strings.Contains(page, "1 version now held or refused was already downloaded") || !strings.Contains(page, "Already pulled by anonymous") {
+		t.Fatal("the page should warn that the hold doesn't reach existing copies")
+	}
+}

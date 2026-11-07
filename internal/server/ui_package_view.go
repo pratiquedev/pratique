@@ -164,6 +164,9 @@ func (s *Server) explainRelease(rel release, pol *policy.Policy, infos map[strin
 	for _, sig := range rel.Verdict.Signals {
 		add(policy.RuleLabel(sig.Code), sig.Detail, false, "")
 	}
+	if rel.Status != "cleared" && len(rel.PulledBy) > 0 {
+		add("Already pulled by", strings.Join(rel.PulledBy, ", "), false, "bad")
+	}
 	switch {
 	case st.Requests > 0:
 		add("Requests", fmt.Sprintf("%s from %s, refused or held", plural(st.Requests, "request"), plural(st.Clients, "client")), false, "")
