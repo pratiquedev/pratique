@@ -1,82 +1,139 @@
-{{define "content"}}{{with .Data}}
+{{define "actions"}}{{with .Data}}
+<nav class="segmented segmented-tight" aria-label="Time range">{{range .Ranges}}<a href="/?range={{.Key}}" {{if eq .Key $.Data.Range.Key}}aria-current="page"{{end}}>{{.Label}}</a>{{end}}</nav>
+{{end}}{{if .User.Admin}}<a class="button button-small" href="/reports">{{template "icon" "download"}}Report</a>{{end}}{{end}}
+
+{{define "content"}}{{with .Data}}{{$cur := .Cur}}
 <header class="page-head">
-  <div><h1>Overview</h1><p class="page-sub">Decisions on what your clients pull through Pratique. The totals below cover the last 24 hours.</p></div>
+  <div><h1>Overview</h1><p class="page-sub">Every listing and download clients made through Pratique in the last {{.Range.Label}}.</p></div>
 </header>
 
-{{if or $.OpenIncidents $.PendingRequests .Expiring}}
+<ul class="health" aria-label="System health">
+  {{range .Health}}<li class="{{.Class}}" title="{{.Title}}"><span class="dot" aria-hidden="true"></span>{{.Label}}{{with .Value}} <strong>{{.}}</strong>{{end}}</li>{{end}}
+  <li class="health-end"><a href="/settings#server">Details</a></li>
+</ul>
+
+{{with .Incident}}
+<div class="alert" role="alert">
+  {{template "icon" "alert"}}
+  <p class="alert-text"><strong>{{.Title}}.</strong> {{if .Name}}<span class="code">{{.Name}}{{if .Version}}@{{.Version}}{{end}}</span>: {{end}}{{.Detail}}</p>
+  <a class="button button-danger button-small" href="/incidents">Review incident</a>
+</div>
+{{end}}
+{{if or $.PendingRequests .Expiring}}
 <div class="attention">
-  {{if $.OpenIncidents}}<a class="attention-item attention-alert" href="/incidents">{{template "icon" "alert"}}{{plural $.OpenIncidents "open incident"}} to review</a>{{end}}
   {{if $.PendingRequests}}<a class="attention-item" href="/requests">{{template "icon" "inbox"}}{{plural $.PendingRequests "exception request"}} waiting for a decision</a>{{end}}
-  {{if .Expiring}}<a class="attention-item" href="/exceptions">{{template "icon" "inbox"}}{{plural .Expiring "exception"}} ending this week</a>{{end}}
+  {{if .Expiring}}<a class="attention-item" href="/exceptions">{{template "icon" "clock"}}{{plural .Expiring "exception"}} ending this week</a>{{end}}
 </div>
 {{end}}
 
-<dl class="metrics">
-  <div><dt><span class="dot dot-cleared" aria-hidden="true"></span>Files cleared</dt><dd><a href="/activity?status=cleared">{{.Cleared}}</a></dd></div>
-  <div><dt><span class="dot dot-held" aria-hidden="true"></span>Held in quarantine</dt><dd><a href="/activity?status=held">{{.Held}}</a></dd></div>
-  <div><dt><span class="dot dot-refused" aria-hidden="true"></span>Refused</dt><dd><a href="/activity?status=refused">{{.Refused}}</a></dd></div>
-  <div><dt>Packages seen</dt><dd><a href="/packages">{{.Packages}}</a></dd></div>
-</dl>
-
-<div class="columns">
-  <section class="panel">
-    <div class="panel-head">
-      <h2>Decisions, last 14 days</h2>
-      <ul class="legend" aria-label="Legend">
-        <li><span class="dot dot-cleared" aria-hidden="true"></span>Cleared</li>
-        <li><span class="dot dot-held" aria-hidden="true"></span>Held</li>
-        <li><span class="dot dot-refused" aria-hidden="true"></span>Refused</li>
-      </ul>
-    </div>
-    {{with .Chart}}{{if .HasData}}
-    <svg class="chart" viewBox="0 0 {{.Width}} 200" role="img" aria-label="Stacked bars of cleared, held and refused decisions per day for the last 14 days. A table follows.">
-      <line class="grid" x1="40" x2="{{.Width}}" y1="{{.TopY}}" y2="{{.TopY}}"/>
-      <line class="grid" x1="40" x2="{{.Width}}" y1="{{.MidY}}" y2="{{.MidY}}"/>
-      <line class="axis" x1="40" x2="{{.Width}}" y1="{{.BaseY}}" y2="{{.BaseY}}"/>
-      <text class="tick" x="32" y="{{.TopY}}" text-anchor="end" dominant-baseline="middle">{{.Max}}</text>
-      <text class="tick" x="32" y="{{.MidY}}" text-anchor="end" dominant-baseline="middle">{{.Mid}}</text>
-      <text class="tick" x="32" y="{{.BaseY}}" text-anchor="end" dominant-baseline="middle">0</text>
-      {{$base := .BaseY}}
-      {{range .Days}}
-      <g class="bar">
-        <title>{{.Tip}}</title>
-        <rect class="hit" x="{{.X}}" y="{{.HitY}}" width="{{.W}}" height="{{.HitH}}"/>
-        {{$x := .X}}{{$w := .W}}{{range .Segments}}<rect class="seg seg-{{.Class}}" x="{{$x}}" y="{{.Y}}" width="{{$w}}" height="{{.H}}" rx="2"/>{{end}}
-        {{if .ShowLabel}}<text class="tick" x="{{.X}}" y="192">{{.Label}}</text>{{end}}
-      </g>
-      {{end}}
-    </svg>
-    <details class="chart-table">
-      <summary>Show as table</summary>
-      <div class="table-wrap table-plain"><table>
-        <thead><tr><th scope="col">Day</th><th scope="col" class="num">Cleared</th><th scope="col" class="num">Held</th><th scope="col" class="num">Refused</th></tr></thead>
-        <tbody>{{range .Days}}<tr><td>{{.Label}}</td><td class="num">{{.Cleared}}</td><td class="num">{{.Held}}</td><td class="num">{{.Refused}}</td></tr>{{end}}</tbody>
-      </table></div>
-    </details>
-    {{else}}
-    <p class="empty">No decisions yet. <a href="/connect">Connect npm, pip, uv or Composer</a> to send packages through Pratique.</p>
-    {{end}}{{end}}
-  </section>
-
-  <section class="panel">
-    <div class="panel-head"><h2>Configuration</h2><a class="small" href="/settings">Settings</a></div>
-    <dl class="facts">
-      <div><dt>npm quarantine</dt><dd>{{window .NPMQuarantine}}</dd></div>
-      <div><dt>Python quarantine</dt><dd>{{window .PyPIQuarantine}}</dd></div>
-      <div><dt>Composer quarantine</dt><dd>{{window .ComposerQuarantine}}</dd></div>
-      <div><dt>Go quarantine</dt><dd>{{window .GoQuarantine}}</dd></div>
-      <div><dt>Threat data checked</dt><dd>{{if .IntelAt.IsZero}}Not yet{{else}}{{ago .IntelAt}}{{end}}</dd></div>
-      {{if not $.Firewall}}<div><dt>Files stored</dt><dd>{{.Files}} ({{bytes .Stored}})</dd></div>{{end}}
-    </dl>
-  </section>
+<div class="kpis">
+  <a class="kpi" href="/activity?days={{if eq .Range.Key "24h"}}1{{else if eq .Range.Key "7d"}}7{{else}}30{{end}}">
+    <div class="kpi-top"><span>Files requested</span>{{with .RequestedTrend}}<span class="tag tag-mono" title="Against the {{$.Data.Range.Label}} before">{{.}}</span>{{end}}</div>
+    <div class="kpi-value">{{comma $cur.Requested}}</div>
+    <div class="kpi-foot">{{if .Prev.Requested}}{{comma .Prev.Requested}} in the {{.Range.Label}} before{{else}}Downloads of package files{{end}}</div>
+    <div class="kpi-foot">From {{plural $cur.Clients "client"}}</div>
+  </a>
+  <a class="kpi" href="/activity?status=cleared">
+    <div class="kpi-top"><span>Cleared</span>{{with .ClearedShare}}<span class="tag tag-mono" title="Share of files requested">{{.}}</span>{{end}}</div>
+    <div class="kpi-value">{{comma $cur.Cleared}}</div>
+    <div class="kpi-foot">Hash verified on every file</div>
+    <div class="kpi-foot">{{if $.Firewall}}Deleted after delivery{{else}}{{comma $cur.FirstSeen}} stored for the first time{{end}}</div>
+  </a>
+  <a class="kpi" href="/activity?status=held">
+    <div class="kpi-top"><span>Versions held</span>{{if .HeldDelta}}<span class="tag tag-mono tag-held" title="Against the {{$.Data.Range.Label}} before">{{if gt .HeldDelta 0}}+{{end}}{{.HeldDelta}}</span>{{end}}</div>
+    <div class="kpi-value">{{comma $cur.Held}}</div>
+    <div class="kpi-foot">{{if $cur.Held}}Across {{plural $cur.HeldPackages "package"}}{{else}}Nothing new waiting{{end}}</div>
+    <div class="kpi-foot">{{with .NextClear}}Next clears in {{.}}{{else}}Clients get the newest cleared version{{end}}</div>
+  </a>
+  <a class="kpi" href="/activity?status=refused">
+    <div class="kpi-top"><span>Refused</span>{{if $cur.Malware}}<span class="tag tag-refused">{{$cur.Malware}} malware</span>{{end}}</div>
+    <div class="kpi-value">{{comma $cur.Refused}}</div>
+    <div class="kpi-foot">{{if $.OpenIncidents}}{{plural $.OpenIncidents "open incident"}}{{else}}No open incidents{{end}}</div>
+    <div class="kpi-foot">Every refusal names its rule</div>
+  </a>
 </div>
 
-<section class="section">
-  <div class="section-head"><h2>Latest decisions</h2><a class="small" href="/activity">View all activity</a></div>
-  {{if .Recent}}
-    {{template "eventrows" .Recent}}
+{{with .Chart}}
+<section class="panel" aria-labelledby="chart-title">
+  <div class="panel-head">
+    <div><h2 id="chart-title">Decisions per {{.Unit}}</h2><p class="muted">Cleared on the left axis. Held and refused on the right, so small numbers stay visible.</p></div>
+    <ul class="legend" aria-label="Totals">
+      <li><span class="legend-line" aria-hidden="true"></span>Cleared <strong>{{comma .Cleared}}</strong></li>
+      <li><span class="dot dot-held" aria-hidden="true"></span>Held <strong>{{comma .Held}}</strong></li>
+      <li><span class="dot dot-refused" aria-hidden="true"></span>Refused <strong>{{comma .Refused}}</strong></li>
+    </ul>
+  </div>
+  {{if .HasData}}
+  {{$c := .}}
+  <div class="chart-scroll"><svg class="chart chart-wide" viewBox="0 0 {{.W}} {{.H}}" role="img" aria-label="Cleared downloads as an area, with held and refused as stacked bars on their own scale. A table follows.">
+    {{range .LeftTicks}}<line class="grid" x1="{{$c.Left}}" x2="{{$c.Right}}" y1="{{.Y}}" y2="{{.Y}}"/><text class="tick" x="36" y="{{.Y}}" text-anchor="end" dominant-baseline="middle">{{.Label}}</text>{{end}}
+    {{range .RightTicks}}<text class="tick tick-held" x="964" y="{{.Y}}" dominant-baseline="middle">{{.Label}}</text>{{end}}
+    <path class="area" d="{{.Area}}"/>
+    {{range .Slots}}<g class="slot"><title>{{.Tip}}</title><rect class="hit" x="{{.X}}" y="{{$c.Top}}" width="{{.W}}" height="200"/>{{if .Held}}<rect class="seg-held" x="{{.BarX}}" y="{{.HeldY}}" width="{{.BarW}}" height="{{.HeldH}}" rx="2"/>{{end}}{{if .Refused}}<rect class="seg-refused" x="{{.BarX}}" y="{{.RefusedY}}" width="{{.BarW}}" height="{{.RefusedH}}" rx="2"/>{{end}}</g>{{end}}
+    <path class="line" d="{{.Line}}"/>
+    <line class="axis" x1="{{.Left}}" x2="{{.Right}}" y1="{{.Base}}" y2="{{.Base}}"/>
+    {{range .XLabels}}<text class="tick" x="{{.X}}" y="236" text-anchor="middle">{{.Label}}</text>{{end}}
+  </svg></div>
+  <details class="chart-table">
+    <summary>Show as table</summary>
+    <div class="table-wrap table-plain"><table>
+      <thead><tr><th scope="col">From (UTC)</th><th scope="col" class="num">Cleared</th><th scope="col" class="num">Held</th><th scope="col" class="num">Refused</th></tr></thead>
+      <tbody>{{range .Slots}}<tr><td class="mono">{{.Label}}</td><td class="num">{{.Cleared}}</td><td class="num">{{.Held}}</td><td class="num">{{.Refused}}</td></tr>{{end}}</tbody>
+    </table></div>
+  </details>
   {{else}}
-    <p class="empty panel">Decisions appear here as soon as a client requests a package.</p>
+  <p class="empty">No decisions in the last {{$.Data.Range.Label}}. <a href="/connect">Connect npm, pip, uv, Composer or Go</a> to send packages through Pratique.</p>
   {{end}}
 </section>
+{{end}}
+
+<section class="panel panel-flush section" aria-labelledby="reg-title">
+  <div class="panel-head"><div><h2 id="reg-title">Registries</h2><p class="muted">Proxies and private registries, last {{.Range.Label}}.</p></div><a class="button button-small" href="/connect">Connect clients</a></div>
+  <div class="table-wrap table-scroll"><table>
+    <thead><tr><th scope="col">Registry</th><th scope="col">Upstream</th><th scope="col">Quarantine</th><th scope="col" class="num">Requests</th><th scope="col">Decisions</th><th scope="col" class="num">Held</th><th scope="col" class="num">Refused</th><th scope="col" class="num">Stored</th></tr></thead>
+    <tbody>
+    {{range .Registries}}
+      <tr>
+        <td><span class="endpoint"><span class="eco eco-{{.Eco}}" aria-hidden="true">{{ecoShort .Eco}}</span><span><span class="endpoint-name">{{.Name}}</span><span class="endpoint-path">{{.Path}}</span></span></span></td>
+        <td><span class="upstream"><span class="tag {{if eq .Kind "hosted"}}tag-solid{{else}}tag-secondary{{end}}">{{.Kind}}</span>{{if .Upstream}}{{.Upstream}}{{else}}<span class="muted">no reserved names</span>{{end}}</span></td>
+        <td class="nowrap">{{.Quarantine}}</td>
+        <td class="num mono">{{comma .Requests}}</td>
+        <td>{{if .Bar}}<span class="split" title="{{.Cleared}} cleared, {{.Held}} held, {{.Refused}} refused"><svg viewBox="0 0 100 6" preserveAspectRatio="none" aria-hidden="true">{{range .Bar}}<rect class="seg-{{.Class}}" x="{{.Y}}" y="0" width="{{.H}}" height="6"/>{{end}}</svg></span>{{else}}<span class="split" title="No requests"></span>{{end}}</td>
+        <td class="num mono {{if .Held}}count-held{{end}}">{{.Held}}</td>
+        <td class="num mono {{if .Refused}}count-refused{{end}}">{{.Refused}}</td>
+        <td class="num mono">{{if .StoredKnown}}{{bytes .Stored}}{{else}}<span class="muted">not kept</span>{{end}}</td>
+      </tr>
+    {{end}}
+    </tbody>
+  </table></div>
+</section>
+
+<div class="pair">
+  <section class="panel" aria-labelledby="queue-title">
+    <div class="panel-head"><div><h2 id="queue-title">Quarantine queue</h2><p class="muted">{{if .Queued}}{{plural .Queued "version"}} held. These clear next.{{else}}Nothing is waiting.{{end}}</p></div>{{if .Queued}}<a class="small" href="/activity?status=held">View all</a>{{end}}</div>
+    {{if .Queue}}
+    <ul class="queue">
+      {{range .Queue}}<li>
+        <span class="eco eco-{{.Eco}}" aria-hidden="true">{{ecoShort .Eco}}</span>
+        <span class="queue-name"><a href="{{pkgpath .Eco .Name}}?version={{.Version}}">{{.Name}}</a> <span class="muted">{{.Version}}</span></span>
+        <span class="queue-when" title="{{absolute .Until}}">{{.Left}} left</span>
+        <span class="progress" role="progressbar" aria-label="Quarantine served for {{.Name}} {{.Version}}" aria-valuenow="{{.Progress}}" aria-valuemin="0" aria-valuemax="100"><span class="w-{{.Progress}}"></span></span>
+      </li>{{end}}
+    </ul>
+    {{else}}<p class="empty">New releases appear here while they wait out their quarantine.</p>{{end}}
+  </section>
+  <section class="panel" aria-labelledby="refusals-title">
+    <div class="panel-head"><div><h2 id="refusals-title">Recent refusals</h2><p class="muted">{{if $cur.Refused}}{{comma $cur.Refused}} in the last {{.Range.Label}}.{{else}}None in the last {{.Range.Label}}.{{end}}</p></div>{{if $cur.Refused}}<a class="small" href="/activity?status=refused">Open in Activity</a>{{end}}</div>
+    {{if .Refusals}}
+    <ul class="refusal-list">
+      {{range .Refusals}}<li>
+        <span class="eco eco-{{.Eco}}" aria-hidden="true">{{ecoShort .Eco}}</span>
+        <span class="refusal-name"><a href="{{pkgpath .Eco .Name}}{{if .Version}}?version={{.Version}}{{end}}">{{.Name}}</a> <span class="muted">{{.Version}}</span></span>
+        <span class="tag {{if eq .Rule "malware"}}tag-refused{{end}}">{{.RuleLabel}}</span>
+        <span class="refusal-meta">{{.Actor}}, <span title="{{absolute .At}}">{{ago .At}}</span></span>
+      </li>{{end}}
+    </ul>
+    {{else}}<p class="empty">Refused downloads appear here, with the rule that stopped them.</p>{{end}}
+  </section>
+</div>
 {{end}}{{end}}

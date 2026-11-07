@@ -47,6 +47,12 @@ func newUI() (*uiT, error) {
 		"window":     quarantineLabel,
 		"ruleLabel":  policy.RuleLabel,
 		"isAIHold":   func(reason string) bool { return strings.HasPrefix(reason, policy.AIHoldPrefix) },
+		"comma":      comma,
+		"ecoShort": func(eco string) string {
+			return map[string]string{"npm": "npm", "pypi": "Py", "composer": "Co", "go": "Go"}[eco]
+		},
+		"left": func(t time.Time) string { return timeLeft(t.Sub(time.Now())) },
+		"sub":  func(a, b int) int { return a - b },
 		"navItem": func(pd pageData, href, nav, icon, label string) map[string]any {
 			return map[string]any{"Href": href, "Icon": icon, "Label": label, "Current": pd.Nav == nav}
 		},
@@ -520,4 +526,31 @@ func (s *Server) instanceName() string {
 		return u.Host
 	}
 	return "pratique"
+}
+
+// comma groups digits, so large counts read at a glance.
+func comma(n int) string {
+	s := strconv.Itoa(n)
+	neg := strings.HasPrefix(s, "-")
+	s = strings.TrimPrefix(s, "-")
+	for i := len(s) - 3; i > 0; i -= 3 {
+		s = s[:i] + "," + s[i:]
+	}
+	if neg {
+		return "-" + s
+	}
+	return s
+}
+
+// timeLeft is a short countdown, such as 3d 4h or 21h or 12m.
+func timeLeft(d time.Duration) string {
+	switch {
+	case d <= 0:
+		return "now"
+	case d >= 48*time.Hour:
+		return fmt.Sprintf("%dd %dh", int(d.Hours())/24, int(d.Hours())%24)
+	case d >= time.Hour:
+		return fmt.Sprintf("%dh", int(d.Hours()))
+	}
+	return fmt.Sprintf("%dm", max(1, int(d.Minutes())))
 }

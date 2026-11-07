@@ -788,6 +788,8 @@ pre code { font-size: 12.5px; }
 .chart .area { fill: color-mix(in srgb, var(--text) 7%, transparent); }
 .chart .line { fill: none; stroke: var(--text); stroke-width: 1.75; stroke-linejoin: round; stroke-linecap: round; }
 .chart-table { margin-top: 10px; }
+.chart-scroll { overflow-x: auto; }
+@media (max-width: 700px) { .chart-wide { min-width: 640px; } }
 .chart-table .table-wrap { margin-top: 8px; }
 .threat-bars { width: 100%; }
 .threat-bars th { height: auto; padding: 0 0 6px; border: 0; }
@@ -984,7 +986,8 @@ a.time-cell:hover { color: var(--text); text-decoration: underline; }
   .account { position: absolute; top: 10px; right: 12px; flex-direction: row; }
   .frame { padding: 8px; }
   .surface { min-height: 0; }
-  .topbar { padding: 8px 12px; }
+  .topbar { padding: 8px 12px; flex-wrap: wrap; }
+  .topbar-actions { justify-content: flex-start; }
   main { padding: 16px 14px 32px; }
   .pkg-layout { margin: -16px -14px -32px; }
   .pkg-main { padding: 16px 14px 32px; }
