@@ -397,7 +397,7 @@ type queuedRelease struct {
 	Eco, Name, Version string
 	Until              time.Time
 	Left               string // time to go, from the server's clock
-	Progress           int // percent of the quarantine served, rounded to 5 for a width class
+	Progress           int    // percent of the quarantine served, rounded to 5 for a width class
 }
 
 func (s *Server) quarantineQueue(ctx context.Context, limit int) ([]queuedRelease, int, error) {

@@ -8,6 +8,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"net/url"
+	"slices"
 	"strings"
 	"testing"
 )
@@ -460,5 +461,48 @@ func TestPackagePageExplainsAVersion(t *testing.T) {
 	}
 	if code, _ := w.page(admin, "/packages/npm/waiting?tab=nonsense"); code != 200 {
 		t.Fatalf("an unknown tab: %d", code)
+	}
+}
+
+func TestActivityQueryBar(t *testing.T) {
+	var f activitySearch
+	f.parseQuery(`decision:(held OR refused) client:bot:ci* registry:python rule:malware lodash weird:thing`)
+	if !slices.Equal(f.Actions, []string{"held", "refused"}) || f.ActorPrefix != "bot:ci" || f.Eco != "pypi" ||
+		!slices.Equal(f.Rules, []string{"malware"}) || f.Package != "lodash" || len(f.Unknown) != 1 {
+		t.Fatalf("%+v", f)
+	}
+	where, args := f.where(clock)
+	if strings.Contains(where, "lodash") || strings.Contains(where, "bot:ci") || len(args) != 7 {
+		t.Fatalf("values must be bound parameters: %s %v", where, args)
+	}
+
+	w := newWorld(t)
+	w.addNPMSpec("seen", []npmSpec{{Version: "1.0.0", Time: days(60), Publisher: "a", License: "MIT"}})
+	w.get("/npm/seen/-/seen-1.0.0.tgz")
+	admin := w.adminBrowser()
+	_, page := w.page(admin, "/activity?q="+url.QueryEscape("decision:cleared package:seen"))
+	if !strings.Contains(page, "1 event") || !strings.Contains(page, "seen") {
+		t.Fatal("the query should find the download")
+	}
+	if _, page := w.page(admin, "/activity?q="+url.QueryEscape("decision:refused package:seen")); !strings.Contains(page, "0 events") {
+		t.Fatal("a refused-only query shouldn't match a download")
+	}
+	var id int64
+	w.s.db.QueryRow(`SELECT id FROM events WHERE action='cleared' AND name='seen'`).Scan(&id)
+	code0, page := w.page(admin, fmt.Sprintf("/activity?event=%d", id))
+	if code0 != 200 {
+		t.Fatalf("event page: %d %d", code0, id)
+	}
+	for _, want := range []string{"Audit seq", "Chain hash", "Open package", "Same client", fmt.Sprintf("/activity/event.json?id=%d", id)} {
+		if !strings.Contains(page, want) {
+			t.Fatalf("the event panel lacks %q", want)
+		}
+	}
+	code, body := w.page(admin, fmt.Sprintf("/activity/event.json?id=%d", id))
+	if code != 200 || !strings.Contains(body, `"package": "seen"`) || !strings.Contains(body, `"seq": `) {
+		t.Fatalf("json: %d %s", code, body)
+	}
+	if code, _ := w.page(admin, "/activity/event.json?id=999999"); code != http.StatusNotFound {
+		t.Fatalf("missing event: %d", code)
 	}
 }

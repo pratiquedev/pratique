@@ -51,6 +51,7 @@ func newUI() (*uiT, error) {
 		"ruleLabel":  policy.RuleLabel,
 		"isAIHold":   func(reason string) bool { return strings.HasPrefix(reason, policy.AIHoldPrefix) },
 		"comma":      comma,
+		"int":        func(v int64) int { return int(v) },
 		"ruleName":   ruleName,
 		"shortHash":  shortHash,
 		"tabs": func(current string, specs ...string) []map[string]any {
@@ -313,6 +314,7 @@ func (s *Server) uiRoutes() http.Handler {
 	mux.HandleFunc("GET /diff/{eco}/{name...}", user(s.uiDiff))
 	mux.HandleFunc("GET /simulate", user(s.uiSimulate))
 	mux.HandleFunc("GET /activity.csv", user(s.uiActivityCSV))
+	mux.HandleFunc("GET /activity/event.json", user(s.uiEventJSON))
 	// Downloads used to be its own page, and these links may be bookmarked or in scripts.
 	mux.HandleFunc("GET /downloads", user(redirectToDownloads("/activity")))
 	mux.HandleFunc("GET /downloads.csv", user(redirectToDownloads("/activity.csv")))

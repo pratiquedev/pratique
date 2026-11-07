@@ -3,10 +3,12 @@ package server
 import (
 	"context"
 	"encoding/csv"
+	"encoding/json"
 	"fmt"
 	"log/slog"
 	"net/http"
 	"net/url"
+	"regexp"
 	"slices"
 	"sort"
 	"strconv"
@@ -25,6 +27,92 @@ const activityPageSize = 50
 type activitySearch struct {
 	Status, Actor, Package, Version, Eco string
 	Days                                 int // 0 means any time
+	Hours                                int // a window shorter than a day, set by the range control
+	Q                                    string
+	Actions, Rules                       []string // from the query bar, matched exactly
+	ActorPrefix                          string   // client:ci-bot* matches every client starting with ci-bot
+	Unknown                              []string // query terms that weren't understood, so the page can say so
+}
+
+// activityRanges are the time range control's choices.
+var activityRanges = []struct{ Key, Label string }{{"1h", "1h"}, {"24h", "24h"}, {"7d", "7d"}, {"30d", "30d"}, {"", "All"}}
+
+func (f activitySearch) rangeKey() string {
+	switch {
+	case f.Hours == 1:
+		return "1h"
+	case f.Days == 1:
+		return "24h"
+	case f.Days == 7:
+		return "7d"
+	case f.Days == 30:
+		return "30d"
+	case f.Days == 0:
+		return ""
+	}
+	return strconv.Itoa(f.Days) + "d"
+}
+
+var queryTerm = regexp.MustCompile(`(\w+):\(([^)]*)\)|(\w+):(\S+)|(\S+)`)
+var termValue = regexp.MustCompile(`^[\w.@/:*+-]{1,200}$`)
+
+// parseQuery reads the query bar's field syntax, such as decision:(held OR refused) client:ci-bot*.
+// Every value ends up as a bound parameter.
+func (f *activitySearch) parseQuery(q string) {
+	for _, m := range queryTerm.FindAllStringSubmatch(q, 20) {
+		key, values := m[1], strings.Fields(m[2])
+		if key == "" {
+			key, values = m[3], []string{m[4]}
+		}
+		if key == "" {
+			if termValue.MatchString(m[5]) && f.Package == "" {
+				f.Package = m[5]
+			} else {
+				f.Unknown = append(f.Unknown, m[5])
+			}
+			continue
+		}
+		var vs []string
+		for _, v := range values {
+			if !strings.EqualFold(v, "OR") && termValue.MatchString(v) {
+				vs = append(vs, v)
+			}
+		}
+		if len(vs) == 0 {
+			f.Unknown = append(f.Unknown, m[0])
+			continue
+		}
+		switch strings.ToLower(key) {
+		case "decision", "status", "action":
+			for _, v := range vs {
+				f.Actions = append(f.Actions, strings.ToLower(v))
+			}
+		case "rule":
+			f.Rules = append(f.Rules, vs...)
+		case "client", "actor", "who":
+			if p, ok := strings.CutSuffix(vs[0], "*"); ok {
+				f.ActorPrefix = p
+			} else {
+				f.Actor = vs[0]
+			}
+		case "package", "name":
+			f.Package = vs[0]
+		case "version":
+			f.Version = vs[0]
+		case "registry", "eco":
+			e := strings.ToLower(vs[0])
+			if e == "python" {
+				e = "pypi"
+			}
+			if ecoLabel(e) != "" {
+				f.Eco = e
+			} else {
+				f.Unknown = append(f.Unknown, m[0])
+			}
+		default:
+			f.Unknown = append(f.Unknown, m[0])
+		}
+	}
 }
 
 func parseActivitySearch(r *http.Request) activitySearch {
@@ -33,6 +121,21 @@ func parseActivitySearch(r *http.Request) activitySearch {
 	f.Days, _ = strconv.Atoi(q.Get("days"))
 	if !slices.Contains(activityWindows, f.Days) {
 		f.Days = 0
+	}
+	switch q.Get("range") {
+	case "1h":
+		f.Days, f.Hours = 0, 1
+	case "24h":
+		f.Days = 1
+	case "7d":
+		f.Days = 7
+	case "30d":
+		f.Days = 30
+	case "all":
+		f.Days = 0
+	}
+	if f.Q = strings.TrimSpace(q.Get("q")); f.Q != "" {
+		f.parseQuery(f.Q)
 	}
 	if ecoLabel(f.Eco) == "" {
 		f.Eco = ""
@@ -56,6 +159,26 @@ func (f activitySearch) where(now time.Time) (string, []any) {
 	if f.Days > 0 {
 		clauses = append(clauses, "ts>?")
 		args = append(args, now.Add(-time.Duration(f.Days)*24*time.Hour).Unix())
+	}
+	if f.Hours > 0 {
+		clauses = append(clauses, "ts>?")
+		args = append(args, now.Add(-time.Duration(f.Hours)*time.Hour).Unix())
+	}
+	if len(f.Actions) > 0 {
+		clauses = append(clauses, "action IN (?"+strings.Repeat(",?", len(f.Actions)-1)+")")
+		for _, a := range f.Actions {
+			args = append(args, a)
+		}
+	}
+	if len(f.Rules) > 0 {
+		clauses = append(clauses, "rule IN (?"+strings.Repeat(",?", len(f.Rules)-1)+")")
+		for _, r := range f.Rules {
+			args = append(args, r)
+		}
+	}
+	if f.ActorPrefix != "" {
+		clauses = append(clauses, "substr(actor, 1, ?) = ?")
+		args = append(args, len(f.ActorPrefix), f.ActorPrefix)
 	}
 	if f.Actor != "" {
 		clauses = append(clauses, "actor=?")
@@ -84,7 +207,16 @@ func (f activitySearch) query() url.Values {
 			v.Set(key, value)
 		}
 	}
-	if f.Days > 0 {
+	if f.Q != "" {
+		// The query bar's own terms win, so the fields it set aren't repeated.
+		v = url.Values{"q": {f.Q}}
+		if f.Status != "" {
+			v.Set("status", f.Status)
+		}
+	}
+	if f.Hours == 1 {
+		v.Set("range", "1h")
+	} else if f.Days > 0 {
 		v.Set("days", strconv.Itoa(f.Days))
 	}
 	return v
@@ -134,29 +266,39 @@ func (s *Server) downloadActors(ctx context.Context, f activitySearch) ([]actorS
 
 func (s *Server) uiActivity(w http.ResponseWriter, r *http.Request) {
 	ctx := r.Context()
+	started := time.Now()
 	f := parseActivitySearch(r)
-	where, args := f.where(s.now())
-	searching := f.Actor != "" || f.Package != "" || f.Version != "" || f.Eco != "" || f.Days > 0
+	now := s.now()
+	where, args := f.where(now)
 	downloads := f.Status == "cleared"
-	total := 0
-	if searching || downloads {
-		q := `SELECT count(*) FROM events`
-		if where != "" {
-			q += " WHERE " + where
-		}
-		if err := s.db.QueryRowContext(ctx, q, args...).Scan(&total); err != nil {
-			s.serverError(w, r, err)
-			return
-		}
+	cond := ""
+	if where != "" {
+		cond = " WHERE " + where
 	}
+	var totals struct{ All, Cleared, Held, Refused, Clients int }
+	err := s.db.QueryRowContext(ctx, `SELECT count(*),
+		coalesce(sum(CASE WHEN action='cleared' THEN 1 ELSE 0 END),0),
+		coalesce(sum(CASE WHEN action='held' THEN 1 ELSE 0 END),0),
+		coalesce(sum(CASE WHEN action='refused' THEN 1 ELSE 0 END),0),
+		count(DISTINCT actor) FROM events`+cond, args...).Scan(&totals.All, &totals.Cleared, &totals.Held, &totals.Refused, &totals.Clients)
+	if err != nil {
+		s.serverError(w, r, err)
+		return
+	}
+	histo, err := s.activityHistogram(ctx, f, where, args)
+	if err != nil {
+		s.serverError(w, r, err)
+		return
+	}
+	pageWhere, pageArgs := where, slices.Clone(args)
 	if b, err := strconv.ParseInt(r.URL.Query().Get("before"), 10, 64); err == nil && b > 0 {
-		if where != "" {
-			where += " AND "
+		if pageWhere != "" {
+			pageWhere += " AND "
 		}
-		where += "id<?"
-		args = append(args, b)
+		pageWhere += "id<?"
+		pageArgs = append(pageArgs, b)
 	}
-	events, err := s.recentEvents(ctx, where, activityPageSize+1, args...)
+	events, err := s.recentEvents(ctx, pageWhere, activityPageSize+1, pageArgs...)
 	if err != nil {
 		s.serverError(w, r, err)
 		return
@@ -183,16 +325,201 @@ func (s *Server) uiActivity(w http.ResponseWriter, r *http.Request) {
 		Label, Href string
 		Current     bool
 	}
-	tabs := make([]tab, 0, len(activityFilters))
+	tabs := make([]tab, 0, len(activityFilters)+3)
 	for _, a := range activityFilters {
 		other := f
-		other.Status = a.Value
-		tabs = append(tabs, tab{a.Label, activityLink("/activity", other.query()), a.Value == f.Status})
+		other.Status, other.Q, other.Actions, other.Rules, other.ActorPrefix = a.Value, "", nil, nil, ""
+		tabs = append(tabs, tab{a.Label, activityLink("/activity", other.query()), a.Value == f.Status && f.Q == ""})
+	}
+	for _, view := range []struct{ label, q string }{
+		{"CI held or refused", "decision:(held OR refused) client:" + policy.BotPrefix + "*"},
+		{"Malware hits", "rule:malware"},
+		{"Hash mismatches", "rule:(hash-mismatch OR hash-changed OR changed-upstream)"},
+	} {
+		v := url.Values{"q": {view.q}}
+		if r := f.query().Get("range"); r != "" {
+			v.Set("range", r)
+		} else if d := f.query().Get("days"); d != "" {
+			v.Set("days", d)
+		}
+		tabs = append(tabs, tab{view.label, activityLink("/activity", v), f.Q == view.q})
+	}
+	ranges := make([]tab, 0, len(activityRanges))
+	for _, rg := range activityRanges {
+		v := f.query()
+		v.Del("days")
+		v.Del("before")
+		if rg.Key == "" {
+			v.Del("range")
+		} else {
+			v.Set("range", rg.Key)
+		}
+		ranges = append(ranges, tab{rg.Label, activityLink("/activity", v), rg.Key == f.rangeKey()})
+	}
+	var detail *eventDetail
+	if id, err := strconv.ParseInt(r.URL.Query().Get("event"), 10, 64); err == nil {
+		if detail, err = s.eventDetail(ctx, id); err != nil {
+			s.serverError(w, r, err)
+			return
+		}
+		if detail != nil {
+			v := f.query()
+			v.Set("actor", detail.Actor)
+			v.Del("q")
+			detail.SameClient = activityLink("/activity", v)
+		}
+	}
+	base := f.query()
+	if b := r.URL.Query().Get("before"); b != "" {
+		base.Set("before", b)
 	}
 	s.render(w, r, http.StatusOK, "activity", "Activity", map[string]any{
-		"Search": f, "Tabs": tabs, "Events": events, "NextLink": nextLink, "Total": total, "ShowTotal": searching || downloads,
+		"Search": f, "Tabs": tabs, "Ranges": ranges, "Events": events, "NextLink": nextLink, "Totals": totals, "Histo": histo,
 		"Downloads": downloads, "Actors": actors, "Anonymous": anonymous, "Windows": activityWindows,
-		"CSVLink": activityLink("/activity.csv", f.query()),
+		"CSVLink": activityLink("/activity.csv", f.query()), "Took": time.Since(started).Round(time.Millisecond),
+		"Detail": detail, "Base": base.Encode(), "Now": now,
+	})
+}
+
+// --- The histogram above the activity table
+
+type histoBar struct {
+	X, W                             float64
+	ClearedY, ClearedH, HeldY, HeldH float64
+	RefusedY, RefusedH               float64
+	Tip                              string
+}
+
+type activityHisto struct {
+	Bars    []histoBar
+	Labels  []chartXLabel
+	HasData bool
+}
+
+func (s *Server) activityHistogram(ctx context.Context, f activitySearch, where string, args []any) (activityHisto, error) {
+	var h activityHisto
+	span := 30 * 24 * time.Hour
+	switch {
+	case f.Hours > 0:
+		span = time.Duration(f.Hours) * time.Hour
+	case f.Days > 0:
+		span = time.Duration(f.Days) * 24 * time.Hour
+	}
+	const n = 48
+	step := max(int64(span/time.Second)/n, 60)
+	end := s.now().Unix()
+	start := end - step*n
+	cond := "ts>=? AND action IN ('cleared','held','refused')"
+	qargs := []any{start, step, start}
+	if where != "" {
+		cond += " AND " + where
+	}
+	qargs = append(qargs, args...)
+	rows, err := s.db.QueryContext(ctx, `SELECT (ts-?)/?, action, count(*) FROM events WHERE ts>=? AND `+strings.TrimPrefix(cond, "ts>=? AND ")+` GROUP BY 1, action`, qargs...)
+	if err != nil {
+		return h, err
+	}
+	counts := make([][3]int, n)
+	for rows.Next() {
+		var b int64
+		var action string
+		var k int
+		if err := rows.Scan(&b, &action, &k); err != nil {
+			rows.Close()
+			return h, err
+		}
+		if b < 0 || b >= n {
+			continue
+		}
+		counts[b][map[string]int{"cleared": 0, "held": 1, "refused": 2}[action]] += k
+	}
+	rows.Close()
+	if err := rows.Err(); err != nil {
+		return h, err
+	}
+	top := 0
+	for _, c := range counts {
+		top = max(top, c[0]+c[1]+c[2])
+	}
+	h.HasData = top > 0
+	const width, base, height = 1000.0, 92.0, 84.0
+	slot := width / n
+	format := "15:04"
+	if span > 48*time.Hour {
+		format = "2 Jan"
+	}
+	for i, c := range counts {
+		x := float64(i) * slot
+		b := histoBar{X: x + 1, W: slot - 2}
+		scale := 0.0
+		if top > 0 {
+			scale = height / float64(top)
+		}
+		y := base
+		b.ClearedH = float64(c[0]) * scale
+		y -= b.ClearedH
+		b.ClearedY = y
+		b.HeldH = float64(c[1]) * scale
+		y -= b.HeldH
+		b.HeldY = y
+		b.RefusedH = float64(c[2]) * scale
+		y -= b.RefusedH
+		b.RefusedY = y
+		at := time.Unix(start+int64(i)*step, 0).UTC()
+		b.Tip = fmt.Sprintf("%s UTC: %d cleared, %d held, %d refused", at.Format("2 Jan 15:04"), c[0], c[1], c[2])
+		h.Bars = append(h.Bars, b)
+		if i%12 == 0 {
+			h.Labels = append(h.Labels, chartXLabel{x, at.Format(format)})
+		}
+	}
+	h.Labels = append(h.Labels, chartXLabel{width, "now"})
+	return h, nil
+}
+
+// --- One event in full
+
+// Event is the exported name templates use for an embedded event.
+type Event = event
+
+type eventDetail struct {
+	Event
+	Hash, Prev, Signature string
+	SameClient            string
+}
+
+func (s *Server) eventDetail(ctx context.Context, id int64) (*eventDetail, error) {
+	evs, err := s.recentEvents(ctx, "id=?", 1, id)
+	if err != nil || len(evs) == 0 {
+		return nil, err
+	}
+	d := &eventDetail{Event: evs[0]}
+	err = s.db.QueryRowContext(ctx, `SELECT coalesce(hash,''), coalesce(prev,''), coalesce(sig,'') FROM events WHERE id=?`, id).Scan(&d.Hash, &d.Prev, &d.Signature)
+	return d, err
+}
+
+// uiEventJSON gives one event as JSON, for copying into a ticket or a script.
+func (s *Server) uiEventJSON(w http.ResponseWriter, r *http.Request) {
+	id, err := strconv.ParseInt(r.URL.Query().Get("id"), 10, 64)
+	if err != nil {
+		http.Error(w, "pratique: add ?id= with an event number", http.StatusBadRequest)
+		return
+	}
+	d, err := s.eventDetail(r.Context(), id)
+	if err != nil {
+		s.unavailable(w, err)
+		return
+	}
+	if d == nil {
+		http.Error(w, "pratique: no such event", http.StatusNotFound)
+		return
+	}
+	w.Header().Set("Content-Type", "application/json")
+	enc := json.NewEncoder(w)
+	enc.SetIndent("", "  ")
+	enc.Encode(map[string]any{
+		"seq": d.ID, "time": d.TS.UTC().Format(time.RFC3339), "actor": d.Actor, "ip": d.IP, "registry": d.Eco,
+		"package": d.Name, "version": d.Version, "file": d.File, "action": d.Action, "rule": d.Rule, "detail": d.Detail,
+		"hash": d.Hash, "prev": d.Prev, "signed": d.Signature != "",
 	})
 }
 

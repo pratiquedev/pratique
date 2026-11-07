@@ -1049,3 +1049,8 @@ a.time-cell:hover { color: var(--text); text-decoration: underline; }
 .install-cmd { min-width: 20rem; padding: 10px; }
 .install-cmd pre { margin: 0 0 6px; user-select: all; }
 .page-actions .row-menu > summary.button { width: auto; height: 36px; padding: 0 14px; display: inline-flex; color: var(--text); }
+.views-list { display: flex; flex-wrap: wrap; gap: 6px; }
+.query-help { margin: -2px 0 12px; }
+.query-help p { margin-top: 6px; max-width: 90ch; }
+.event-note { padding: 0 18px 16px; }
+.histo .panel-head { margin-bottom: 6px; align-items: center; }

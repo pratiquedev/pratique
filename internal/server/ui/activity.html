@@ -1,28 +1,57 @@
+{{define "actions"}}<a class="button button-small" href="{{.Data.CSVLink}}">{{template "icon" "download"}}Export CSV</a>{{end}}
+
 {{define "content"}}{{with .Data}}
-{{$s := .Search}}
+{{$s := .Search}}{{$base := .Base}}
 <header class="page-head">
-  <div><h1>Activity</h1><p class="page-sub">The audit log of every decision and admin change, including who downloaded what. Each person or bot is identified by their access token.</p></div>
+  <div><h1>Activity</h1><p class="page-sub">Every decision, download and change, signed into a hash chain. Each person or bot is identified by their access token.</p></div>
 </header>
-<nav class="tabs" aria-label="Filter activity">
-  {{range .Tabs}}<a href="{{.Href}}" {{if .Current}}aria-current="true"{{end}}>{{.Label}}</a>{{end}}
-</nav>
+
+<form class="querybar" action="/activity" method="get" role="search">
+  {{if $s.Status}}<input type="hidden" name="status" value="{{$s.Status}}">{{end}}
+  {{if eq $s.Hours 1}}<input type="hidden" name="range" value="1h">{{else if $s.Days}}<input type="hidden" name="days" value="{{$s.Days}}">{{end}}
+  <div class="search">
+    <label class="sr" for="q">Search activity</label>{{template "icon" "search"}}
+    <input id="q" name="q" value="{{if $s.Q}}{{$s.Q}}{{else}}{{with $s.Package}}package:{{.}} {{end}}{{with $s.Actor}}client:{{.}} {{end}}{{with $s.Version}}version:{{.}}{{end}}{{end}}" autocomplete="off" spellcheck="false" placeholder="decision:(held OR refused) client:bot:ci* package:lodash">
+  </div>
+  <nav class="segmented segmented-tight" aria-label="Time range">{{range .Ranges}}<a href="{{.Href}}" {{if .Current}}aria-current="page"{{end}}>{{.Label}}</a>{{end}}</nav>
+  <button type="submit" class="button">Search</button>
+</form>
+<details class="disclosure query-help">
+  <summary>Query syntax</summary>
+  <p class="muted small">Fields: <code>decision:</code> (cleared, held, refused, flagged, incident, published), <code>client:</code> with an optional <code>*</code> at the end, <code>package:</code>, <code>version:</code>, <code>registry:</code> (npm, python, composer, go) and <code>rule:</code>. Group values with <code>(a OR b)</code>. A word on its own searches package names.</p>
+</details>
+{{with $s.Unknown}}<p class="callout callout-warn">Not understood, so ignored: <span class="mono">{{join . ", "}}</span>.</p>{{end}}
+
+<div class="views">
+  <nav class="views-list" aria-label="Views">{{range .Tabs}}<a href="{{.Href}}" {{if .Current}}aria-current="true"{{end}}>{{.Label}}</a>{{end}}</nav>
+  <span class="views-note">{{comma .Totals.All}} events in {{.Took}}</span>
+</div>
 
 {{if .Anonymous}}
 <p class="callout callout-warn">Some downloads show as “anonymous”, because a client on this machine connected without a token. Set <code>access.require_tokens: true</code> to require one everywhere.</p>
 {{end}}
 
-<form class="toolbar toolbar-wide" action="/activity" method="get" role="search">
-  {{if $s.Status}}<input type="hidden" name="status" value="{{$s.Status}}">{{end}}
-  <div class="field field-grow"><label for="package">Package</label><input id="package" name="package" value="{{$s.Package}}" autocomplete="off" spellcheck="false" placeholder="Any package"></div>
-  <div class="field"><label for="version">Version</label><input id="version" name="version" value="{{$s.Version}}" autocomplete="off" spellcheck="false" class="input-mid" placeholder="Any version"></div>
-  <div class="field"><label for="actor">Who</label><input id="actor" name="actor" value="{{$s.Actor}}" autocomplete="off" spellcheck="false" placeholder="Anyone"></div>
-  <div class="field"><label for="days">Period</label>
-    <select id="days" name="days">{{range .Windows}}<option value="{{.}}" {{if eq . $s.Days}}selected{{end}}>{{if eq . 0}}Any time{{else if eq . 1}}Last day{{else}}Last {{.}} days{{end}}</option>{{end}}</select></div>
-  <button type="submit" class="button">Search</button>
-</form>
+<section class="panel histo" aria-label="Events over time">
+  <div class="panel-head">
+    <dl class="histo-totals">
+      <div><dt>Cleared</dt><dd>{{comma .Totals.Cleared}}</dd></div>
+      <div><dt>Held</dt><dd>{{comma .Totals.Held}}</dd></div>
+      <div><dt>Refused</dt><dd>{{comma .Totals.Refused}}</dd></div>
+      <div><dt>Clients</dt><dd>{{comma .Totals.Clients}}</dd></div>
+    </dl>
+    <ul class="legend" aria-label="Legend"><li><span class="dot dot-cleared" aria-hidden="true"></span>Cleared</li><li><span class="dot dot-held" aria-hidden="true"></span>Held</li><li><span class="dot dot-refused" aria-hidden="true"></span>Refused</li></ul>
+  </div>
+  {{if .Histo.HasData}}
+  <div class="chart-scroll"><svg class="chart chart-wide" viewBox="0 0 1000 112" role="img" aria-label="Cleared, held and refused events over time, stacked.">
+    {{range .Histo.Bars}}<g class="slot"><title>{{.Tip}}</title><rect class="hit" x="{{.X}}" y="0" width="{{.W}}" height="92"/>{{if .ClearedH}}<rect class="seg-cleared" x="{{.X}}" y="{{.ClearedY}}" width="{{.W}}" height="{{.ClearedH}}" rx="1.5"/>{{end}}{{if .HeldH}}<rect class="seg-held" x="{{.X}}" y="{{.HeldY}}" width="{{.W}}" height="{{.HeldH}}" rx="1.5"/>{{end}}{{if .RefusedH}}<rect class="seg-refused" x="{{.X}}" y="{{.RefusedY}}" width="{{.W}}" height="{{.RefusedH}}" rx="1.5"/>{{end}}</g>{{end}}
+    <line class="axis" x1="0" x2="1000" y1="92" y2="92"/>
+    {{range .Histo.Labels}}<text class="tick" x="{{.X}}" y="108" {{if eq .Label "now"}}text-anchor="end"{{end}}>{{.Label}}</text>{{end}}
+  </svg></div>
+  {{else}}<p class="empty">No cleared, held or refused events match.</p>{{end}}
+</section>
 
 {{if .Actors}}
-<section class="section section-first">
+<section class="section">
   <div class="section-head"><h2>Who</h2></div>
   <div class="table-wrap"><table>
     <thead><tr><th scope="col">Person or bot</th><th scope="col">Type</th><th scope="col" class="num">Downloads</th><th scope="col" class="num">Packages</th><th scope="col">Last download</th></tr></thead>
@@ -30,9 +59,9 @@
     {{range .Actors}}
       <tr>
         <td class="cell-who"><a href="{{.Href}}">{{.Actor}}</a></td>
-        <td data-label="Type">{{if .Bot}}<span class="tag">Bot</span>{{else if eq .Actor "anonymous"}}<span class="tag">No token</span>{{else}}Person{{end}}</td>
-        <td class="num" data-label="Downloads">{{.Downloads}}</td>
-        <td class="num" data-label="Packages">{{.Packages}}</td>
+        <td data-label="Type">{{if .Bot}}<span class="tag">Bot</span>{{else if eq .Actor "anonymous"}}<span class="tag tag-warn">No token</span>{{else}}Person{{end}}</td>
+        <td class="num mono" data-label="Downloads">{{comma .Downloads}}</td>
+        <td class="num mono" data-label="Packages">{{comma .Packages}}</td>
         <td class="nowrap muted" title="{{absolute .Last}}" data-label="Last download">{{ago .Last}}</td>
       </tr>
     {{end}}
@@ -41,18 +70,61 @@
 </section>
 {{end}}
 
-<section class="section">
-  <div class="section-head">
-    <h2>{{if .ShowTotal}}{{if .Downloads}}{{plural .Total "download"}}{{else}}{{plural .Total "event"}}{{end}}{{else}}Latest{{end}}</h2>
-    <a class="small" href="{{.CSVLink}}">Export CSV</a>
-  </div>
+<div class="split-view {{if .Detail}}split-view-open{{end}}">
+  <section aria-label="Events">
+  <div class="section-head"><h2>{{if .Downloads}}{{plural .Totals.All "download"}}{{else}}{{plural .Totals.All "event"}}{{end}}</h2></div>
   {{if .Events}}
-    {{template "eventrows" .Events}}
+    <div class="table-wrap"><table>
+      <thead><tr><th scope="col">Time (UTC)</th><th scope="col">Decision</th><th scope="col">Package</th><th scope="col">Rule</th><th scope="col">Client</th><th scope="col">Source</th></tr></thead>
+      <tbody>
+      {{range .Events}}{{$sel := and $.Data.Detail (eq $.Data.Detail.ID .ID)}}
+        <tr {{if $sel}}aria-selected="true"{{end}}>
+          <td><a class="time-cell" href="/activity?{{$base}}&amp;event={{.ID}}" title="{{absolute .TS}}">{{.TS.UTC.Format "2 Jan 15:04:05"}}</a></td>
+          <td class="nowrap" data-label="Decision">{{if eq (eventClass .Action) "neutral"}}<span class="event-plain">{{eventLabel .}}</span>{{else}}<span class="pill pill-{{eventClass .Action}}"><span class="dot" aria-hidden="true"></span>{{eventLabel .}}</span>{{end}}</td>
+          <td class="cell-pkg" data-label="Package">{{if .Name}}<a class="pkg-link" href="{{pkgpath .Eco .Name}}{{if .Version}}?version={{.Version}}{{end}}">{{.Name}}</a>{{if .Version}} <span class="mono muted">{{.Version}}</span>{{end}}{{with listing .}}<span class="cell-sub">{{title .Reason}}</span><span class="cell-sub">{{.Note}}</span>{{else}}{{if and .Detail (ne .Action "cleared")}}<span class="cell-sub">{{title .Detail}}</span>{{end}}{{end}}{{else}}<span class="muted">{{title .Detail}}</span>{{end}}</td>
+          <td class="nowrap" data-label="Rule">{{if .Rule}}<span class="tag {{if eq .Rule "malware"}}tag-refused{{end}}">{{ruleName .Rule}}</span>{{end}}</td>
+          <td class="cell-who" data-label="Client">{{.Actor}}</td>
+          <td class="mono small nowrap" data-label="Source">{{with .IP}}{{.}}{{else}}<span class="muted">–</span>{{end}}</td>
+        </tr>
+      {{end}}
+      </tbody>
+    </table></div>
     {{if .NextLink}}<p class="pager"><a class="button" href="{{.NextLink}}">Show older activity</a></p>{{end}}
   {{else if .Downloads}}
     <p class="empty panel">No downloads match this search. Metadata lookups aren't counted, only files clients actually received.</p>
   {{else}}
     <p class="empty panel">Nothing matches this search yet.</p>
   {{end}}
-</section>
+  </section>
+
+  {{with .Detail}}
+  <aside class="panel event-detail" aria-labelledby="event-title">
+    <div class="event-detail-head">
+      <div><h2 id="event-title">{{eventLabel .Event}}</h2><p class="muted small mono">Event {{.ID}}</p></div>
+      <a class="button button-ghost button-icon" href="/activity?{{$base}}" aria-label="Close">{{template "icon" "x"}}</a>
+    </div>
+    <dl class="dlist">
+      <dt>Time</dt><dd>{{.TS.UTC.Format "2006-01-02T15:04:05Z"}}</dd>
+      {{if .Rule}}<dt>Rule</dt><dd>{{ruleName .Rule}} <span class="muted">({{.Rule}})</span></dd>{{end}}
+      {{if .Eco}}<dt>Registry</dt><dd>{{ecoLabel .Eco}}</dd>{{end}}
+      {{if .Name}}<dt>Package</dt><dd>{{.Name}}</dd>{{end}}
+      {{if .Version}}<dt>Version</dt><dd>{{.Version}}</dd>{{end}}
+      {{if .File}}<dt>File</dt><dd>{{.File}}</dd>{{end}}
+      {{if .Detail}}<dt>Detail</dt><dd>{{.Detail}}</dd>{{end}}
+      <dt>Client</dt><dd>{{.Actor}}</dd>
+      <dt>Source</dt><dd>{{with .IP}}{{.}}{{else}}Not recorded{{end}}</dd>
+      <dt>Audit seq</dt><dd>{{comma (int .ID)}}</dd>
+      <dt>Chain hash</dt><dd title="{{.Hash}}">{{with .Hash}}{{shortHash .}}{{else}}Before the chain began{{end}}</dd>
+      {{if .Prev}}<dt>Previous</dt><dd title="{{.Prev}}">{{shortHash .Prev}}</dd>{{end}}
+      <dt>Signed</dt><dd>{{if .Signature}}<span class="verified">Yes</span>{{else}}No{{end}}</dd>
+    </dl>
+    <div class="actions">
+      {{if .Name}}<a class="button button-small button-primary" href="{{pkgpath .Eco .Name}}{{if .Version}}?version={{.Version}}{{end}}">Open package</a>{{end}}
+      <a class="button button-small" href="{{.SameClient}}">Same client</a>
+      <a class="button button-small" href="/activity/event.json?id={{.ID}}">Copy JSON</a>
+    </div>
+    <p class="muted small event-note">Check the whole chain with <code>pratique verify-log</code>.</p>
+  </aside>
+  {{end}}
+</div>
 {{end}}{{end}}
