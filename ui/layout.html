@@ -28,7 +28,7 @@
     <a href="/feeds" {{if eq .Nav "feeds"}}aria-current="page"{{end}}>{{template "icon" "radar"}}Threat feeds</a>
     <div class="nav-label">Set up</div>
     {{if .User.Admin}}<a href="/people" {{if eq .Nav "people"}}aria-current="page"{{end}}>{{template "icon" "person"}}People</a>{{end}}
-    {{if .User.Admin}}<a href="/storage" {{if eq .Nav "storage"}}aria-current="page"{{end}}>{{template "icon" "disk"}}Storage</a>{{end}}
+    {{if and .User.Admin (not .Firewall)}}<a href="/storage" {{if eq .Nav "storage"}}aria-current="page"{{end}}>{{template "icon" "disk"}}Storage</a>{{end}}
     <a href="/tokens" {{if eq .Nav "tokens"}}aria-current="page"{{end}}>{{template "icon" "key"}}Access tokens</a>
     <a href="/connect" {{if eq .Nav "connect"}}aria-current="page"{{end}}>{{template "icon" "plug"}}Connect</a>
     <a href="/settings" {{if eq .Nav "settings"}}aria-current="page"{{end}}>{{template "icon" "sliders"}}Settings</a>

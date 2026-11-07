@@ -26,6 +26,8 @@ const (
 	maxCleanupKeep     = 1000
 	maxCleanupGB       = 1 << 20
 	cleanupPreviewRows = 200
+	firewallKeep       = 15 * time.Minute // long enough for installs in a burst and the manifest check
+	firewallSweep      = 5 * time.Minute
 )
 
 type cleanupPolicy struct {
@@ -250,6 +252,53 @@ func (s *Server) runCleanup(ctx context.Context, p cleanupPolicy, actor string) 
 		s.logEvent(ctx, event{Actor: actor, Action: "setting", Rule: "cleanup", Detail: fmt.Sprintf("storage cleanup removed %s (%s) and %s", plural(len(plan.Remove), "file"), humanBytes(plan.RemoveBytes), plural(plan.Builds, "build record"))})
 	}
 	return plan, nil
+}
+
+// refetch brings back a file whose copy has been removed. It has to match the hash first seen, except
+// a Composer archive with no published hash in firewall mode, where no copy pins its bytes: the commit
+// it's built from is still checked by the caller, but GitHub's archives can differ byte for byte.
+func (s *Server) refetch(ctx context.Context, a artifactReq, sum string) (string, error) {
+	if s.cfg.Firewall {
+		// A burst of installs shares one download while the short-lived copy is still here.
+		if rc, _, err := s.store.Open(ctx, sum); err == nil {
+			rc.Close()
+			return sum, nil
+		}
+	}
+	if !s.cfg.Firewall || !strings.HasPrefix(a.Declared, "ref-") {
+		a.Repin = sum
+	}
+	return s.download(ctx, a)
+}
+
+// enterFirewallMode lets go of the files already stored. It refuses to start while private packages
+// exist, because this copy is the only one.
+func (s *Server) enterFirewallMode(ctx context.Context) error {
+	var private int
+	if err := s.db.QueryRowContext(ctx, `SELECT count(*) FROM private_files`).Scan(&private); err != nil {
+		return err
+	}
+	if private > 0 {
+		return fmt.Errorf("firewall mode keeps no files, and this server hosts %s that exist nowhere else. Move them to your own registry first, or leave PRATIQUE_MODE unset", plural(private, "private file"))
+	}
+	_, err := s.db.ExecContext(ctx, `UPDATE artifacts SET evicted_at=? WHERE evicted_at=0`, s.now().Unix())
+	return err
+}
+
+// sweepFirewallFiles removes short-lived copies. Each server has its own, so this isn't a leased job.
+func (s *Server) sweepFirewallFiles(ctx context.Context) {
+	t := time.NewTicker(firewallSweep)
+	defer t.Stop()
+	for {
+		select {
+		case <-ctx.Done():
+			return
+		case <-t.C:
+			if _, err := s.gc(ctx); err != nil {
+				slog.Warn("removing short-lived files failed", "err", err)
+			}
+		}
+	}
 }
 
 // cleanupJob runs daily, and does nothing until someone turns it on.

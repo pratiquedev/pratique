@@ -624,8 +624,7 @@ func (s *Server) serveArtifact(w http.ResponseWriter, r *http.Request, a artifac
 		s.refuse(w, r, base, "hash-changed", "the registry changed the hash of a published file")
 		return
 	case evicted > 0:
-		a.Repin = sum
-		sum, err = s.download(ctx, a)
+		sum, err = s.refetch(ctx, a, sum)
 		if errors.Is(err, errHashMismatch) || errors.Is(err, errFileChanged) {
 			s.openIncident(ctx, "hash-changed", a.Eco, a.Name, a.Version, a.File+": a removed file came back different")
 			s.refuse(w, r, base, "hash-changed", "this file was removed from storage, and came back different from the one first seen")
@@ -822,15 +821,24 @@ func (s *Server) download(ctx context.Context, a artifactReq) (string, error) {
 	if err := s.store.Put(ctx, sum, tmp.Name(), n); err != nil {
 		return "", err
 	}
-	if a.Repin != "" {
+	if a.Repin != "" && !s.cfg.Firewall {
 		if _, err := s.db.ExecContext(ctx, `UPDATE artifacts SET evicted_at=0 WHERE eco=? AND name=? AND file=?`, a.Eco, a.Name, a.File); err != nil {
 			return "", err
 		}
 	}
+	var evicted int64 // a record with no lasting copy in firewall mode, so the sweep can take the file
+	if s.cfg.Firewall {
+		evicted = s.now().Unix()
+	}
 	if _, err = s.db.ExecContext(ctx,
-		`INSERT INTO artifacts (eco, name, version, file, sha256, declared, size, first_seen, sha1) VALUES (?,?,?,?,?,?,?,?,?) ON CONFLICT DO NOTHING`,
-		a.Eco, a.Name, a.Version, a.File, sum, a.Declared, n, s.now().Unix(), hex.EncodeToString(h1.Sum(nil))); err != nil {
+		`INSERT INTO artifacts (eco, name, version, file, sha256, declared, size, first_seen, sha1, evicted_at) VALUES (?,?,?,?,?,?,?,?,?,?) ON CONFLICT DO NOTHING`,
+		a.Eco, a.Name, a.Version, a.File, sum, a.Declared, n, s.now().Unix(), hex.EncodeToString(h1.Sum(nil)), evicted); err != nil {
 		return "", err
+	}
+	if s.cfg.Firewall && strings.HasPrefix(a.Declared, "ref-") {
+		// No copy pins these bytes, so the record follows the latest download.
+		_, err := s.db.ExecContext(ctx, `UPDATE artifacts SET sha256=?, size=?, sha1=? WHERE eco=? AND name=? AND file=?`, sum, n, hex.EncodeToString(h1.Sum(nil)), a.Eco, a.Name, a.File)
+		return sum, err
 	}
 	// Whichever download got there first is the pin, so simultaneous first requests get the same bytes.
 	// That only differs for Composer, which has no upstream hash to compare with.

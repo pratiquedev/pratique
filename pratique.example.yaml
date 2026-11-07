@@ -19,6 +19,7 @@
 server:
   listen: 0.0.0.0:8484
   public_url: https://pratique.example.com
+  # mode: firewall                     # decide and deliver, but keep no package files
   # tls_cert: /etc/pratique/cert.pem    # serve HTTPS directly, instead of from a proxy
   # tls_key: /etc/pratique/key.pem
   data_dir: /data

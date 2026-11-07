@@ -31,6 +31,7 @@ type Config struct {
 	Listen          string
 	PublicURL       string
 	TLSCert, TLSKey string
+	Firewall        bool // decide and deliver, but keep no package files
 	DataDir         string
 	Quarantine      time.Duration // default; registry and package rules live in the database
 	Reserved        []string
@@ -224,6 +225,16 @@ func configFromEnv() (Config, error) {
 	ip := net.ParseIP(host)
 	loopback := host == "localhost" || (ip != nil && ip.IsLoopback())
 
+	switch os.Getenv("PRATIQUE_MODE") {
+	case "", "artifactory":
+	case "firewall":
+		c.Firewall = true
+		if c.S3Bucket != "" {
+			return c, errors.New("firewall mode keeps no package files, so remove the S3 storage settings")
+		}
+	default:
+		return c, fmt.Errorf("PRATIQUE_MODE: %q must be artifactory or firewall", os.Getenv("PRATIQUE_MODE"))
+	}
 	c.TLSCert, c.TLSKey = os.Getenv("PRATIQUE_TLS_CERT"), os.Getenv("PRATIQUE_TLS_KEY")
 	if (c.TLSCert == "") != (c.TLSKey == "") {
 		return c, errors.New("set both PRATIQUE_TLS_CERT and PRATIQUE_TLS_KEY, or neither")
@@ -306,6 +317,11 @@ func newServer(cfg Config) (*Server, error) {
 			}
 			return nil
 		},
+	}
+	if cfg.Firewall {
+		if err := s.enterFirewallMode(context.Background()); err != nil {
+			return nil, err
+		}
 	}
 	return s, nil
 }
@@ -542,6 +558,9 @@ func run(configPath string) error {
 	s.refreshBlocked(ctx) // so the first person to open the list doesn't wait for it
 	go s.runJob(ctx, "exception-reminders", time.Hour, s.remindExpiringExceptions)
 	go s.runJob(ctx, "storage-cleanup", cleanupEvery, s.cleanupJob)
+	if cfg.Firewall {
+		go s.sweepFirewallFiles(ctx)
+	}
 	go s.runJob(ctx, "manifest-checks", manifestEvery, s.runManifestChecks)
 	go s.runJob(ctx, "provenance-checks", provenanceEvery, s.runProvenanceChecks)
 	go s.runJob(ctx, "daily", 24*time.Hour, func(ctx context.Context) error {

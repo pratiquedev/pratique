@@ -261,9 +261,18 @@ func (s *Server) uiRoutes() http.Handler {
 	mux.HandleFunc("GET /reports", admin(s.uiReport))
 	mux.HandleFunc("GET /reports/compliance.json", admin(s.uiReportJSON))
 	mux.HandleFunc("GET /people", admin(s.uiPeople))
-	mux.HandleFunc("GET /storage", admin(s.uiStorage))
-	mux.HandleFunc("POST /storage/policy", admin(s.uiSaveCleanup))
-	mux.HandleFunc("POST /storage/run", admin(s.uiRunCleanup))
+	storage := func(h http.HandlerFunc) http.HandlerFunc {
+		return admin(func(w http.ResponseWriter, r *http.Request) {
+			if s.cfg.Firewall {
+				s.message(w, r, http.StatusNotFound, "No storage to manage", "This server runs in firewall mode, so it keeps no package files.")
+				return
+			}
+			h(w, r)
+		})
+	}
+	mux.HandleFunc("GET /storage", storage(s.uiStorage))
+	mux.HandleFunc("POST /storage/policy", storage(s.uiSaveCleanup))
+	mux.HandleFunc("POST /storage/run", storage(s.uiRunCleanup))
 	mux.HandleFunc("GET /builds", user(s.uiBuilds))
 	mux.HandleFunc("GET /builds/{id}", user(s.uiBuild))
 	mux.HandleFunc("GET /activity", user(s.uiActivity))
@@ -342,12 +351,13 @@ type pageData struct {
 	User            principal
 	OpenIncidents   int
 	PendingRequests int
+	Firewall        bool
 	Notice          string
 	Data            any
 }
 
 func (s *Server) render(w http.ResponseWriter, r *http.Request, code int, page, title string, data any) {
-	pd := pageData{Title: title, Nav: page, User: principalOf(r), Data: data, Notice: notices[r.URL.Query().Get("notice")]}
+	pd := pageData{Title: title, Nav: page, User: principalOf(r), Firewall: s.cfg.Firewall, Data: data, Notice: notices[r.URL.Query().Get("notice")]}
 	switch pd.Nav {
 	case "package", "diff":
 		pd.Nav = "packages"

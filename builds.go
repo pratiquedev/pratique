@@ -245,7 +245,12 @@ func (s *Server) buildMismatches(ctx context.Context, id int64, in buildInput) (
 }
 
 func (s *Server) storedHashes(ctx context.Context, eco, name, version string) ([]string, error) {
-	rows, err := s.db.QueryContext(ctx, `SELECT sha256 FROM private_files WHERE eco=? AND name=? AND version=? UNION SELECT sha256 FROM artifacts WHERE eco=? AND name=? AND version=?`, eco, name, version, eco, name, version)
+	q := `SELECT sha256 FROM private_files WHERE eco=? AND name=? AND version=? UNION SELECT sha256 FROM artifacts WHERE eco=? AND name=? AND version=?`
+	if s.cfg.Firewall {
+		// These records follow the latest download, so they say nothing about an earlier build's file.
+		q += ` AND declared NOT LIKE 'ref-%'`
+	}
+	rows, err := s.db.QueryContext(ctx, q, eco, name, version, eco, name, version)
 	if err != nil {
 		return nil, err
 	}

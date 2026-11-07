@@ -241,9 +241,8 @@ func (s *Server) fetchForCompare(ctx context.Context, a artifactReq) (string, er
 	case size > maxArchiveBytes:
 		return "", errArchiveSkipped
 	case evicted > 0:
-		a.Repin = sum
 		a.MaxBytes = maxArchiveBytes
-		fresh, err := s.download(ctx, a)
+		fresh, err := s.refetch(ctx, a, sum)
 		if errors.Is(err, errFileChanged) {
 			s.openIncident(ctx, "hash-changed", a.Eco, a.Name, a.Version, a.File+": a removed file came back different")
 		}

@@ -25,6 +25,7 @@ with a web UI, and needs no external services to get started.
   turn it on.
 - **Know who pulled what:** search every download by person, bot, package and version, and export it.
 - **Build records:** which CI run made an artifact and what went into it, so a malware report names the builds.
+- **Firewall mode:** make the same decisions and keep no package files, for less to own and protect.
 - **Storage cleanup:** remove files that can be fetched again, with a preview first, and check they come back identical.
 - **Know who has what:** CI reports each project's lockfiles, so a malware report names every project
   affected, even for what was installed before Pratique saw it.
@@ -67,6 +68,7 @@ These environment variables override the same setting in `pratique.yaml`.
 | Variable | Default | Purpose |
 |---|---|---|
 | `PRATIQUE_PUBLIC_URL` | `http://` + listen address | URL clients use. Required on a non-loopback address |
+| `PRATIQUE_MODE` | `artifactory` | `firewall` keeps no package files and hosts no private packages |
 | `PRATIQUE_TLS_CERT`, `PRATIQUE_TLS_KEY` | | Serve HTTPS with this certificate chain and key. A renewal is picked up without a restart |
 | `PRATIQUE_LISTEN` | `127.0.0.1:8484` | Listen address |
 | `PRATIQUE_DATA` | `./data` | Database and package storage |

@@ -55,7 +55,7 @@ default = true</code></pre>
   <p class="muted small">Go only accepts a <code>GOPROXY</code> served over HTTPS, or on a local address with <code>GOINSECURE</code>. Internal modules that match a reserved name aren't proxied, so set <code>GOPRIVATE</code> and fetch those directly.</p>
 </section>
 
-<section class="panel">
+{{if not $.Firewall}}<section class="panel">
   <h2>Publish private packages</h2>
   {{if .Reserved}}
   <p class="muted">Package names must match a reserved pattern (<code>{{join .Reserved ", "}}</code>), and the token needs publish access.</p>
@@ -65,7 +65,7 @@ curl -u token:YOUR_TOKEN --upload-file package.zip '{{.URL}}/composer/upload?ver
   {{else}}
   <p class="muted">Set <code>PRATIQUE_RESERVED</code> to your internal name patterns, such as <code>@acme/*,acme-*</code>, to turn on publishing. A private package can never shadow a public one.</p>
   {{end}}
-</section>
+</section>{{end}}
 </div>
 
 <section class="panel section">

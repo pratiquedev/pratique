@@ -48,6 +48,10 @@ func (s *Server) publishAllowed(w http.ResponseWriter, r *http.Request, name str
 }
 
 func (s *Server) mayPublish(w http.ResponseWriter, r *http.Request) bool {
+	if s.cfg.Firewall {
+		http.Error(w, "pratique: this server runs in firewall mode and keeps no files, so it can't host private packages. Publish to your own registry", http.StatusForbidden)
+		return false
+	}
 	if !principalOf(r).Publish {
 		http.Error(w, "pratique: publishing needs a token with publish access. An admin can create one at "+s.cfg.PublicURL+"/tokens", http.StatusForbidden)
 		return false

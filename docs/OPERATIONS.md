@@ -720,6 +720,36 @@ Alert on `pratique_incidents_open > 0`, on `/readyz` failing, and on
 `pratique_feed_last_sync_timestamp_seconds` going stale. If the feed stops, the hourly recheck still
 runs, but new malware reports take longer to arrive.
 
+## Firewall mode
+
+By default Pratique stores every file it delivers, like an artifact repository. In firewall mode it makes the same
+decisions but keeps no package files, so there's less to own, back up and protect:
+
+```yaml
+server:
+  mode: firewall
+```
+
+A cleared file is downloaded, verified, delivered, and deleted within about 20 minutes. Installs in that window
+share one download. The database stays, with the audit log, hashes, projects and build records.
+
+Clients still point at Pratique, because that's what makes every install pass through it. These things change:
+
+- **No outage protection.** If the registry is down or a package has been deleted, installs fail.
+- **More upstream traffic.** After that short window, each download goes to the registry again, which is slower and
+  can hit rate limits with heavy CI.
+- **No private packages.** Publishing is refused, and the server won't start while it still hosts any. Reserved names
+  still never go upstream, so point those scopes at your own registry.
+- **Composer archives with no published hash.** The commit each version is built from is still checked, so a moved
+  tag opens an incident. Their bytes aren't, because GitHub can build the same commit into a different zip and there's
+  no stored copy to compare with.
+- **More than one server.** The manifest check reads the short-lived copy, so it can only see files on the server
+  that runs it. S3 storage isn't used, and is refused at startup.
+
+**Switching an existing server deletes its stored package files** within the same window. Going back is safe: files
+are stored again as they're next requested. Storage cleanup's page goes away, though a saved or file-based policy
+still forgets old build records.
+
 ## Clean up storage
 
 The server removes unreferenced package files daily, and temp files left by rejected uploads and interrupted

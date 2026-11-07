@@ -395,7 +395,7 @@ func (s *Server) composerMetadata(w http.ResponseWriter, r *http.Request, name s
 		}
 		file := v.Version + ".zip"
 		sha := v.Shasum
-		if sha == "" {
+		if sha == "" && !s.cfg.Firewall {
 			sha = shas[file] // the first download's hash, so clients verify what was pinned
 		}
 		dist, err := json.Marshal(map[string]string{
@@ -520,8 +520,7 @@ func (s *Server) composerUpload(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "pratique: add ?version=, using a release version such as 1.2.0", http.StatusBadRequest)
 		return
 	}
-	if !principalOf(r).Publish {
-		http.Error(w, "pratique: publishing needs a token with publish access. An admin can create one at "+s.cfg.PublicURL+"/tokens", http.StatusForbidden)
+	if !s.mayPublish(w, r) {
 		return
 	}
 	var manifest map[string]json.RawMessage

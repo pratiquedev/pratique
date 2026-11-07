@@ -184,7 +184,11 @@ func (s *Server) gc(ctx context.Context) (int, error) {
 			return 0, err
 		}
 	}
-	cutoff := s.now().Add(-orphanGrace)
+	grace := orphanGrace
+	if s.cfg.Firewall {
+		grace = firewallKeep
+	}
+	cutoff := s.now().Add(-grace)
 	removed := 0
 	var orphans []string
 	err := s.store.List(ctx, func(sum string, modified time.Time) error {
