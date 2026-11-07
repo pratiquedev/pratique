@@ -456,7 +456,7 @@ func TestPackagePageExplainsAVersion(t *testing.T) {
 	w.packument("waiting")
 	admin := w.adminBrowser()
 	_, page := w.page(admin, "/packages/npm/waiting?version=1.1.0")
-	for _, want := range []string{"Why <span class=\"mono\">1.1.0</span> is held", "Rule evaluation", "Known malware in OSV", `class="decided-held"`} {
+	for _, want := range []string{"Why <span class=\"mono\">1.1.0</span> is held", "Rule evaluation", "Known malware in OSV", `class="step-decided-held"`} {
 		if !strings.Contains(page, want) {
 			t.Fatalf("missing %q", want)
 		}
@@ -626,5 +626,17 @@ func TestTokenAndConnectGuideTheDeveloper(t *testing.T) {
 	}
 	if _, page := w.page(w.adminBrowser(), "/connect"); !strings.Contains(page, "Connect an AI for triage") {
 		t.Fatal("admins still see it")
+	}
+}
+
+// A step the policy never reached is listed, and isn't styled like the hidden skip link.
+func TestUnreachedStepsAreShown(t *testing.T) {
+	w := newWorld(t)
+	w.addNPMSpec("stopped", []npmSpec{{Version: "1.0.0", Time: days(60), Publisher: "a", License: "MIT"}})
+	admin := w.adminBrowser()
+	w.form(admin, "/overrides", url.Values{"eco": {"npm"}, "name": {"stopped"}, "version": {"1.0.0"}, "action": {"block"}, "reason": {"no"}})
+	_, page := w.page(admin, "/packages/npm/stopped?version=1.0.0")
+	if strings.Count(page, `class="step-skip"`) != 9 || strings.Contains(page, `<li class="skip"`) {
+		t.Fatal("the nine checks after the block should be listed as not reached")
 	}
 }

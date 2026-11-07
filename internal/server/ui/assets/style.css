@@ -890,11 +890,11 @@ a.kpi:hover { border-color: var(--border-strong); }
 .rule-eval li { display: flex; align-items: center; gap: 8px; height: 30px; padding: 0 8px; border-radius: var(--r-sm); }
 .rule-eval .result { margin-left: auto; font: 12px var(--mono); color: var(--muted); }
 .rule-eval .icon { width: 15px; height: 15px; }
-.rule-eval .pass .icon { color: var(--cleared); }
-.rule-eval .skip { color: var(--muted); }
-.rule-eval .fail { color: var(--refused-text); background: var(--refused-bg); font-weight: 500; }
-.rule-eval .decided-held { color: var(--held-text); background: var(--held-bg); font-weight: 500; }
-.rule-eval .decided-cleared { color: var(--cleared-text); background: var(--cleared-bg); font-weight: 500; }
+.rule-eval .step-pass .icon { color: var(--cleared); }
+.rule-eval .step-skip { color: var(--muted); }
+.rule-eval .step-fail { color: var(--refused-text); background: var(--refused-bg); font-weight: 500; }
+.rule-eval .step-decided-held { color: var(--held-text); background: var(--held-bg); font-weight: 500; }
+.rule-eval .step-decided-cleared { color: var(--cleared-text); background: var(--cleared-bg); font-weight: 500; }
 .eval-head { margin-bottom: 6px; font-size: 12.5px; color: var(--muted); }
 
 /* ---------- Activity ---------- */

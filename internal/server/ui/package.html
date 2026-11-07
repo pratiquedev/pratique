@@ -178,7 +178,7 @@
     <div>
       <p class="eval-head">Rule evaluation, in order</p>
       <ol class="rule-eval">
-        {{range .Steps}}<li class="{{if eq .Result "decided"}}{{if eq $.Data.Why.Status "refused"}}fail{{else}}decided-{{$.Data.Why.Status}}{{end}}{{else}}{{.Result}}{{end}}">{{if eq .Result "pass"}}{{template "icon" "pass"}}{{else if eq .Result "skip"}}{{template "icon" "skip"}}{{else if eq $.Data.Why.Status "cleared"}}{{template "icon" "pass"}}{{else if eq $.Data.Why.Status "held"}}{{template "icon" "clock"}}{{else}}{{template "icon" "fail"}}{{end}}<span>{{.Name}}</span><span class="result">{{if eq .Result "skip"}}not reached{{else}}{{.Detail}}{{end}}</span></li>{{end}}
+        {{range .Steps}}<li class="{{if eq .Result "decided"}}{{if eq $.Data.Why.Status "refused"}}step-fail{{else}}step-decided-{{$.Data.Why.Status}}{{end}}{{else}}step-{{.Result}}{{end}}">{{if eq .Result "pass"}}{{template "icon" "pass"}}{{else if eq .Result "skip"}}{{template "icon" "skip"}}{{else if eq $.Data.Why.Status "cleared"}}{{template "icon" "pass"}}{{else if eq $.Data.Why.Status "held"}}{{template "icon" "clock"}}{{else}}{{template "icon" "fail"}}{{end}}<span>{{.Name}}</span><span class="result">{{if eq .Result "skip"}}not reached{{else}}{{.Detail}}{{end}}</span></li>{{end}}
       </ol>
     </div>
     {{end}}
