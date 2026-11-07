@@ -159,8 +159,8 @@ func (s *Server) buildDecisionChart(ctx context.Context, rg overviewRange) (deci
 	start := end.Add(-rg.Span)
 	counts := make([][3]int, n)
 	rows, err := s.db.QueryContext(ctx, `SELECT (ts-?)/?, action, count(*) FROM events
-		WHERE ts>=? AND ts<? AND action IN ('cleared','held','refused') GROUP BY (ts-?)/?, action`,
-		start.Unix(), step, start.Unix(), end.Unix(), start.Unix(), step)
+		WHERE ts>=? AND ts<? AND action IN ('cleared','held','refused') GROUP BY 1, action`,
+		start.Unix(), step, start.Unix(), end.Unix())
 	if err != nil {
 		return c, err
 	}
