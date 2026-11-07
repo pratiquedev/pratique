@@ -1,7 +1,9 @@
 {{define "content"}}{{with .Data}}
 <header class="page-head">
-  <div><h1>Connect</h1><p class="page-sub">Point your tools at Pratique, then block direct access to public registries.{{if .TokensRequired}} You'll need an <a href="/tokens">access token</a>.{{end}}</p></div>
+  <div><h1>Connect</h1><p class="page-sub">Point your tools at Pratique, then block direct access to public registries.</p></div>
 </header>
+
+<p class="callout {{if not .TokensRequired}}callout-warn{{end}}">{{if .TokensRequired}}Each tool needs an <a href="/tokens">access token</a>. Create one, and the token page shows these settings with it filled in.{{else}}This server lets clients on this machine connect without a token, but their downloads are then recorded as “anonymous”, so an incident can't say whose machine to check. <a href="/tokens">Create a token</a>, and the token page shows these settings with it filled in.{{end}}</p>
 
 {{if .Insecure}}
 <p class="callout callout-warn">This server uses plain HTTP. Put it behind TLS before anyone uses it over a network.</p>
@@ -11,8 +13,8 @@
 <section class="panel">
   <h2>npm</h2>
   <p class="muted">Add this to <code>.npmrc</code> in your project or home directory:</p>
-<pre><code>registry={{.URL}}/npm/{{if .TokensRequired}}
-//{{.Host}}/npm/:_authToken=YOUR_TOKEN{{end}}</code></pre>
+<pre><code>registry={{.URL}}/npm/
+//{{.Host}}/npm/:_authToken=YOUR_TOKEN</code></pre>
 </section>
 
 <section class="panel">
@@ -21,7 +23,7 @@
 <pre><code>[global]
 index-url = {{.URL}}/pypi/simple/{{if .Insecure}}
 trusted-host = {{.HostName}}{{end}}</code></pre>
-  {{if .TokensRequired}}<p class="muted small">Put your token in the URL as the password: <code>https://token:YOUR_TOKEN@{{.Host}}/pypi/simple/</code></p>{{end}}
+  <p class="muted small">Put your token in the URL as the password: <code>https://token:YOUR_TOKEN@{{.Host}}/pypi/simple/</code></p>
 </section>
 
 <section class="panel">
@@ -31,7 +33,7 @@ trusted-host = {{.HostName}}{{end}}</code></pre>
 name = "pratique"
 url = "{{.URL}}/pypi/simple/"
 default = true</code></pre>
-  {{if .TokensRequired}}<p class="muted small">Set <code>UV_INDEX_PRATIQUE_USERNAME=token</code> and <code>UV_INDEX_PRATIQUE_PASSWORD=YOUR_TOKEN</code>.</p>{{end}}
+  <p class="muted small">Set <code>UV_INDEX_PRATIQUE_USERNAME=token</code> and <code>UV_INDEX_PRATIQUE_PASSWORD=YOUR_TOKEN</code>.</p>
 </section>
 
 <section class="panel">
@@ -44,18 +46,18 @@ default = true</code></pre>
   ]{{if .Insecure}},
   "config": {"secure-http": false}{{end}}
 }</code></pre>
-  {{if .TokensRequired}}<p class="muted small">Add your token to <code>auth.json</code>: <code>{"http-basic": {"{{.Host}}": {"username": "token", "password": "YOUR_TOKEN"}}}</code></p>{{end}}
+  <p class="muted small">Add your token to <code>auth.json</code>: <code>{"http-basic": {"{{.Host}}": {"username": "token", "password": "YOUR_TOKEN"}}}</code></p>
 </section>
 
 <section class="panel">
   <h2>Go</h2>
   <p class="muted">Point Go at Pratique for modules and checksum lookups. Leaving <code>direct</code> out of <code>GOPROXY</code> keeps every download on Pratique:</p>
 <pre><code>go env -w GOPROXY={{.URL}}/go GONOSUMDB= GONOPROXY= GOPRIVATE=</code></pre>
-  {{if .TokensRequired}}<p class="muted small">Add your token to <code>~/.netrc</code>: <code>machine {{.Host}} login token password YOUR_TOKEN</code></p>{{end}}
+  <p class="muted small">Add your token to <code>~/.netrc</code>: <code>machine {{.Host}} login token password YOUR_TOKEN</code></p>
   <p class="muted small">Go only accepts a <code>GOPROXY</code> served over HTTPS, or on a local address with <code>GOINSECURE</code>. Internal modules that match a reserved name aren't proxied, so set <code>GOPRIVATE</code> and fetch those directly.</p>
 </section>
 
-{{if not $.Firewall}}<section class="panel">
+{{if and (not $.Firewall) $.User.Admin}}<section class="panel">
   <h2>Publish private packages</h2>
   {{if .Reserved}}
   <p class="muted">Package names must match a reserved pattern (<code>{{join .Reserved ", "}}</code>), and the token needs publish access.</p>
@@ -68,13 +70,13 @@ curl -u token:YOUR_TOKEN --upload-file package.zip '{{.URL}}/composer/upload?ver
 </section>{{end}}
 </div>
 
-<section class="panel section">
+{{if $.User.Admin}}<section class="panel section">
   <h2>Connect an AI for triage</h2>
   <p class="muted">Claude or another MCP-compatible AI can read what needs attention, read what changed, and record its assessment for you to review. It can never let a package in. Have an admin create an <a href="/tokens">AI triage agent token</a>, then:</p>
 <pre><code>claude mcp add --transport http pratique {{.URL}}/mcp \
   --header "Authorization: Bearer YOUR_TOKEN"</code></pre>
   <p class="muted">Then ask it to run the <code>triage</code> prompt, or "what needs my attention in Pratique?". Packages can contain text written to manipulate an AI, so run the agent with as few other tools as possible.</p>
-</section>
+</section>{{end}}
 
 <section class="panel section">
   <h2>Enforce it</h2>

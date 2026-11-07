@@ -4,10 +4,12 @@ import (
 	"context"
 	"encoding/csv"
 	"fmt"
+	"html"
 	"io"
 	"net/http"
 	"net/http/httptest"
 	"net/url"
+	"regexp"
 	"slices"
 	"strings"
 	"testing"
@@ -597,5 +599,32 @@ func TestSearchLeadsToThePackage(t *testing.T) {
 	}
 	if strings.Contains(page, `id="tq"`) || strings.Contains(page, `id="q"`) {
 		t.Fatal("there should be one search box, the sidebar's")
+	}
+}
+
+// A new token comes with each tool's setting filled in, and developers aren't shown admin-only setup.
+func TestTokenAndConnectGuideTheDeveloper(t *testing.T) {
+	w := newWorld(t)
+	w.s.cfg.Allowed = []string{"@example.com"}
+	dev := w.sessionFor("dev@example.com")
+	_, body, _ := w.form(dev, "/tokens", url.Values{"name": {"laptop"}, "expires_days": {"30"}})
+	tok := regexp.MustCompile(`prq_[0-9a-f]+`).FindString(body)
+	if tok == "" {
+		t.Fatalf("no token shown: %s", body)
+	}
+	for _, want := range []string{"/npm/:_authToken=" + tok, "token:" + tok + "@", "UV_INDEX_PRATIQUE_PASSWORD=" + tok, `"password": "` + tok + `"`} {
+		if !strings.Contains(html.UnescapeString(body), want) {
+			t.Fatalf("the token page lacks %q", want)
+		}
+	}
+	_, page := w.page(dev, "/connect")
+	if strings.Contains(page, "Connect an AI for triage") || strings.Contains(page, "Publish private packages") {
+		t.Fatal("admin-only setup shouldn't be offered to a developer")
+	}
+	if !strings.Contains(page, `recorded as “anonymous”`) {
+		t.Fatal("a server that accepts anonymous clients should still push tokens")
+	}
+	if _, page := w.page(w.adminBrowser(), "/connect"); !strings.Contains(page, "Connect an AI for triage") {
+		t.Fatal("admins still see it")
 	}
 }

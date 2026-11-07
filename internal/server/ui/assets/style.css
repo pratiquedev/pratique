@@ -1110,3 +1110,6 @@ a.tag:hover { border-color: var(--border-strong); text-decoration: underline; }
 .incident-resolution { margin-top: 12px; padding: 8px 12px; background: var(--muted-bg); border-radius: var(--r); }
 .search-summary { margin-bottom: 16px; }
 .form-hint { margin: -4px 0 12px; }
+.token-uses { display: grid; grid-template-columns: repeat(auto-fit, minmax(18rem, 1fr)); gap: 4px 16px; margin-top: 8px; }
+.token-uses pre { margin-top: 4px; white-space: pre-wrap; overflow-wrap: anywhere; }
+.token-created h3 { margin-top: 16px; }

@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"net/http"
+	"net/url"
 	"slices"
 	"strconv"
 	"strings"
@@ -57,6 +58,10 @@ func (s *Server) tokenList(ctx context.Context, r *http.Request, p principal) ([
 }
 
 func (s *Server) renderTokens(w http.ResponseWriter, r *http.Request, created string) {
+	pub, _ := url.Parse(s.cfg.PublicURL)
+	if pub == nil {
+		pub = &url.URL{}
+	}
 	list, page, err := s.tokenList(r.Context(), r, principalOf(r))
 	if err != nil {
 		s.serverError(w, r, err)
@@ -73,6 +78,7 @@ func (s *Server) renderTokens(w http.ResponseWriter, r *http.Request, created st
 		return
 	}
 	s.render(w, r, http.StatusOK, "tokens", "Access tokens", map[string]any{
+		"URL": s.cfg.PublicURL, "Host": pub.Host, "HostName": pub.Hostname(), "Scheme": pub.Scheme,
 		"MyTeams": mine, "List": list, "Pager": page, "Created": created, "Teams": teams, "Expiries": []struct {
 			Days  int
 			Label string

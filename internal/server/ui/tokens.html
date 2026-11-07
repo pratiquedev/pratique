@@ -8,8 +8,22 @@
 <section class="token-created" role="status">
   <h2>Copy your token now</h2>
   <p>This is the only time it's shown.</p>
-  <pre><code>{{.}}</code></pre>
-  <p><a href="/connect">See how to configure your tools</a></p>
+  <pre><code id="new-token">{{.}}</code></pre>
+  <button type="button" class="button button-small js-only" data-copy="new-token">{{template "icon" "copy"}}Copy token</button>
+  <h3>Use it</h3>
+  {{$t := .}}{{with $.Data}}
+  <div class="token-uses">
+    <div><p class="small"><strong>npm</strong>, in <code>.npmrc</code></p><pre><code id="use-npm">registry={{.URL}}/npm/
+//{{.Host}}/npm/:_authToken={{$t}}</code></pre></div>
+    <div><p class="small"><strong>pip</strong>, in <code>pip.conf</code></p><pre><code id="use-pip">[global]
+index-url = {{.Scheme}}://token:{{$t}}@{{.Host}}/pypi/simple/</code></pre></div>
+    <div><p class="small"><strong>uv</strong>, in your shell</p><pre><code id="use-uv">export UV_INDEX_PRATIQUE_USERNAME=token
+export UV_INDEX_PRATIQUE_PASSWORD={{$t}}</code></pre></div>
+    <div><p class="small"><strong>Composer</strong>, in <code>auth.json</code></p><pre><code id="use-composer">{"http-basic": {"{{.Host}}": {"username": "token", "password": "{{$t}}"}}}</code></pre></div>
+    <div><p class="small"><strong>Go</strong>, in <code>~/.netrc</code></p><pre><code id="use-go">machine {{.HostName}} login token password {{$t}}</code></pre></div>
+  </div>
+  <p class="small"><a href="/connect">The rest of each tool's setup</a></p>
+  {{end}}
 </section>
 {{end}}
 
