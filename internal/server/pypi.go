@@ -11,19 +11,15 @@ import (
 	"regexp"
 	"strings"
 	"time"
+
+	"github.com/justpolidor/pratique/internal/policy"
 )
 
 const pypiJSON = "application/vnd.pypi.simple.v1+json"
 
 var (
 	pypiNameRe = regexp.MustCompile(`^[A-Za-z0-9]([A-Za-z0-9._-]*[A-Za-z0-9])?$`)
-	pypiSep    = regexp.MustCompile(`[-_.]+`)
 )
-
-// normalizePyPI implements the PEP 503 name normalization.
-func normalizePyPI(name string) string {
-	return strings.ToLower(pypiSep.ReplaceAllString(name, "-"))
-}
 
 type pypiFile struct {
 	Filename     string            `json:"filename"`
@@ -120,7 +116,7 @@ func (s *Server) pypiPrivate(w http.ResponseWriter, r *http.Request, rawName str
 	if !pypiNameRe.MatchString(rawName) {
 		return false // pypiLoad reports the invalid name
 	}
-	name := normalizePyPI(rawName)
+	name := policy.NormalizePyPI(rawName)
 	private, err := s.isPrivate(r.Context(), "pypi", name)
 	if err != nil {
 		s.unavailable(w, err)
@@ -137,7 +133,7 @@ func (s *Server) pypiLoad(w http.ResponseWriter, r *http.Request, rawName string
 		http.Error(w, "pratique: invalid package name", http.StatusBadRequest)
 		return "", nil, false
 	}
-	name := normalizePyPI(rawName)
+	name := policy.NormalizePyPI(rawName)
 	if s.reserved(name) {
 		http.Error(w, "pratique: "+name+" is a reserved internal name and is never fetched upstream", http.StatusNotFound)
 		return "", nil, false
@@ -207,7 +203,7 @@ func (s *Server) pypiProject(w http.ResponseWriter, r *http.Request, rawName str
 	published := map[string]time.Time{}
 	var newest string
 	var newestAt time.Time
-	var newestVerdict verdict
+	var newestVerdict policy.Verdict
 	var newestOffered time.Time
 	for _, f := range doc.Files {
 		if !pypiInstallable(f.Filename) {
@@ -221,7 +217,7 @@ func (s *Server) pypiProject(w http.ResponseWriter, r *http.Request, rawName str
 		}
 		if !v.OK || f.Hashes["sha256"] == "" {
 			if v.OK {
-				v = verdict{Rule: "no-hash", Reason: "the registry declares no sha256 for this file"}
+				v = policy.Verdict{Rule: "no-hash", Reason: "the registry declares no sha256 for this file"}
 			}
 			withheld++
 			if newest == "" || f.uploaded().After(newestAt) {
@@ -238,7 +234,7 @@ func (s *Server) pypiProject(w http.ResponseWriter, r *http.Request, rawName str
 	}
 
 	s.queueProvenance(ctx, "pypi", name, published)
-	if withheld > 0 && worthLogging(newestVerdict, newestAt, newestOffered) {
+	if withheld > 0 && policy.WorthLogging(newestVerdict, newestAt, newestOffered) {
 		s.logEventOnce(ctx, event{
 			Actor: actorOf(r), IP: s.clientIP(r), Eco: "pypi", Name: name, Version: newest,
 			Action: newestVerdict.Status(), Rule: newestVerdict.Rule,

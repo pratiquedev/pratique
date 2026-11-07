@@ -11,6 +11,8 @@ import (
 	"strings"
 	"time"
 
+	"github.com/justpolidor/pratique/internal/policy"
+
 	"github.com/modelcontextprotocol/go-sdk/mcp"
 )
 
@@ -26,7 +28,6 @@ const (
 	maxHoldTotal    = 30 * 24 * time.Hour // from a hold's first day, however often it's extended
 	holdableAge     = 30 * 24 * time.Hour // older releases are in use, so holding them breaks builds
 	maxActiveHolds  = 20                  // per token, so a manipulated agent is a nuisance and not an outage
-	aiHoldPrefix    = "AI hold: "
 	maxReasoning    = 2000
 	maxReason       = 500
 	maxCitedFiles   = 20
@@ -111,7 +112,7 @@ func (s *Server) mcpPackage(ctx context.Context, registry, name string) (string,
 	if !ok {
 		return "", "", errors.New("registry must be npm, python or composer")
 	}
-	name = normalizeForEco(eco, name)
+	name = policy.NormalizeName(eco, name)
 	if !validName(eco, name) {
 		return "", "", errors.New("that isn't a valid package name")
 	}
@@ -378,7 +379,7 @@ func (s *Server) mcpRelease(ctx context.Context, p principal, in mcpReleaseArgs)
 	}
 	warnings := []map[string]string{}
 	for _, sig := range pol.SignalsFor(in.Version, info.Facts) {
-		warnings = append(warnings, map[string]string{"rule": ruleLabel(sig.Code), "detail": sig.Detail})
+		warnings = append(warnings, map[string]string{"rule": policy.RuleLabel(sig.Code), "detail": sig.Detail})
 	}
 	out := map[string]any{
 		"registry": ecoYAML(eco), "name": name, "version": in.Version,
@@ -502,7 +503,7 @@ func (s *Server) mcpPreview(ctx context.Context, code, param, registry string, h
 		if !ok {
 			return nil, fmt.Errorf("unknown rule. Known rules: %s", strings.Join(ruleCodes(), ", "))
 		}
-		proposed.Mode = modeBlock
+		proposed.Mode = policy.ModeBlock
 		if param != "" {
 			proposed.Param = param
 		}
@@ -513,7 +514,7 @@ func (s *Server) mcpPreview(ctx context.Context, code, param, registry string, h
 		if !ok || holdDays < 0 || window > maxQuarantine {
 			return nil, errors.New("registry must be npm, python or composer, and hold_days from 0 to 365")
 		}
-		result = s.runSimulation(ctx, pulls, "", rule{}, window, eco)
+		result = s.runSimulation(ctx, pulls, "", policy.Rule{}, window, eco)
 	default:
 		return nil, errors.New("give a rule, or a registry and hold_days")
 	}
@@ -689,7 +690,7 @@ func (s *Server) placeHold(ctx context.Context, p principal, in mcpReleaseArgs, 
 	if err == nil {
 		return time.Time{}, errors.New("a person has already made a decision about this whole package, and an AI hold can't replace it. Say so in your assessment instead")
 	}
-	var existing override
+	var existing policy.Override
 	var created, expires int64
 	err = s.db.QueryRowContext(ctx, `SELECT action, actor, reason, created_at, coalesce(expires_at, 0) FROM overrides WHERE eco=? AND name=? AND version=?`, eco, name, in.Version).Scan(&existing.Action, &existing.Actor, &existing.Reason, &created, &expires)
 	switch {
@@ -735,7 +736,7 @@ func (s *Server) placeHold(ctx context.Context, p principal, in mcpReleaseArgs, 
 		return time.Time{}, errors.New("this version has already been held once, and that hold was lifted or has ended, so a person needs to decide now. Say so in your assessment instead")
 	}
 	var active int
-	if err := s.db.QueryRowContext(ctx, `SELECT count(*) FROM overrides WHERE actor=? AND expires_at>? AND reason LIKE ?`, p.Actor, s.now().Unix(), aiHoldPrefix+"%").Scan(&active); err != nil {
+	if err := s.db.QueryRowContext(ctx, `SELECT count(*) FROM overrides WHERE actor=? AND expires_at>? AND reason LIKE ?`, p.Actor, s.now().Unix(), policy.AIHoldPrefix+"%").Scan(&active); err != nil {
 		return time.Time{}, err
 	}
 	if active >= maxActiveHolds {
@@ -743,7 +744,7 @@ func (s *Server) placeHold(ctx context.Context, p principal, in mcpReleaseArgs, 
 	}
 	// Never an upsert, so a person's decision made since the check above can't be overwritten.
 	res, err := s.db.ExecContext(ctx, `INSERT INTO overrides (eco, name, version, action, reason, actor, created_at, expires_at) VALUES (?,?,?,'block',?,?,?,?) ON CONFLICT DO NOTHING`,
-		eco, name, in.Version, aiHoldPrefix+reason, p.Actor, s.now().Unix(), until.Unix())
+		eco, name, in.Version, policy.AIHoldPrefix+reason, p.Actor, s.now().Unix(), until.Unix())
 	if err != nil {
 		return time.Time{}, err
 	}

@@ -33,6 +33,8 @@ import (
 	"testing"
 	"time"
 
+	"github.com/justpolidor/pratique/internal/policy"
+
 	"github.com/crewjam/saml"
 	ber "github.com/go-asn1-ber/asn1-ber"
 	"github.com/go-jose/go-jose/v4"
@@ -66,7 +68,7 @@ func fixWorld(t *testing.T, name string, used bool) *world {
 	return w
 }
 
-func signalCodes(v verdict) string {
+func signalCodes(v policy.Verdict) string {
 	var out []string
 	for _, s := range v.Signals {
 		out = append(out, s.Code)
@@ -74,7 +76,7 @@ func signalCodes(v verdict) string {
 	return strings.Join(out, ",")
 }
 
-func (w *world) verdictFor(eco, name, version string) verdict {
+func (w *world) verdictFor(eco, name, version string) policy.Verdict {
 	w.t.Helper()
 	versions, err := w.s.packageVersions(w.t.Context(), eco, name)
 	if err != nil {

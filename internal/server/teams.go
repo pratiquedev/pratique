@@ -11,6 +11,8 @@ import (
 	"strconv"
 	"strings"
 	"time"
+
+	"github.com/justpolidor/pratique/internal/policy"
 )
 
 // A team is a set of tokens with its own quarantine and rules, such as strict for production CI and
@@ -100,7 +102,7 @@ func (s *Server) loadTeam(ctx context.Context, name string) (*team, error) {
 
 // applyTeam changes a package's quarantine and rules for a team. A rule for that one package still
 // wins, because it's the most specific decision anyone has made.
-func (s *Server) applyTeam(t *team, eco, source string, q time.Duration, rules map[string]rule) time.Duration {
+func (s *Server) applyTeam(t *team, eco, source string, q time.Duration, rules map[string]policy.Rule) time.Duration {
 	if t.Quarantine != nil && source != "package" && (t.Managed || !s.managedQuarantine(eco, "")) {
 		q = *t.Quarantine
 	}
@@ -180,12 +182,12 @@ type teamCard struct {
 }
 
 // describeTeam says what makes a team different, in the words the Settings page uses.
-func (s *Server) describeTeam(t team, rules map[string]rule) []teamChange {
+func (s *Server) describeTeam(t team, rules map[string]policy.Rule) []teamChange {
 	var out []teamChange
 	if t.Quarantine != nil {
 		out = append(out, teamChange{"Quarantine", quarantineLabel(*t.Quarantine)})
 	}
-	for _, d := range ruleDefs {
+	for _, d := range policy.RuleDefs {
 		tr, ok := t.Rules[d.Code]
 		if !ok {
 			continue
@@ -226,7 +228,7 @@ func (s *Server) uiTeams(w http.ResponseWriter, r *http.Request) {
 }
 
 type teamRuleRow struct {
-	rule
+	policy.Rule
 	Inherit     bool
 	TeamMode    string
 	TeamParam   string
@@ -250,10 +252,10 @@ func (s *Server) uiTeam(w http.ResponseWriter, r *http.Request) {
 		s.serverError(w, r, err)
 		return
 	}
-	rows := make([]teamRuleRow, 0, len(ruleDefs))
-	for _, d := range ruleDefs {
+	rows := make([]teamRuleRow, 0, len(policy.RuleDefs))
+	for _, d := range policy.RuleDefs {
 		base := rules[d.Code]
-		row := teamRuleRow{rule: base, Inherit: true, Locked: base.Managed && !t.Managed, DefaultText: titleCase(base.Mode)}
+		row := teamRuleRow{Rule: base, Inherit: true, Locked: base.Managed && !t.Managed, DefaultText: titleCase(base.Mode)}
 		if tr, ok := t.Rules[d.Code]; ok {
 			row.Inherit, row.TeamMode, row.TeamParam = false, tr.Mode, tr.Param
 		}
@@ -380,7 +382,7 @@ func (s *Server) uiSaveTeam(w http.ResponseWriter, r *http.Request) {
 		teamRule
 	}
 	var list []saved
-	for _, d := range ruleDefs {
+	for _, d := range policy.RuleDefs {
 		mode := r.PostFormValue("mode-" + d.Code)
 		if mode == "" || mode == "inherit" {
 			continue

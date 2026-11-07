@@ -15,6 +15,8 @@ import (
 	"sync/atomic"
 	"testing"
 	"time"
+
+	"github.com/justpolidor/pratique/internal/policy"
 )
 
 // Opening the list a second time mustn't look at every package again, and a change someone just made
@@ -221,7 +223,7 @@ func TestNPMCacheKeepsMovedDatesPrivate(t *testing.T) {
 	shared := doc.cached.doc
 	now := w.s.now()
 	first := shared.factsFor(now)
-	first["sentinel"] = versionFacts{}
+	first["sentinel"] = policy.Facts{}
 	if _, ok := doc.factsFor(now)["sentinel"]; ok {
 		t.Fatal("a document with moved dates mustn't use the shared facts")
 	}

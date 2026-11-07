@@ -14,6 +14,8 @@ import (
 	"sort"
 	"strings"
 	"time"
+
+	"github.com/justpolidor/pratique/internal/policy"
 )
 
 const (
@@ -27,8 +29,8 @@ var feedNameRe = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9-]{0,40}$`)
 type feedKey struct{ eco, name string }
 
 // parseBlocklist reads lines of `registry name version reason`, where version may be *.
-func parseBlocklist(feed string, r io.Reader) (map[feedKey][]malEntry, error) {
-	out := map[feedKey][]malEntry{}
+func parseBlocklist(feed string, r io.Reader) (map[feedKey][]policy.Advisory, error) {
+	out := map[feedKey][]policy.Advisory{}
 	sc := bufio.NewScanner(r)
 	sc.Buffer(make([]byte, 0, 64*1024), 1<<20)
 	for n := 1; sc.Scan(); n++ {
@@ -44,11 +46,11 @@ func parseBlocklist(feed string, r io.Reader) (map[feedKey][]malEntry, error) {
 		if !ok {
 			return nil, fmt.Errorf("line %d: unknown registry", n) // the feed's text isn't repeated: this error is shown in the UI
 		}
-		name := normalizeForEco(eco, parts[1])
+		name := policy.NormalizeName(eco, parts[1])
 		if !validName(eco, name) {
 			return nil, fmt.Errorf("line %d: invalid package name", n)
 		}
-		e := malEntry{ID: feed + ":" + name, Summary: strings.Join(parts[3:], " ")}
+		e := policy.Advisory{ID: feed + ":" + name, Summary: strings.Join(parts[3:], " ")}
 		if parts[2] == "*" {
 			e.All = true
 		} else {
@@ -62,32 +64,32 @@ func parseBlocklist(feed string, r io.Reader) (map[feedKey][]malEntry, error) {
 
 // parseOSVFeed reads OSV records as an array or {"vulns": [...]}. Everything in a custom OSV feed
 // counts as a reason to refuse, because adding the feed is the decision to trust it.
-func parseOSVFeed(feed string, data []byte) (map[feedKey][]malEntry, error) {
-	var list []osvVuln
+func parseOSVFeed(feed string, data []byte) (map[feedKey][]policy.Advisory, error) {
+	var list []policy.OSVRecord
 	if err := json.Unmarshal(data, &list); err != nil {
 		var wrapped struct {
-			Vulns []osvVuln `json:"vulns"`
+			Vulns []policy.OSVRecord `json:"vulns"`
 		}
 		if err2 := json.Unmarshal(data, &wrapped); err2 != nil {
 			return nil, errors.New("not OSV JSON")
 		}
 		list = wrapped.Vulns
 	}
-	out := map[feedKey][]malEntry{}
+	out := map[feedKey][]policy.Advisory{}
 	for _, v := range list {
 		if v.Withdrawn != "" {
 			continue
 		}
 		for _, a := range v.Affected {
-			eco, ok := ecoFromOSV[a.Package.Ecosystem]
+			eco, ok := policy.EcoFromOSV[a.Package.Ecosystem]
 			if !ok {
 				continue // other ecosystems aren't handled here
 			}
-			name := normalizeForEco(eco, a.Package.Name)
+			name := policy.NormalizeName(eco, a.Package.Name)
 			if !validName(eco, name) {
 				continue
 			}
-			e, found := affectedEntry(v, a.Package.Name, a.Package.Ecosystem)
+			e, found := policy.AffectedEntry(v, a.Package.Name, a.Package.Ecosystem)
 			if !found {
 				continue
 			}
@@ -159,7 +161,7 @@ func (s *Server) syncCustomFeed(ctx context.Context, feed customFeed) (int, erro
 	if len(data) > maxCustomFeed {
 		return 0, errors.New("the feed is larger than 64 MB")
 	}
-	var entries map[feedKey][]malEntry
+	var entries map[feedKey][]policy.Advisory
 	if feed.Format == "osv" {
 		entries, err = parseOSVFeed(feed.Name, data)
 	} else {
@@ -230,7 +232,7 @@ func (s *Server) syncCustomFeed(ctx context.Context, feed customFeed) (int, erro
 	return len(entries), nil
 }
 
-func (s *Server) customFeedEntries(ctx context.Context, eco, name string) ([]malEntry, error) {
+func (s *Server) customFeedEntries(ctx context.Context, eco, name string) ([]policy.Advisory, error) {
 	if s.cfg.Managed == nil || len(s.cfg.Managed.Feeds) == 0 {
 		return nil, nil
 	}
@@ -239,13 +241,13 @@ func (s *Server) customFeedEntries(ctx context.Context, eco, name string) ([]mal
 		return nil, err
 	}
 	defer rows.Close()
-	var out []malEntry
+	var out []policy.Advisory
 	for rows.Next() {
 		var body string
 		if err := rows.Scan(&body); err != nil {
 			return nil, err
 		}
-		var list []malEntry
+		var list []policy.Advisory
 		if err := json.Unmarshal([]byte(body), &list); err != nil {
 			return nil, err
 		}
@@ -327,7 +329,7 @@ func (s *Server) uiFeeds(w http.ResponseWriter, r *http.Request) {
 	sort.SliceStable(views, func(i, j int) bool { return views[i].Type < views[j].Type })
 	s.render(w, r, http.StatusOK, "feeds", "Threat feeds", map[string]any{
 		"Feeds": views, "OSVOff": osvOff, "Custom": custom, "Managed": s.cfg.Managed != nil,
-		"Popular": strings.Count(popularData, "\n"),
+		"Popular": strings.Count(policy.PopularData, "\n"),
 	})
 }
 

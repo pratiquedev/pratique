@@ -11,6 +11,8 @@ import (
 	"strconv"
 	"strings"
 	"time"
+
+	"github.com/justpolidor/pratique/internal/policy"
 )
 
 const (
@@ -21,7 +23,7 @@ const (
 // versionInfo is what a registry says about one version.
 type versionInfo struct {
 	Published time.Time
-	Facts     versionFacts
+	Facts     policy.Facts
 }
 
 // packageVersions gives one view of a package's versions for every registry.
@@ -226,7 +228,7 @@ func (s *Server) uiSimulate(w http.ResponseWriter, r *http.Request) {
 	}
 	code := q.Get("code")
 	page := map[string]any{"Pulled": len(pulls)}
-	var proposed rule
+	var proposed policy.Rule
 	var window time.Duration
 	scopeEco := ""
 	if code != "" {
@@ -295,7 +297,7 @@ var simSlots = make(chan struct{}, 2)
 
 // runSimulation judges recent downloads under a proposed rule, or a proposed quarantine window. It
 // changes nothing, and the UI and AI tools both use it, so they can't disagree.
-func (s *Server) runSimulation(ctx context.Context, pulls []*pulledVersion, code string, proposed rule, window time.Duration, scopeEco string) simOutcome {
+func (s *Server) runSimulation(ctx context.Context, pulls []*pulledVersion, code string, proposed policy.Rule, window time.Duration, scopeEco string) simOutcome {
 	select {
 	case simSlots <- struct{}{}:
 		defer func() { <-simSlots }()
@@ -340,7 +342,7 @@ func (s *Server) runSimulation(ctx context.Context, pulls []*pulledVersion, code
 		// Quarantine isn't what's being compared in a rule preview, so it's taken out of both sides.
 		pol.Quarantine = 0
 		current := pol.Rules
-		next := make(map[string]rule, len(current))
+		next := make(map[string]policy.Rule, len(current))
 		for k, v := range current {
 			next[k] = v
 		}
@@ -358,7 +360,7 @@ func (s *Server) runSimulation(ctx context.Context, pulls []*pulledVersion, code
 				before := pol.Check(p.version, info.Published, info.Facts)
 				pol.Rules = next
 				if code == "typosquat" && pol.TyposquatOf == "" {
-					pol.TyposquatOf = typosquatTarget(eco, name)
+					pol.TyposquatOf = policy.TyposquatTarget(eco, name)
 				}
 				after := pol.Check(p.version, info.Published, info.Facts)
 				if before.OK && !after.OK {

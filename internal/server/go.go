@@ -14,6 +14,8 @@ import (
 	"sync"
 	"time"
 
+	"github.com/justpolidor/pratique/internal/policy"
+
 	"golang.org/x/mod/module"
 	"golang.org/x/mod/semver"
 	"golang.org/x/mod/sumdb"
@@ -151,11 +153,11 @@ func goFacts(dates map[string]time.Time, now time.Time) map[string]versionInfo {
 		return semver.Compare(ordered[i], ordered[j]) < 0
 	})
 	out := make(map[string]versionInfo, len(ordered))
-	established := len(ordered) > 0 && isEstablished(dates[ordered[0]], len(ordered), now)
+	established := len(ordered) > 0 && policy.IsEstablished(dates[ordered[0]], len(ordered), now)
 	for i, v := range ordered {
-		f := versionFacts{Established: established, Idle: now.Sub(dates[ordered[len(ordered)-1]])}
+		f := policy.Facts{Established: established, Idle: now.Sub(dates[ordered[len(ordered)-1]])}
 		if i > 0 {
-			f.ReleaseGap = recentGap(dates[ordered[i-1]], dates[v], now)
+			f.ReleaseGap = policy.RecentGap(dates[ordered[i-1]], dates[v], now)
 		}
 		out[v] = versionInfo{dates[v], f}
 	}
@@ -401,12 +403,12 @@ func (s *Server) goList(w http.ResponseWriter, r *http.Request, path string) {
 	}
 }
 
-func (s *Server) goFilter(r *http.Request, path string, versions map[string]versionInfo, pol *pkgPolicy) []string {
+func (s *Server) goFilter(r *http.Request, path string, versions map[string]versionInfo, pol *policy.Policy) []string {
 	var kept []string
 	withheld := 0
 	var newest string
 	var newestAt, newestOffered time.Time
-	var newestVerdict verdict
+	var newestVerdict policy.Verdict
 	for v, info := range versions {
 		vd := pol.Check(v, info.Published, info.Facts)
 		if vd.OK {
@@ -421,7 +423,7 @@ func (s *Server) goFilter(r *http.Request, path string, versions map[string]vers
 			newest, newestAt, newestVerdict = v, info.Published, vd
 		}
 	}
-	if withheld > 0 && worthLogging(newestVerdict, newestAt, newestOffered) {
+	if withheld > 0 && policy.WorthLogging(newestVerdict, newestAt, newestOffered) {
 		s.logEventOnce(r.Context(), event{
 			Actor: actorOf(r), IP: s.clientIP(r), Eco: "go", Name: path, Version: newest,
 			Action: newestVerdict.Status(), Rule: newestVerdict.Rule,

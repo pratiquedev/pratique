@@ -8,6 +8,8 @@ import (
 	"net/url"
 	"strings"
 	"testing"
+
+	"github.com/justpolidor/pratique/internal/policy"
 )
 
 func TestTeamsChangeWhatTheirTokensGet(t *testing.T) {
@@ -97,7 +99,7 @@ func TestTeamRules(t *testing.T) {
 	w.addNPMSpec("edgy", []npmSpec{{Version: "1.0.0", Time: days(60), Publisher: "a"}, {Version: "1.0.1", Time: days(30), Publisher: "stranger"}})
 	admin := w.adminBrowser()
 	w.form(admin, "/teams", url.Values{"name": {"strict"}})
-	if code := w.saveTeam(admin, "strict", url.Values{"quarantine": {"inherit"}, "mode-new-publisher": {modeBlock}, "mode-cve": {"inherit"}}); code >= 400 {
+	if code := w.saveTeam(admin, "strict", url.Values{"quarantine": {"inherit"}, "mode-new-publisher": {policy.ModeBlock}, "mode-cve": {"inherit"}}); code >= 400 {
 		t.Fatalf("save: %d", code)
 	}
 	strict, _ := w.s.createToken(t.Context(), "dev@example.com", "s", tokenOptions{Bot: true, Team: "strict"}, 0)
@@ -114,8 +116,8 @@ func TestTeamRules(t *testing.T) {
 	}
 	for _, bad := range []url.Values{
 		{"mode-new-publisher": {"fast-track"}},
-		{"mode-cve": {modeWarn}, "param-cve": {"huge"}},
-		{"mode-dormant-release": {modeWarn}, "param-dormant-release": {"0"}},
+		{"mode-cve": {policy.ModeWarn}, "param-cve": {"huge"}},
+		{"mode-dormant-release": {policy.ModeWarn}, "param-dormant-release": {"0"}},
 		{"quarantine": {"custom"}, "value": {"999"}, "unit": {"days"}},
 		{"quarantine": {"custom"}, "value": {"soon"}, "unit": {"days"}},
 	} {
@@ -173,7 +175,7 @@ teams:
 	w.addNPMSpec("guarded", []npmSpec{{Version: "1.0.0", Time: days(60), Publisher: "a"}, {Version: "1.0.1", Time: days(10), Publisher: "stranger"}})
 	admin := w.adminBrowser()
 	w.form(admin, "/teams", url.Values{"name": {"from-ui"}})
-	w.saveTeam(admin, "from-ui", url.Values{"quarantine": {"custom"}, "value": {"0"}, "unit": {"days"}, "mode-new-publisher": {modeOff}})
+	w.saveTeam(admin, "from-ui", url.Values{"quarantine": {"custom"}, "value": {"0"}, "unit": {"days"}, "mode-new-publisher": {policy.ModeOff}})
 	w.s.cfg.Managed = m
 	w.s.cfg.ClientTokens = map[string]string{"ci": "abcdefghijklmnop"}
 	ui, _ := w.s.createToken(t.Context(), "dev@example.com", "u", tokenOptions{Bot: true, Team: "from-ui"}, 0)

@@ -13,6 +13,8 @@ import (
 	"strconv"
 	"strings"
 	"time"
+
+	"github.com/justpolidor/pratique/internal/policy"
 )
 
 //go:embed ui
@@ -32,7 +34,7 @@ func newUI() (*uiT, error) {
 		"absolute":   func(t time.Time) string { return t.UTC().Format("2006-01-02 15:04 UTC") },
 		"plural":     plural,
 		"pkgpath":    func(eco, name string) string { return "/packages/" + eco + "/" + name },
-		"ruleRow":    func(r rule, admin bool) map[string]any { return map[string]any{"Rule": r, "Admin": admin} },
+		"ruleRow":    func(r policy.Rule, admin bool) map[string]any { return map[string]any{"Rule": r, "Admin": admin} },
 		"teamRow":    func(r teamRuleRow, locked bool) map[string]any { return map[string]any{"Row": r, "Locked": locked} },
 		"ecoLabel":   ecoLabel,
 		"join":       strings.Join,
@@ -42,8 +44,8 @@ func newUI() (*uiT, error) {
 		"eventClass": eventClass,
 		"listing":    eventListing,
 		"window":     quarantineLabel,
-		"ruleLabel":  ruleLabel,
-		"isAIHold":   func(reason string) bool { return strings.HasPrefix(reason, aiHoldPrefix) },
+		"ruleLabel":  policy.RuleLabel,
+		"isAIHold":   func(reason string) bool { return strings.HasPrefix(reason, policy.AIHoldPrefix) },
 	}
 	base, err := template.New("layout.html").Funcs(funcs).ParseFS(uiFS, "ui/layout.html")
 	if err != nil {

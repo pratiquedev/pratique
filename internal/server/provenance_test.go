@@ -10,6 +10,8 @@ import (
 	"strings"
 	"testing"
 	"time"
+
+	"github.com/justpolidor/pratique/internal/policy"
 )
 
 func TestProvenanceIsVerifiedWithoutFetchingThePackage(t *testing.T) {
@@ -50,15 +52,15 @@ func TestForgedProvenanceIsFlagged(t *testing.T) {
 	if got := provenanceStatus(w, "forged", "1.0.0"); got != "invalid" {
 		t.Fatalf("status %q", got)
 	}
-	if w.incidents(provenanceInvalid) == 0 {
+	if w.incidents(policy.ProvenanceInvalid) == 0 {
 		t.Fatal("a failed signature should open an incident")
 	}
 	v := w.verdictFor("npm", "forged", "1.0.0")
-	if !v.OK || !strings.Contains(signalCodes(v), provenanceInvalid) {
+	if !v.OK || !strings.Contains(signalCodes(v), policy.ProvenanceInvalid) {
 		t.Fatalf("it should warn first: %+v", v)
 	}
-	w.setRule(provenanceInvalid, modeBlock, "")
-	if v := w.verdictFor("npm", "forged", "1.0.0"); v.OK || v.Rule != provenanceInvalid {
+	w.setRule(policy.ProvenanceInvalid, policy.ModeBlock, "")
+	if v := w.verdictFor("npm", "forged", "1.0.0"); v.OK || v.Rule != policy.ProvenanceInvalid {
 		t.Fatalf("block mode: %+v", v)
 	}
 	// A listing that claims provenance with nothing to show for it fails the same way.
@@ -91,7 +93,7 @@ func TestProvenanceOutagesDontFlagAnything(t *testing.T) {
 	if got := provenanceStatus(w, "later", "1.0.1"); got != "unknown" {
 		t.Fatalf("it should stop trying: %q", got)
 	}
-	if w.incidents(provenanceInvalid) != 0 {
+	if w.incidents(policy.ProvenanceInvalid) != 0 {
 		t.Fatal("an outage isn't an incident")
 	}
 }
@@ -99,7 +101,7 @@ func TestProvenanceOutagesDontFlagAnything(t *testing.T) {
 func TestRepositoryChangesAreFlagged(t *testing.T) {
 	w := provenanceWorld(t, "moved", "https://github.com/acme/moved")
 	w.checkProvenanceNow("moved")
-	if got := signalCodes(w.verdictFor("npm", "moved", "1.0.1")); strings.Contains(got, provenanceRepo) {
+	if got := signalCodes(w.verdictFor("npm", "moved", "1.0.1")); strings.Contains(got, policy.ProvenanceRepo) {
 		t.Fatalf("same repository: %q", got)
 	}
 	w.addNPMSpec("moved", []npmSpec{{Version: "1.0.0", Time: days(60), Publisher: "a", Attested: true}, {Version: "1.0.1", Time: days(1), Publisher: "a", Attested: true}, {Version: "1.0.2", Time: days(0), Publisher: "a", Attested: true}})
@@ -108,10 +110,10 @@ func TestRepositoryChangesAreFlagged(t *testing.T) {
 	w.verifyAs("https://github.com/attacker/moved")
 	w.checkProvenanceNow("moved")
 	v := w.verdictFor("npm", "moved", "1.0.2")
-	if !strings.Contains(signalCodes(v), provenanceRepo) {
+	if !strings.Contains(signalCodes(v), policy.ProvenanceRepo) {
 		t.Fatalf("a new repository should be flagged: %q", signalCodes(v))
 	}
-	if w.incidents(provenanceRepo) != 1 {
+	if w.incidents(policy.ProvenanceRepo) != 1 {
 		t.Fatal("it should open an incident")
 	}
 }
@@ -139,23 +141,23 @@ func TestRequiredRepository(t *testing.T) {
 	}
 	w.advance(0)
 	// What was published before the requirement isn't judged by it, and 1.0.1 was: it's 1 day old.
-	if got := signalCodes(w.verdictFor("npm", "pinned", "1.0.1")); strings.Contains(got, provenanceRepo) {
+	if got := signalCodes(w.verdictFor("npm", "pinned", "1.0.1")); strings.Contains(got, policy.ProvenanceRepo) {
 		t.Fatalf("published before the requirement: %q", got)
 	}
 	w.s.db.Exec(`UPDATE package_repos SET created_at=?`, clock.Add(-10*24*time.Hour).Unix())
-	if got := signalCodes(w.verdictFor("npm", "pinned", "1.0.1")); !strings.Contains(got, provenanceRepo) {
+	if got := signalCodes(w.verdictFor("npm", "pinned", "1.0.1")); !strings.Contains(got, policy.ProvenanceRepo) {
 		t.Fatalf("the wrong repository should be flagged: %q", got)
 	}
-	if got := signalCodes(w.verdictFor("npm", "pinned", "1.0.0")); strings.Contains(got, provenanceRepo) {
+	if got := signalCodes(w.verdictFor("npm", "pinned", "1.0.0")); strings.Contains(got, policy.ProvenanceRepo) {
 		t.Fatalf("older than the requirement: %q", got)
 	}
 	// A release with no verifiable build can't satisfy a requirement.
 	w.s.db.Exec(`UPDATE provenance SET status='none', repo='' WHERE name='pinned' AND version='1.0.1'`)
 	v := w.verdictFor("npm", "pinned", "1.0.1")
-	if !strings.Contains(signalCodes(v), provenanceRepo) {
+	if !strings.Contains(signalCodes(v), policy.ProvenanceRepo) {
 		t.Fatalf("no provenance under a requirement: %q", signalCodes(v))
 	}
-	w.setRule(provenanceRepo, modeBlock, "")
+	w.setRule(policy.ProvenanceRepo, policy.ModeBlock, "")
 	if v := w.verdictFor("npm", "pinned", "1.0.1"); v.OK {
 		t.Fatalf("block mode: %+v", v)
 	}
@@ -163,15 +165,15 @@ func TestRequiredRepository(t *testing.T) {
 	if code := pin(""); code >= 400 {
 		t.Fatalf("removing: %d", code)
 	}
-	if v := w.verdictFor("npm", "pinned", "1.0.1"); strings.Contains(signalCodes(v), provenanceRepo) {
+	if v := w.verdictFor("npm", "pinned", "1.0.1"); strings.Contains(signalCodes(v), policy.ProvenanceRepo) {
 		t.Fatal("the requirement should be gone")
 	}
 }
 
 func TestProvenanceHonoursItsSettings(t *testing.T) {
 	w := provenanceWorld(t, "offsw", "https://github.com/acme/x")
-	w.setRule(provenanceInvalid, modeOff, "")
-	w.setRule(provenanceRepo, modeOff, "")
+	w.setRule(policy.ProvenanceInvalid, policy.ModeOff, "")
+	w.setRule(policy.ProvenanceRepo, policy.ModeOff, "")
 	w.packument("offsw")
 	before := w.upstream.Load()
 	if err := w.s.runProvenanceChecks(t.Context()); err != nil {

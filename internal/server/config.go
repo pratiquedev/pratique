@@ -17,6 +17,8 @@ import (
 	"strings"
 	"time"
 
+	"github.com/justpolidor/pratique/internal/policy"
+
 	"github.com/justpolidor/pratique/internal/database"
 	"gopkg.in/yaml.v3"
 )
@@ -156,8 +158,8 @@ type managedSettings struct {
 	File          string
 	Hash          string
 	Quarantine    map[string]time.Duration // "eco\x00name"; an empty name is the whole registry
-	Rules         map[string]rule
-	Exceptions    []override
+	Rules         map[string]policy.Rule
+	Exceptions    []policy.Override
 	Feeds         []customFeed
 	OSVDisabled   bool
 	Teams         []team
@@ -234,7 +236,7 @@ func parseConfigFile(path string) (*fileConfig, *managedSettings, error) {
 		return nil, nil, fmt.Errorf("%s: %w", path, err)
 	}
 	sum := sha256.Sum256(raw)
-	m := &managedSettings{File: path, Hash: hex.EncodeToString(sum[:]), Quarantine: map[string]time.Duration{}, Rules: map[string]rule{}}
+	m := &managedSettings{File: path, Hash: hex.EncodeToString(sum[:]), Quarantine: map[string]time.Duration{}, Rules: map[string]policy.Rule{}}
 
 	if c := f.StorageCleanup; c != nil {
 		p := cleanupPolicy{Enabled: c.Enabled, UnusedDays: c.UnusedDays, KeepNewest: c.KeepNewest, UndeliveredDays: c.UndeliveredDays, MaxGB: c.MaxGB, BuildDays: c.BuildDays}
@@ -265,7 +267,7 @@ func parseConfigFile(path string) (*fileConfig, *managedSettings, error) {
 		if !ok {
 			return nil, nil, fmt.Errorf("quarantine.packages[%d]: unknown registry %q", i, q.Registry)
 		}
-		name := normalizeForEco(eco, q.Name)
+		name := policy.NormalizeName(eco, q.Name)
 		if !validName(eco, name) {
 			return nil, nil, fmt.Errorf("quarantine.packages[%d]: invalid package name %q", i, q.Name)
 		}
@@ -292,7 +294,7 @@ func parseConfigFile(path string) (*fileConfig, *managedSettings, error) {
 			if r.Severity != "" {
 				param = strings.ToLower(r.Severity)
 			}
-			if _, ok := severityRank[param]; !ok || param == "medium" {
+			if _, ok := policy.SeverityRank[param]; !ok || param == "medium" {
 				return nil, nil, fmt.Errorf("rules.%s: severity must be low, moderate, high or critical", code)
 			}
 		case def.ParamKind == "number":
@@ -307,7 +309,7 @@ func parseConfigFile(path string) (*fileConfig, *managedSettings, error) {
 		case r.Severity != "" || len(r.Deny) > 0 || r.Value != 0:
 			return nil, nil, fmt.Errorf("rules.%s: this rule only takes an action", code)
 		}
-		m.Rules[code] = rule{ruleDef: def, Mode: r.Action, Param: param, Actor: "config file", Managed: true}
+		m.Rules[code] = policy.Rule{RuleDef: def, Mode: r.Action, Param: param, Actor: "config file", Managed: true}
 	}
 	m.TokenTeams = map[string]string{}
 	seenTeams := map[string]bool{}
@@ -326,9 +328,9 @@ func parseConfigFile(path string) (*fileConfig, *managedSettings, error) {
 		}
 		t.Groups = e.Groups
 		for code, r := range e.Rules {
-			var def ruleDef
+			var def policy.RuleDef
 			known := false
-			for _, d := range ruleDefs {
+			for _, d := range policy.RuleDefs {
 				if d.Code == code {
 					def, known = d, true
 				}
@@ -368,7 +370,7 @@ func parseConfigFile(path string) (*fileConfig, *managedSettings, error) {
 		if !ok {
 			return nil, nil, fmt.Errorf("exceptions[%d]: unknown registry %q", i, e.Registry)
 		}
-		name := normalizeForEco(eco, e.Name)
+		name := policy.NormalizeName(eco, e.Name)
 		if !validName(eco, name) || !versionRe.MatchString(e.Version) {
 			return nil, nil, fmt.Errorf("exceptions[%d]: invalid package or version: %s %s", i, e.Name, e.Version)
 		}
@@ -378,7 +380,7 @@ func parseConfigFile(path string) (*fileConfig, *managedSettings, error) {
 		if strings.TrimSpace(e.Reason) == "" {
 			return nil, nil, fmt.Errorf("exceptions[%d]: %s needs a reason, so the audit log explains it", i, e.Name)
 		}
-		o := override{Eco: eco, Name: name, Version: e.Version, Action: e.Action, Reason: e.Reason, Actor: "config file", Managed: true}
+		o := policy.Override{Eco: eco, Name: name, Version: e.Version, Action: e.Action, Reason: e.Reason, Actor: "config file", Managed: true}
 		if e.Expires != "" {
 			t, err := time.Parse("2006-01-02", e.Expires)
 			if err != nil {
@@ -550,18 +552,18 @@ func loadConfigFile(path string) (*managedSettings, error) {
 	return m, nil
 }
 
-func ruleDefByCode(code string) (ruleDef, bool) {
-	for _, d := range ruleDefs {
+func ruleDefByCode(code string) (policy.RuleDef, bool) {
+	for _, d := range policy.RuleDefs {
 		if d.Code == code {
 			return d, true
 		}
 	}
-	return ruleDef{}, false
+	return policy.RuleDef{}, false
 }
 
 func ruleCodes() []string {
-	out := make([]string, 0, len(ruleDefs))
-	for _, d := range ruleDefs {
+	out := make([]string, 0, len(policy.RuleDefs))
+	for _, d := range policy.RuleDefs {
 		out = append(out, d.Code)
 	}
 	return out

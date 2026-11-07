@@ -13,6 +13,8 @@ import (
 	"strings"
 	"unicode/utf8"
 
+	"github.com/justpolidor/pratique/internal/policy"
+
 	"github.com/justpolidor/pratique/internal/archive"
 )
 
@@ -282,18 +284,18 @@ func diffTrees(from, to map[string]treeEntry) []fileDiff {
 }
 
 // versionCheck is the decision a client would get for this version right now.
-func (s *Server) versionCheck(ctx context.Context, eco, name, version string) (verdict, error) {
+func (s *Server) versionCheck(ctx context.Context, eco, name, version string) (policy.Verdict, error) {
 	versions, err := s.packageVersions(ctx, eco, name)
 	if err != nil {
-		return verdict{}, err
+		return policy.Verdict{}, err
 	}
 	info, ok := versions[version]
 	if !ok {
-		return verdict{}, fmt.Errorf("%s has no version %q", name, version)
+		return policy.Verdict{}, fmt.Errorf("%s has no version %q", name, version)
 	}
 	pol, err := s.policyFor(ctx, eco, name)
 	if err != nil {
-		return verdict{}, err
+		return policy.Verdict{}, err
 	}
 	return pol.Check(version, info.Published, info.Facts), nil
 }
@@ -369,7 +371,7 @@ func (s *Server) uiDiff(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	ctx := r.Context()
-	eco, name := r.PathValue("eco"), normalizeForEco(r.PathValue("eco"), r.PathValue("name"))
+	eco, name := r.PathValue("eco"), policy.NormalizeName(r.PathValue("eco"), r.PathValue("name"))
 	if !validName(eco, name) {
 		s.message(w, r, http.StatusNotFound, "No such package", "The package name in this link isn't valid.")
 		return

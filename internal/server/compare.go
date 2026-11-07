@@ -14,6 +14,8 @@ import (
 	"strings"
 	"time"
 
+	"github.com/justpolidor/pratique/internal/policy"
+
 	"github.com/justpolidor/pratique/internal/archive"
 	"golang.org/x/mod/semver"
 )
@@ -65,12 +67,12 @@ func previousVersion(eco string, versions map[string]versionInfo, version string
 		if v == version || v == "" || isPrerelease(eco, v) || !info.Published.Before(at) {
 			continue
 		}
-		if c, ok := compareVersions(v, version); !ok || c >= 0 {
+		if c, ok := policy.CompareVersions(v, version); !ok || c >= 0 {
 			continue
 		}
 		if best == "" {
 			best = v
-		} else if c, ok := compareVersions(v, best); ok && c > 0 {
+		} else if c, ok := policy.CompareVersions(v, best); ok && c > 0 {
 			best = v
 		}
 	}

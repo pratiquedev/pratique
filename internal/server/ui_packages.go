@@ -10,6 +10,8 @@ import (
 	"strings"
 	"time"
 
+	"github.com/justpolidor/pratique/internal/policy"
+
 	"golang.org/x/mod/module"
 )
 
@@ -45,7 +47,7 @@ func (s *Server) uiPackages(w http.ResponseWriter, r *http.Request) {
 		s.serverError(w, r, err)
 		return
 	}
-	lookupName := normalizeForEco(eco, q)
+	lookupName := policy.NormalizeName(eco, q)
 	// Asked separately, because the exact match can be on any page of a search.
 	var exactMatches int
 	if err := s.db.QueryRowContext(ctx, seen+` SELECT count(*) FROM seen WHERE eco=? AND name=?`, eco, lookupName).Scan(&exactMatches); err != nil {
@@ -116,20 +118,20 @@ func validName(eco, name string) bool {
 type release struct {
 	Version     string
 	Published   time.Time
-	Verdict     verdict
+	Verdict     policy.Verdict
 	Status      string
 	PulledBy    []string
 	Pending     bool
 	Assessments []assessment
-	Provenance  *provenanceRow
-	Unique      []riskSignal // warnings explained on this row
-	Repeated    []riskSignal // warnings explained once, above the table
-	Vulns       []malEntry   // the reports behind this version's vulnerability warning
+	Provenance  *policy.Provenance
+	Unique      []policy.Signal   // warnings explained on this row
+	Repeated    []policy.Signal   // warnings explained once, above the table
+	Vulns       []policy.Advisory // the reports behind this version's vulnerability warning
 }
 
 // vulnSummary is one report and how many of a package's versions it affects.
 type vulnSummary struct {
-	malEntry
+	policy.Advisory
 	Affected int
 }
 
@@ -143,7 +145,7 @@ func groupVulns(rels []release) ([]vulnSummary, int) {
 		}
 		for _, v := range r.Vulns {
 			if byID[v.ID] == nil {
-				byID[v.ID] = &vulnSummary{malEntry: v}
+				byID[v.ID] = &vulnSummary{Advisory: v}
 			}
 			byID[v.ID].Affected++
 		}
@@ -154,7 +156,7 @@ func groupVulns(rels []release) ([]vulnSummary, int) {
 	}
 	sort.Slice(out, func(i, j int) bool {
 		a, b := out[i], out[j]
-		if ra, rb := severityRank[a.Sev()], severityRank[b.Sev()]; ra != rb {
+		if ra, rb := policy.SeverityRank[a.Sev()], policy.SeverityRank[b.Sev()]; ra != rb {
 			return ra > rb
 		}
 		if a.Affected != b.Affected {
@@ -167,7 +169,7 @@ func groupVulns(rels []release) ([]vulnSummary, int) {
 
 // repeatedSignal is a warning several versions share, word for word.
 type repeatedSignal struct {
-	riskSignal
+	policy.Signal
 	Versions int
 }
 
@@ -175,8 +177,8 @@ type repeatedSignal struct {
 // repeated down the table, and leaves anything that differs between versions on its own row.
 // Vulnerabilities are left to groupVulns, because their one-line text hides most of the reports.
 func groupRepeatedSignals(rels []release) []repeatedSignal {
-	counts := map[riskSignal]int{}
-	var order []riskSignal
+	counts := map[policy.Signal]int{}
+	var order []policy.Signal
 	for _, r := range rels {
 		for _, sig := range r.Verdict.Signals {
 			if sig.Code == "cve" {
@@ -225,7 +227,7 @@ func (s *Server) releases(ctx context.Context, eco, name string) ([]release, err
 	for v, info := range versions {
 		vd := pol.Check(v, info.Published, info.Facts)
 		rel := release{Version: v, Published: info.Published, Verdict: vd, Status: vd.Status()}
-		if slices.ContainsFunc(vd.Signals, func(sig riskSignal) bool { return sig.Code == "cve" }) {
+		if slices.ContainsFunc(vd.Signals, func(sig policy.Signal) bool { return sig.Code == "cve" }) {
 			rel.Vulns = pol.VulnHits(v)
 		}
 		out = append(out, rel)
@@ -252,7 +254,7 @@ func (s *Server) privateReleases(ctx context.Context, eco, name string) ([]relea
 		}
 		seen[f.Version] = true
 		out = append(out, release{Version: f.Version, Published: f.PublishedAt, Status: "cleared",
-			Verdict: verdict{OK: true, Rule: "private", Reason: "Private package published by " + f.Publisher}})
+			Verdict: policy.Verdict{OK: true, Rule: "private", Reason: "Private package published by " + f.Publisher}})
 	}
 	return out, nil
 }
@@ -270,7 +272,7 @@ func (s *Server) uiPackage(w http.ResponseWriter, r *http.Request) {
 	} else {
 		viewTeam = ""
 	}
-	eco, name := r.PathValue("eco"), normalizeForEco(r.PathValue("eco"), r.PathValue("name"))
+	eco, name := r.PathValue("eco"), policy.NormalizeName(r.PathValue("eco"), r.PathValue("name"))
 	if !validName(eco, name) {
 		s.message(w, r, http.StatusNotFound, "No such package", "Package names may use letters, numbers, dots, dashes and underscores. npm scopes are also allowed.")
 		return
@@ -371,7 +373,7 @@ func (s *Server) uiPackage(w http.ResponseWriter, r *http.Request) {
 		s.serverError(w, r, err)
 		return
 	}
-	var latestVerified *provenanceRow
+	var latestVerified *policy.Provenance
 	for i := range rels {
 		if p, ok := prov[rels[i].Version]; ok {
 			rels[i].Provenance = &p

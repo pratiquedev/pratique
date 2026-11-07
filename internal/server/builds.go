@@ -22,6 +22,8 @@ import (
 	"strings"
 	"time"
 
+	"github.com/justpolidor/pratique/internal/policy"
+
 	"github.com/justpolidor/pratique/internal/lockfile"
 )
 
@@ -99,7 +101,7 @@ func (s *Server) saveBuild(ctx context.Context, p principal, in buildInput) (bui
 			res.Skipped++
 			return
 		}
-		name = normalizeForEco(eco, name)
+		name = policy.NormalizeName(eco, name)
 		sha = strings.ToLower(strings.TrimSpace(sha))
 		if !validName(eco, name) || !versionRe.MatchString(version) || (sha != "" && !buildSHARe.MatchString(sha)) {
 			res.Skipped++

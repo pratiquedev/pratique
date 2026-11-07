@@ -23,6 +23,8 @@ import (
 	"strings"
 	"time"
 
+	"github.com/justpolidor/pratique/internal/policy"
+
 	"github.com/justpolidor/pratique/internal/lockfile"
 	"gopkg.in/yaml.v3"
 )
@@ -305,7 +307,7 @@ func (s *Server) saveInventory(ctx context.Context, p principal, project, source
 			res.Skipped++
 			continue
 		}
-		name := normalizeForEco(eco, p.Name)
+		name := policy.NormalizeName(eco, p.Name)
 		if !validName(eco, name) || !versionRe.MatchString(p.Version) {
 			res.Skipped++
 			continue
@@ -418,7 +420,7 @@ func (s *Server) handleInventory(w http.ResponseWriter, r *http.Request) {
 		writeJSON(w, http.StatusBadRequest, map[string]string{"error": fmt.Sprintf("pratique: name the project, in up to %d characters", maxProjectName)})
 		return
 	}
-	res, err := s.saveInventory(r.Context(), principalOf(r), in.Project, clampText(in.Source), in.Packages)
+	res, err := s.saveInventory(r.Context(), principalOf(r), in.Project, policy.ClampText(in.Source), in.Packages)
 	var refused ownerError
 	if errors.As(err, &refused) {
 		writeJSON(w, http.StatusForbidden, map[string]string{"error": "pratique: the inventory wasn't saved: " + err.Error()})
@@ -511,7 +513,7 @@ func (s *Server) uiProjects(w http.ResponseWriter, r *http.Request) {
 func (s *Server) projectsUsing(ctx context.Context, name, version string) ([]projectUse, error) {
 	q := `SELECT pr.id, pr.name, p.version, p.eco, p.name, pr.updated_at FROM project_packages p
 		JOIN projects pr ON pr.id=p.project_id WHERE (p.name=? OR p.name=?)`
-	args := []any{name, normalizeForEco("pypi", name)}
+	args := []any{name, policy.NormalizeName("pypi", name)}
 	if version != "" {
 		q += ` AND p.version=?`
 		args = append(args, version)

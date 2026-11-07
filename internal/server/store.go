@@ -22,6 +22,8 @@ import (
 	"sync"
 	"time"
 
+	"github.com/justpolidor/pratique/internal/policy"
+
 	"github.com/justpolidor/pratique/internal/archive"
 	"golang.org/x/sync/semaphore"
 )
@@ -384,7 +386,7 @@ type artifactReq struct {
 	Declared                 string // "sha512-<base64>", "sha256-<hex>" or "sha1-<hex>"
 	Published                time.Time
 	Sidecar                  bool // a PEP 658 metadata file, audited with its parent file
-	Facts                    versionFacts
+	Facts                    policy.Facts
 	Size                     int64  // when the registry states it
 	MaxBytes                 int64  // a lower download limit, for comparing
 	Repin                    string // the hash a removed file must come back with
@@ -463,7 +465,7 @@ func (s *Server) serveArtifact(w http.ResponseWriter, r *http.Request, a artifac
 		if len(v.Signals) > 0 {
 			details := make([]string, 0, len(v.Signals))
 			for _, sig := range v.Signals {
-				details = append(details, ruleLabel(sig.Code)+": "+sig.Detail)
+				details = append(details, policy.RuleLabel(sig.Code)+": "+sig.Detail)
 			}
 			e.Action, e.Rule, e.Detail = "flagged", v.Signals[0].Code, "served with warnings. "+strings.Join(details, "; ")
 			s.logEvent(ctx, e)

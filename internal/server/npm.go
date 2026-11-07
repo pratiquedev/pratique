@@ -21,6 +21,8 @@ import (
 	"sync"
 	"time"
 
+	"github.com/justpolidor/pratique/internal/policy"
+
 	"golang.org/x/mod/semver"
 )
 
@@ -103,7 +105,7 @@ type npmEntry struct {
 	rewrites sync.Map // abbreviated or full, then version, to the rewritten JSON
 
 	mu      sync.Mutex
-	facts   map[string]versionFacts
+	facts   map[string]policy.Facts
 	factsAt time.Time
 }
 
@@ -166,7 +168,7 @@ func (c *npmDocCache) parse(name string, body []byte, now time.Time) (*npmDoc, e
 
 // factsFor reuses a shared document's facts for a short while, because signals depend on the time.
 // A document with a moved date works them out afresh, because their order depends on those dates.
-func (d *npmDoc) factsFor(now time.Time) map[string]versionFacts {
+func (d *npmDoc) factsFor(now time.Time) map[string]policy.Facts {
 	e := d.cached
 	if e == nil || d.moved {
 		return npmFacts(d, now)
@@ -286,7 +288,7 @@ func (s *Server) npmMetadata(w http.ResponseWriter, r *http.Request, name string
 	var withheld []string
 	var newestBlocked string
 	var newestBlockedAt time.Time
-	var newestVerdict verdict
+	var newestVerdict policy.Verdict
 	abbreviated := strings.Contains(r.Header.Get("Accept"), "application/vnd.npm.install-v1+json")
 	facts := doc.factsFor(s.now())
 	var newestOffered time.Time
@@ -315,7 +317,7 @@ func (s *Server) npmMetadata(w http.ResponseWriter, r *http.Request, name string
 	}
 
 	s.queueProvenance(ctx, "npm", name, published)
-	if len(withheld) > 0 && worthLogging(newestVerdict, newestBlockedAt, newestOffered) {
+	if len(withheld) > 0 && policy.WorthLogging(newestVerdict, newestBlockedAt, newestOffered) {
 		s.logEventOnce(ctx, event{
 			Actor: actorOf(r), IP: s.clientIP(r), Eco: "npm", Name: name, Version: newestBlocked,
 			Action: newestVerdict.Status(), Rule: newestVerdict.Rule,

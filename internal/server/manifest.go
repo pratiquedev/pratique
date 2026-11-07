@@ -9,6 +9,8 @@ import (
 	"strings"
 	"time"
 
+	"github.com/justpolidor/pratique/internal/policy"
+
 	"github.com/justpolidor/pratique/internal/archive"
 )
 
@@ -22,7 +24,6 @@ const (
 	manifestEvery    = time.Minute
 	manifestBatch    = 50
 	maxManifestBytes = 1 << 20
-	manifestMismatch = "manifest-mismatch"
 	manifestBudget   = 30 * time.Second
 )
 
@@ -143,7 +144,7 @@ func (s *Server) runManifestChecks(ctx context.Context) error {
 			return err
 		}
 		if status == "mismatch" {
-			s.openIncident(ctx, manifestMismatch, "npm", it.name, it.version, detail)
+			s.openIncident(ctx, policy.ManifestMismatch, "npm", it.name, it.version, detail)
 		}
 	}
 	return nil

@@ -13,6 +13,8 @@ import (
 	"strings"
 	"time"
 
+	"github.com/justpolidor/pratique/internal/policy"
+
 	"golang.org/x/sync/singleflight"
 )
 
@@ -121,7 +123,7 @@ func (s *Server) downloadActors(ctx context.Context, f activitySearch) ([]actorS
 			return nil, err
 		}
 		a.Last = time.Unix(ts, 0)
-		a.Bot = strings.HasPrefix(a.Actor, botPrefix)
+		a.Bot = strings.HasPrefix(a.Actor, policy.BotPrefix)
 		v := f.query()
 		v.Set("actor", a.Actor)
 		a.Href = activityLink("/activity", v)
@@ -259,7 +261,7 @@ const maxActiveExceptions = 500
 
 type blockedLookup struct {
 	versions map[string]versionInfo
-	pol      *pkgPolicy
+	pol      *policy.Policy
 	newest   string
 	newestAt time.Time
 }
@@ -326,7 +328,7 @@ func (s *Server) currentlyBlocked(ctx context.Context, rows []blockedRow) ([]blo
 			continue
 		}
 		fromMetadata := strings.Contains(b.Detail, "withheld from metadata")
-		if fromMetadata && !worthLogging(v, info.Published, l.newestAt) {
+		if fromMetadata && !policy.WorthLogging(v, info.Published, l.newestAt) {
 			continue
 		}
 		b.Status, b.Rule, b.Detail = v.Status(), v.Rule, v.Reason
@@ -337,14 +339,14 @@ func (s *Server) currentlyBlocked(ctx context.Context, rows []blockedRow) ([]blo
 }
 
 // activeExceptions lists every exception in force, from the UI and the config file.
-func (s *Server) activeExceptions(ctx context.Context) ([]override, error) {
+func (s *Server) activeExceptions(ctx context.Context) ([]policy.Override, error) {
 	rows, err := s.db.QueryContext(ctx, `SELECT eco, name, version, action, reason, actor, owner, created_at, coalesce(expires_at, 0) FROM overrides
 		WHERE expires_at IS NULL OR expires_at>? ORDER BY created_at DESC LIMIT ?`, s.now().Unix(), maxActiveExceptions+1)
 	if err != nil {
 		return nil, err
 	}
 	defer rows.Close()
-	var out []override
+	var out []policy.Override
 	if s.cfg.Managed != nil {
 		for _, m := range s.cfg.Managed.Exceptions {
 			if m.ExpiresAt.IsZero() || m.ExpiresAt.After(s.now()) {
@@ -353,7 +355,7 @@ func (s *Server) activeExceptions(ctx context.Context) ([]override, error) {
 		}
 	}
 	for rows.Next() {
-		var o override
+		var o policy.Override
 		var created, expires int64
 		if err := rows.Scan(&o.Eco, &o.Name, &o.Version, &o.Action, &o.Reason, &o.Actor, &o.Owner, &created, &expires); err != nil {
 			return nil, err
@@ -399,7 +401,7 @@ const exceptionReminder = 7 * 24 * time.Hour
 // 3-day exception doesn't raise an alarm the moment it's made. Parameters: now, now, window end.
 const endingSoonSQL = `action='allow' AND expires_at>? AND expires_at<=? AND ? - created_at >= (expires_at - created_at) / 2`
 
-func endingSoon(o override, now time.Time) bool {
+func endingSoon(o policy.Override, now time.Time) bool {
 	if o.ExpiresAt.IsZero() || !o.ExpiresAt.After(now) || o.ExpiresAt.After(now.Add(exceptionReminder)) {
 		return false
 	}
@@ -459,7 +461,7 @@ func (s *Server) remindExpiringExceptions(ctx context.Context) error {
 // uiRenewOverride extends an allow, and can hand it to a new owner. A block has no end date to extend.
 func (s *Server) uiRenewOverride(w http.ResponseWriter, r *http.Request) {
 	defer s.forgetBlocked()
-	eco, name, version := r.PostFormValue("eco"), normalizeForEco(r.PostFormValue("eco"), r.PostFormValue("name")), r.PostFormValue("version")
+	eco, name, version := r.PostFormValue("eco"), policy.NormalizeName(r.PostFormValue("eco"), r.PostFormValue("name")), r.PostFormValue("version")
 	if !validName(eco, name) {
 		s.message(w, r, http.StatusBadRequest, "That exception wasn't renewed", "The package name isn't valid.")
 		return
@@ -576,7 +578,7 @@ func (s *Server) uiExceptions(w http.ResponseWriter, r *http.Request) {
 	if moreExceptions {
 		active = active[:maxActiveExceptions]
 	}
-	var allows, blocks, expiring []override
+	var allows, blocks, expiring []policy.Override
 	forever := 0
 	for _, o := range active {
 		if !matchesPackage(q, o.Name) {

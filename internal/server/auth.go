@@ -17,6 +17,8 @@ import (
 	"sync"
 	"time"
 
+	"github.com/justpolidor/pratique/internal/policy"
+
 	"github.com/coreos/go-oidc/v3/oidc"
 	"golang.org/x/oauth2"
 )
@@ -124,7 +126,7 @@ func (s *Server) lookupClientToken(ctx context.Context, tok string) (principal, 
 	}
 	for name, want := range s.cfg.ClientTokens {
 		if tokenEqual(tok, want) {
-			p := principal{Actor: botPrefix + name}
+			p := principal{Actor: policy.BotPrefix + name}
 			if s.cfg.Managed != nil {
 				p.Team = s.cfg.Managed.TokenTeams[name]
 			}
@@ -151,17 +153,13 @@ func (s *Server) lookupClientToken(ctx context.Context, tok string) (principal, 
 		}
 	}
 	if bot {
-		return principal{Actor: botPrefix + name, Email: owner, Publish: publish, Triage: triage, WhoPulled: whoPulled, Team: team}, true, nil
+		return principal{Actor: policy.BotPrefix + name, Email: owner, Publish: publish, Triage: triage, WhoPulled: whoPulled, Team: team}, true, nil
 	}
 	if team, err = s.personalTeam(ctx, owner, team); err != nil {
 		return principal{}, false, err
 	}
 	return principal{Actor: owner + " (" + name + ")", Email: owner, Publish: publish, Team: team}, true, nil
 }
-
-// botPrefix marks a token for a CI system or service, so the record names the system, not whoever
-// happened to create its token.
-const botPrefix = "bot:"
 
 func boolInt(b bool) int {
 	if b {

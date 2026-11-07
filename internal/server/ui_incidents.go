@@ -5,6 +5,8 @@ import (
 	"net/http"
 	"strconv"
 	"time"
+
+	"github.com/justpolidor/pratique/internal/policy"
 )
 
 type incident struct {
@@ -41,11 +43,11 @@ func incidentTitle(kind string) string {
 		return "A project or build uses a package reported as malware"
 	case "build-mismatch":
 		return "A stored file isn't the one its build made"
-	case manifestMismatch:
+	case policy.ManifestMismatch:
 		return "A file doesn't match what the registry lists"
-	case provenanceInvalid:
+	case policy.ProvenanceInvalid:
 		return "A release's build provenance doesn't verify"
-	case provenanceRepo:
+	case policy.ProvenanceRepo:
 		return "A release was built from an unexpected repository"
 	}
 	return kind

@@ -12,6 +12,8 @@ import (
 	"net/url"
 	"strings"
 	"time"
+
+	"github.com/justpolidor/pratique/internal/policy"
 )
 
 const (
@@ -43,7 +45,7 @@ func (s *Server) syncFeedEcosystem(ctx context.Context, eco string) error {
 	if err != nil && !firstRun {
 		return err
 	}
-	base := s.cfg.OSVFeedURL + "/" + url.PathEscape(osvEcosystem(eco))
+	base := s.cfg.OSVFeedURL + "/" + url.PathEscape(policy.OSVEcosystem(eco))
 	body, err := s.feedGet(ctx, base+"/modified_id.csv")
 	if err != nil {
 		return err
@@ -129,16 +131,16 @@ func (s *Server) handleFeedRecord(ctx context.Context, eco, base, id string) err
 		return err
 	}
 	defer body.Close()
-	var v osvVuln
+	var v policy.OSVRecord
 	if err := json.NewDecoder(io.LimitReader(body, maxFeedRecord)).Decode(&v); err != nil {
 		return fmt.Errorf("decoding %s: %w", id, err)
 	}
-	ecosystem := osvEcosystem(eco)
+	ecosystem := policy.OSVEcosystem(eco)
 	for _, a := range v.Affected {
 		if a.Package.Ecosystem != ecosystem {
 			continue
 		}
-		name := normalizeForEco(eco, a.Package.Name)
+		name := policy.NormalizeName(eco, a.Package.Name)
 		seen, err := s.packageSeen(ctx, eco, name)
 		if err != nil {
 			return err

@@ -10,6 +10,8 @@ import (
 	"testing"
 	"time"
 
+	"github.com/justpolidor/pratique/internal/policy"
+
 	"github.com/modelcontextprotocol/go-sdk/mcp"
 )
 
@@ -442,7 +444,7 @@ func TestAIHoldsCantOverridePeople(t *testing.T) {
 
 	// Only a real AI hold can be extended, whatever a person's reason happens to say.
 	w.addNPM("third", "2.0.0", map[string]string{"1.0.0": oldTime, "2.0.0": newTime})
-	w.form(admin, "/overrides", url.Values{"eco": {"npm"}, "name": {"third"}, "version": {"2.0.0"}, "action": {"allow"}, "reason": {aiHoldPrefix + "reviewed, it was wrong"}, "expires_days": {"1"}})
+	w.form(admin, "/overrides", url.Values{"eco": {"npm"}, "name": {"third"}, "version": {"2.0.0"}, "action": {"allow"}, "reason": {policy.AIHoldPrefix + "reviewed, it was wrong"}, "expires_days": {"1"}})
 	var before, after int64
 	w.s.db.QueryRow(`SELECT expires_at FROM overrides WHERE name='third'`).Scan(&before)
 	if text, isErr := toolText(t, s, "extend_hold", with(rel("third", "2.0.0"), "reason", "extend", "days", 14)); !isErr {

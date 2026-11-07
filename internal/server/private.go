@@ -18,6 +18,8 @@ import (
 	"strings"
 	"time"
 
+	"github.com/justpolidor/pratique/internal/policy"
+
 	"golang.org/x/mod/semver"
 )
 
@@ -291,12 +293,12 @@ func (s *Server) privateFile(w http.ResponseWriter, r *http.Request, eco, name, 
 // pypiFileName reads the normalized project name from a distribution's filename.
 func pypiFileName(file string) string {
 	if strings.HasSuffix(file, ".whl") {
-		return normalizePyPI(strings.SplitN(file, "-", 2)[0])
+		return policy.NormalizePyPI(strings.SplitN(file, "-", 2)[0])
 	}
 	for _, ext := range []string{".tar.gz", ".zip"} {
 		if base, ok := strings.CutSuffix(file, ext); ok {
 			if i := strings.LastIndex(base, "-"); i > 0 {
-				return normalizePyPI(base[:i])
+				return policy.NormalizePyPI(base[:i])
 			}
 		}
 	}
@@ -324,7 +326,7 @@ func (s *Server) pypiUpload(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "pratique: invalid package name", http.StatusBadRequest)
 		return
 	}
-	name := normalizePyPI(rawName)
+	name := policy.NormalizePyPI(rawName)
 	if !s.publishAllowed(w, r, name) {
 		return
 	}

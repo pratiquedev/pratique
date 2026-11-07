@@ -182,8 +182,9 @@ These environment variables override the same setting in `pratique.yaml`.
 
 ```text
 cmd/pratique/        the command, a thin entry point
-internal/server/     the proxy, policy, web UI and API, one file per area (npm.go, policy.go, ui_*.go)
+internal/server/     the proxy, web UI and API, one file per area (npm.go, composer.go, ui_*.go)
   ui/                HTML templates and assets, embedded in the binary
+internal/policy/     the decision: held, refused or cleared, and why. No network or database
 internal/database/   SQLite and Postgres behind one interface, and the migrations
 internal/blobstore/  package files on local disk or in S3
 internal/archive/    reading package archives without running or unpacking them

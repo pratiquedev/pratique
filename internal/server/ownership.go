@@ -8,6 +8,8 @@ import (
 	"net/http"
 	"strconv"
 	"strings"
+
+	"github.com/justpolidor/pratique/internal/policy"
 )
 
 // A project or build name has one owner, so a token can't rewrite what another team reported. That matters
@@ -22,7 +24,7 @@ const (
 // ownerIdentity is the person or bot behind a client, so all of someone's tokens count as them. A personal
 // token's actor also names the token, as in "alice@example.com (laptop)".
 func ownerIdentity(p principal) string {
-	if p.Email == "" || strings.HasPrefix(p.Actor, botPrefix) {
+	if p.Email == "" || strings.HasPrefix(p.Actor, policy.BotPrefix) {
 		return p.Actor
 	}
 	return p.Email

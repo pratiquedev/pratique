@@ -7,7 +7,8 @@ import (
 	"net/url"
 	"strings"
 	"testing"
-	"time"
+
+	"github.com/justpolidor/pratique/internal/policy"
 )
 
 func TestFastTrackIsOffUntilTurnedOn(t *testing.T) {
@@ -15,7 +16,7 @@ func TestFastTrackIsOffUntilTurnedOn(t *testing.T) {
 	if w.offered("fixme", "1.0.1") {
 		t.Fatal("a fix must wait out quarantine unless this is turned on")
 	}
-	w.setRule(fastTrackRule, modeFastTrack, "high")
+	w.setRule(policy.FastTrackRule, policy.ModeFastTrack, "high")
 	if !w.offered("fixme", "1.0.1") {
 		t.Fatal("a named fix should skip quarantine once it's on")
 	}
@@ -31,7 +32,7 @@ func TestFastTrackIsOffUntilTurnedOn(t *testing.T) {
 func TestFastTrackOnlyAppliesWhenItShould(t *testing.T) {
 	t.Run("you don't use an affected version", func(t *testing.T) {
 		w := fixWorld(t, "unused", false)
-		w.setRule(fastTrackRule, modeFastTrack, "high")
+		w.setRule(policy.FastTrackRule, policy.ModeFastTrack, "high")
 		if w.offered("unused", "1.0.1") {
 			t.Fatal("nothing makes this urgent for you")
 		}
@@ -41,7 +42,7 @@ func TestFastTrackOnlyAppliesWhenItShould(t *testing.T) {
 		if _, err := w.s.db.Exec(`INSERT INTO artifacts (eco, name, version, file, sha256, declared, size, first_seen, sha1) VALUES ('npm','merelystored','1.0.0','merelystored-1.0.0.tgz','abc','x',1,1,'')`); err != nil {
 			t.Fatal(err)
 		}
-		w.setRule(fastTrackRule, modeFastTrack, "high")
+		w.setRule(policy.FastTrackRule, policy.ModeFastTrack, "high")
 		if w.offered("merelystored", "1.0.1") {
 			t.Fatal("a file stored only to compare it isn't in use")
 		}
@@ -49,14 +50,14 @@ func TestFastTrackOnlyAppliesWhenItShould(t *testing.T) {
 	t.Run("a project's lockfile counts", func(t *testing.T) {
 		w := fixWorld(t, "lockedin", false)
 		w.report("", "acme/api", projectPackage{"npm", "lockedin", "1.0.0"})
-		w.setRule(fastTrackRule, modeFastTrack, "high")
+		w.setRule(policy.FastTrackRule, policy.ModeFastTrack, "high")
 		if !w.offered("lockedin", "1.0.1") {
 			t.Fatal("a lockfile using an affected version makes the fix urgent")
 		}
 	})
 	t.Run("the report is below the severity", func(t *testing.T) {
 		w := fixWorld(t, "minor", true)
-		w.setRule(fastTrackRule, modeFastTrack, "critical")
+		w.setRule(policy.FastTrackRule, policy.ModeFastTrack, "critical")
 		if w.offered("minor", "1.0.1") {
 			t.Fatal("below the chosen severity")
 		}
@@ -66,7 +67,7 @@ func TestFastTrackOnlyAppliesWhenItShould(t *testing.T) {
 		w.addNPMSpec("later", []npmSpec{{Version: "1.0.0", Time: days(60), Publisher: "a"}, {Version: "1.0.1", Time: days(30), Publisher: "a"}, {Version: "1.0.2", Time: days(1), Publisher: "a"}})
 		w.osv["later"] = strings.ReplaceAll(vulnFixedIn101, "%s", "later")
 		w.get("/npm/later/-/later-1.0.0.tgz")
-		w.setRule(fastTrackRule, modeFastTrack, "high")
+		w.setRule(policy.FastTrackRule, policy.ModeFastTrack, "high")
 		if w.offered("later", "1.0.2") {
 			t.Fatal("only the version the report names")
 		}
@@ -76,20 +77,20 @@ func TestFastTrackOnlyAppliesWhenItShould(t *testing.T) {
 		w.addNPMSpec("seized", []npmSpec{{Version: "1.0.0", Time: days(60), Publisher: "a"}, {Version: "1.0.1", Time: days(1), Publisher: "stranger"}})
 		w.osv["seized"] = strings.ReplaceAll(vulnFixedIn101, "%s", "seized")
 		w.get("/npm/seized/-/seized-1.0.0.tgz")
-		w.setRule(fastTrackRule, modeFastTrack, "high")
+		w.setRule(policy.FastTrackRule, policy.ModeFastTrack, "high")
 		if w.offered("seized", "1.0.1") {
 			t.Fatal("a new publisher mustn't jump the queue")
 		}
 	})
 	t.Run("a person's block and a malware report still win", func(t *testing.T) {
 		w := fixWorld(t, "stopped", true)
-		w.setRule(fastTrackRule, modeFastTrack, "high")
+		w.setRule(policy.FastTrackRule, policy.ModeFastTrack, "high")
 		w.form(w.adminBrowser(), "/overrides", url.Values{"eco": {"npm"}, "name": {"stopped"}, "version": {"1.0.1"}, "action": {"block"}, "reason": {"no"}})
 		if w.offered("stopped", "1.0.1") {
 			t.Fatal("a person's block wins")
 		}
 		w = fixWorld(t, "poisoned", true)
-		w.setRule(fastTrackRule, modeFastTrack, "high")
+		w.setRule(policy.FastTrackRule, policy.ModeFastTrack, "high")
 		w.osv["poisoned"] = `{"vulns":[{"id":"MAL-1","summary":"bad","affected":[{"package":{"name":"poisoned","ecosystem":"npm"},"versions":["1.0.1"]}]},` + strings.TrimPrefix(strings.ReplaceAll(vulnFixedIn101, "%s", "poisoned"), `{"vulns":[`)
 		if _, err := w.s.intel(t.Context(), "npm", "poisoned", true); err != nil {
 			t.Fatal(err)
@@ -104,11 +105,11 @@ func TestRuleModesAndNumbersAreChecked(t *testing.T) {
 	w := newWorld(t)
 	admin := w.adminBrowser()
 	for _, bad := range []url.Values{
-		{"code": {fastTrackRule}, "mode": {modeBlock}, "param": {"high"}},
-		{"code": {"cve"}, "mode": {modeFastTrack}, "param": {"high"}},
-		{"code": {"dormant-release"}, "mode": {modeWarn}, "param": {"0"}},
-		{"code": {"dormant-release"}, "mode": {modeWarn}, "param": {"soon"}},
-		{"code": {"unmaintained"}, "mode": {modeWarn}, "param": {"121"}},
+		{"code": {policy.FastTrackRule}, "mode": {policy.ModeBlock}, "param": {"high"}},
+		{"code": {"cve"}, "mode": {policy.ModeFastTrack}, "param": {"high"}},
+		{"code": {"dormant-release"}, "mode": {policy.ModeWarn}, "param": {"0"}},
+		{"code": {"dormant-release"}, "mode": {policy.ModeWarn}, "param": {"soon"}},
+		{"code": {"unmaintained"}, "mode": {policy.ModeWarn}, "param": {"121"}},
 	} {
 		if code, _, _ := w.form(admin, "/settings/rules", bad); code != http.StatusBadRequest {
 			t.Errorf("%v: %d", bad, code)
@@ -127,7 +128,7 @@ func TestRuleModesAndNumbersAreChecked(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if m.Rules["dormant-release"].Param != "6" || m.Rules[fastTrackRule].Mode != modeFastTrack || m.Rules[fastTrackRule].Param != "critical" {
+	if m.Rules["dormant-release"].Param != "6" || m.Rules[policy.FastTrackRule].Mode != policy.ModeFastTrack || m.Rules[policy.FastTrackRule].Param != "critical" {
 		t.Fatalf("%+v", m.Rules)
 	}
 }
@@ -141,26 +142,17 @@ func TestDormantRelease(t *testing.T) {
 	if got := signalCodes(w.verdictFor("npm", "sleepy", "1.0.1")); strings.Contains(got, "dormant-release") {
 		t.Fatalf("an old gap isn't news: %q", got)
 	}
-	w.setRule("dormant-release", modeWarn, "36")
+	w.setRule("dormant-release", policy.ModeWarn, "36")
 	if got := signalCodes(w.verdictFor("npm", "sleepy", "2.0.0")); strings.Contains(got, "dormant-release") {
 		t.Fatalf("26 months is under the setting: %q", got)
 	}
-	w.setRule("dormant-release", modeBlock, "12")
+	w.setRule("dormant-release", policy.ModeBlock, "12")
 	if v := w.verdictFor("npm", "sleepy", "2.0.0"); v.OK || v.Rule != "dormant-release" {
 		t.Fatalf("block mode: %+v", v)
 	}
 	w.addNPMSpec("steady", []npmSpec{{Version: "1.0.0", Time: days(60), Publisher: "a"}, {Version: "1.0.1", Time: days(30), Publisher: "a"}})
 	if got := signalCodes(w.verdictFor("npm", "steady", "1.0.1")); strings.Contains(got, "dormant-release") {
 		t.Fatalf("a normal cadence: %q", got)
-	}
-}
-
-func TestRecentGapIgnoresOldHistory(t *testing.T) {
-	if got := recentGap(clock.Add(-800*24*time.Hour), clock.Add(-400*24*time.Hour), clock); got != 0 {
-		t.Fatalf("outside the window: %v", got)
-	}
-	if got := recentGap(time.Time{}, clock, clock); got != 0 {
-		t.Fatalf("no previous release: %v", got)
 	}
 }
 
@@ -197,7 +189,7 @@ func TestDeprecatedAcrossRegistries(t *testing.T) {
 	if facts["1.0.1"].Deprecated != "" {
 		t.Fatal("a release is only yanked when all its files are")
 	}
-	if long := clampText(strings.Repeat("é", 500)); len(long) > maxDeprecationText+3 {
+	if long := policy.ClampText(strings.Repeat("é", 500)); len(long) > policy.MaxDeprecationText+3 {
 		t.Fatalf("not limited: %d", len(long))
 	}
 }
@@ -208,11 +200,11 @@ func TestUnmaintainedStartsOff(t *testing.T) {
 	if got := signalCodes(w.verdictFor("npm", "finished", "1.0.0")); strings.Contains(got, "unmaintained") {
 		t.Fatalf("off by default, because many finished libraries look like this: %q", got)
 	}
-	w.setRule("unmaintained", modeWarn, "2")
+	w.setRule("unmaintained", policy.ModeWarn, "2")
 	if got := signalCodes(w.verdictFor("npm", "finished", "1.0.0")); !strings.Contains(got, "unmaintained") {
 		t.Fatalf("on: %q", got)
 	}
-	w.setRule("unmaintained", modeWarn, "5")
+	w.setRule("unmaintained", policy.ModeWarn, "5")
 	if got := signalCodes(w.verdictFor("npm", "finished", "1.0.0")); strings.Contains(got, "unmaintained") {
 		t.Fatalf("3 years is under 5: %q", got)
 	}
@@ -238,8 +230,8 @@ func TestRepeatedWarningsAreGrouped(t *testing.T) {
 	}
 
 	rels := []release{
-		{Verdict: verdict{Signals: []riskSignal{{Code: "a", Detail: "same"}, {Code: "b", Detail: "only here"}}}},
-		{Verdict: verdict{Signals: []riskSignal{{Code: "a", Detail: "same"}, {Code: "b", Detail: "differs"}}}},
+		{Verdict: policy.Verdict{Signals: []policy.Signal{{Code: "a", Detail: "same"}, {Code: "b", Detail: "only here"}}}},
+		{Verdict: policy.Verdict{Signals: []policy.Signal{{Code: "a", Detail: "same"}, {Code: "b", Detail: "differs"}}}},
 	}
 	got := groupRepeatedSignals(rels)
 	if len(got) != 1 || got[0].Code != "a" || got[0].Versions != 2 {
@@ -341,7 +333,7 @@ func TestRuleModes(t *testing.T) {
 	}
 
 	// Block steers resolvers to a clean version and stops direct downloads.
-	w.setRule("install-script", modeBlock, "")
+	w.setRule("install-script", policy.ModeBlock, "")
 	if got := latest(); got != "1.0.0" {
 		t.Fatalf("block: %v", got)
 	}
@@ -362,8 +354,8 @@ func TestRuleModes(t *testing.T) {
 	}
 
 	// Off removes the signal entirely.
-	w.setRule("install-script", modeOff, "")
-	w.setRule("install-script-added", modeOff, "")
+	w.setRule("install-script", policy.ModeOff, "")
+	w.setRule("install-script-added", policy.ModeOff, "")
 	before := w.events("flagged")
 	if code, _ := w.get("/npm/demopkg/-/demopkg-1.1.0.tgz"); code != 200 {
 		t.Fatalf("off: %d", code)
@@ -403,43 +395,19 @@ func TestCVERule(t *testing.T) {
 	if code, _ := w.get("/npm/vulnpkg/-/vulnpkg-1.0.0.tgz"); code != 200 {
 		t.Fatalf("warn: %d", code)
 	}
-	w.setRule("cve", modeBlock, "high")
+	w.setRule("cve", policy.ModeBlock, "high")
 	if code, body := w.get("/npm/vulnpkg/-/vulnpkg-1.0.0.tgz"); code != 403 || !strings.Contains(body, "GHSA-high") {
 		t.Fatalf("high severity: %d %s", code, body)
 	}
 	if code, _ := w.get("/npm/vulnpkg/-/vulnpkg-1.0.1.tgz"); code != 200 {
 		t.Fatalf("a low severity CVE is below the high threshold: %d", code)
 	}
-	w.setRule("cve", modeBlock, "low")
+	w.setRule("cve", policy.ModeBlock, "low")
 	if code, _ := w.get("/npm/vulnpkg/-/vulnpkg-1.0.1.tgz"); code != 403 {
 		t.Fatalf("low threshold: %d", code)
 	}
 	if code, _ := w.get("/npm/vulnpkg/-/vulnpkg-1.0.2.tgz"); code != 200 {
 		t.Fatalf("the fixed version must stay available: %d", code)
-	}
-}
-
-func TestLicenseDenied(t *testing.T) {
-	cases := []struct {
-		license, deny string
-		want          bool
-	}{
-		{"GPL-3.0", "gpl-3.0", true},
-		{"GPL-3.0-only", "GPL-3.0", true},
-		{"AGPL-3.0", "GPL-3.0", false}, // a different license with a similar name
-		{"MIT", "GPL-3.0", false},
-		{"MIT OR GPL-3.0", "GPL-3.0", false}, // the user can choose MIT
-		{"GPL-3.0 OR AGPL-3.0", "GPL-3.0,AGPL-3.0", true},
-		{"MIT AND GPL-3.0", "GPL-3.0", true}, // both apply
-		{"(MIT AND GPL-3.0)", "GPL-3.0", true},
-		{"", "unknown", true},
-		{"", "GPL-3.0", false},
-		{"MIT", "", false},
-	}
-	for _, c := range cases {
-		if got := licenseDenied(c.license, c.deny); got != c.want {
-			t.Errorf("licenseDenied(%q, %q) = %v", c.license, c.deny, got)
-		}
 	}
 }
 
@@ -453,7 +421,7 @@ func TestLicenseRuleAcrossEcosystems(t *testing.T) {
 	w.docs["/simple/gplpy/"] = fmt.Sprintf(`{"name":"gplpy","versions":["1.0.0"],"files":[{"filename":"gplpy-1.0.0-py3-none-any.whl","url":%q,"hashes":{"sha256":%q},"upload-time":%q}]}`, w.up.URL+"/f/gplpy-1.0.0-py3-none-any.whl", hexsum(wheel), oldTime)
 	w.docs["/pypi/gplpy/json"] = `{"info":{"license_expression":"GPL-3.0-or-later"}}`
 
-	w.setRule("license", modeBlock, "GPL-3.0")
+	w.setRule("license", policy.ModeBlock, "GPL-3.0")
 	if code, _ := w.get("/npm/gplpkg"); code != 403 {
 		t.Fatalf("npm: %d", code)
 	}
@@ -484,7 +452,7 @@ func TestTyposquat(t *testing.T) {
 		{"composer", "monolog/monologg", "monolog/monolog"},
 	}
 	for _, c := range cases {
-		if got := typosquatTarget(c.eco, c.name); got != c.want {
+		if got := policy.TyposquatTarget(c.eco, c.name); got != c.want {
 			t.Errorf("typosquatTarget(%s, %s) = %q, want %q", c.eco, c.name, got, c.want)
 		}
 	}
@@ -492,13 +460,13 @@ func TestTyposquat(t *testing.T) {
 		a, b string
 		want bool
 	}{{"abc", "abc", true}, {"abc", "acb", true}, {"abc", "abd", true}, {"abc", "abcd", true}, {"abc", "ab", true}, {"abc", "xyz", false}, {"abcd", "badc", false}, {"abc", "abcde", false}, {"", "a", true}} {
-		if got := withinOneEdit(c.a, c.b); got != c.want {
+		if got := policy.WithinOneEdit(c.a, c.b); got != c.want {
 			t.Errorf("withinOneEdit(%q, %q) = %v", c.a, c.b, got)
 		}
 	}
 	w := newWorld(t)
 	w.addNPMSpec("lodahs", []npmSpec{{Version: "1.0.0", Time: days(30), Publisher: "x", License: "MIT"}})
-	w.setRule("typosquat", modeBlock, "")
+	w.setRule("typosquat", policy.ModeBlock, "")
 	if code, body := w.get("/npm/lodahs"); code != 403 || !strings.Contains(body, "lodash") {
 		t.Fatalf("blocked typosquat: %d %s", code, body)
 	}
@@ -525,13 +493,13 @@ func TestTrustedPublishingIsNotANewPublisher(t *testing.T) {
 func TestEstablishedPackagesAreNotTyposquats(t *testing.T) {
 	w := newWorld(t)
 	old := map[string]string{}
-	for i := range establishedReleases {
+	for i := range policy.EstablishedReleases {
 		old[fmt.Sprintf("1.0.%d", i)] = days(800 - i)
 	}
 	w.addNPM("lodahs", "1.0.4", old)                                                                                                              // an old, busy package one edit from lodash
 	w.addNPM("lodashh", "1.0.0", map[string]string{"1.0.0": days(800)})                                                                           // old, but with no history
 	w.addNPM("expres", "1.0.4", map[string]string{"1.0.0": days(30), "1.0.1": days(29), "1.0.2": days(28), "1.0.3": days(27), "1.0.4": days(26)}) // new
-	w.setRule("typosquat", modeBlock, "")
+	w.setRule("typosquat", policy.ModeBlock, "")
 	if code, _ := w.get("/npm/lodahs"); code != 200 {
 		t.Fatalf("established package: %d", code)
 	}

@@ -12,6 +12,8 @@ import (
 	"testing"
 	"time"
 
+	"github.com/justpolidor/pratique/internal/policy"
+
 	"github.com/justpolidor/pratique/internal/lockfile"
 )
 
@@ -202,7 +204,7 @@ func TestRemoteDependencies(t *testing.T) {
 		"git+https://github.com/a/b.git": true, "git://github.com/a/b": true, "git+ssh://git@github.com/a/b": true,
 		"github:a/b": true, "a/b": true, "a/b#main": true, "file:../x": true, "gitlab:a/b": true,
 	} {
-		if got := remoteDependency(spec); got != want {
+		if got := policy.RemoteDependency(spec); got != want {
 			t.Errorf("remoteDependency(%q) = %v", spec, got)
 		}
 	}

@@ -9,6 +9,8 @@ import (
 	"os"
 	"strconv"
 	"time"
+
+	"github.com/justpolidor/pratique/internal/policy"
 )
 
 // A compliance report answers what an auditor asks: what the policy is, what it did over a period, who
@@ -166,7 +168,7 @@ func (s *Server) buildReport(ctx context.Context, days int) (*complianceReport, 
 	if err != nil {
 		return nil, err
 	}
-	for _, d := range ruleDefs {
+	for _, d := range policy.RuleDefs {
 		r := rules[d.Code]
 		setting := r.Param
 		if setting != "" && d.ParamUnit != "" {

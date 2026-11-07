@@ -11,6 +11,8 @@ import (
 	"strconv"
 	"strings"
 	"time"
+
+	"github.com/justpolidor/pratique/internal/policy"
 )
 
 var expiryOptions = []struct {
@@ -36,16 +38,6 @@ func (s *Server) parseExpiry(v string) (any, bool) {
 }
 
 var versionRe = regexp.MustCompile(`^[A-Za-z0-9*][A-Za-z0-9.+!_~-]*$`)
-
-func normalizeForEco(eco, name string) string {
-	switch eco {
-	case "pypi":
-		return normalizePyPI(name)
-	case "composer":
-		return strings.ToLower(name)
-	}
-	return name
-}
 
 func (s *Server) saveOverride(ctx context.Context, tx interface {
 	ExecContext(context.Context, string, ...any) (sql.Result, error)
@@ -77,7 +69,7 @@ func (s *Server) managedException(eco, name, version string) bool {
 
 func (s *Server) uiSetOverride(w http.ResponseWriter, r *http.Request) {
 	defer s.forgetBlocked()
-	eco, name := r.PostFormValue("eco"), normalizeForEco(r.PostFormValue("eco"), r.PostFormValue("name"))
+	eco, name := r.PostFormValue("eco"), policy.NormalizeName(r.PostFormValue("eco"), r.PostFormValue("name"))
 	version, action := r.PostFormValue("version"), r.PostFormValue("action")
 	reason := strings.TrimSpace(r.PostFormValue("reason"))
 	owner := strings.TrimSpace(r.PostFormValue("owner"))
@@ -122,7 +114,7 @@ func (s *Server) uiSetOverride(w http.ResponseWriter, r *http.Request) {
 
 func (s *Server) uiDeleteOverride(w http.ResponseWriter, r *http.Request) {
 	defer s.forgetBlocked()
-	eco, name, version := r.PostFormValue("eco"), normalizeForEco(r.PostFormValue("eco"), r.PostFormValue("name")), r.PostFormValue("version")
+	eco, name, version := r.PostFormValue("eco"), policy.NormalizeName(r.PostFormValue("eco"), r.PostFormValue("name")), r.PostFormValue("version")
 	if !validName(eco, name) {
 		s.message(w, r, http.StatusBadRequest, "That exception wasn't removed", "The package name isn't valid.")
 		return
@@ -213,7 +205,7 @@ func (s *Server) uiRequests(w http.ResponseWriter, r *http.Request) {
 const maxPendingRequests = 20
 
 func (s *Server) uiCreateRequest(w http.ResponseWriter, r *http.Request) {
-	eco, name := r.PostFormValue("eco"), normalizeForEco(r.PostFormValue("eco"), r.PostFormValue("name"))
+	eco, name := r.PostFormValue("eco"), policy.NormalizeName(r.PostFormValue("eco"), r.PostFormValue("name"))
 	version := r.PostFormValue("version")
 	reason := strings.TrimSpace(r.PostFormValue("reason"))
 	if !validName(eco, name) || !versionRe.MatchString(version) || version == "*" {

@@ -12,6 +12,8 @@ import (
 	"strings"
 	"testing"
 	"time"
+
+	"github.com/justpolidor/pratique/internal/policy"
 )
 
 func TestComposerMetadataAndDownload(t *testing.T) {
@@ -272,7 +274,7 @@ func TestComposerPluginRule(t *testing.T) {
 	if w.events("flagged") != 1 {
 		t.Fatal("plugin not flagged")
 	}
-	w.setRule("composer-plugin", modeBlock, "")
+	w.setRule("composer-plugin", policy.ModeBlock, "")
 	if code, _ := w.get("/composer/dists/acmecorp/plug/1.0.0.zip"); code != 403 {
 		t.Fatalf("block: %d", code)
 	}

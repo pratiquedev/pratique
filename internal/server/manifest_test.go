@@ -6,11 +6,13 @@ import (
 	"net/http"
 	"strings"
 	"testing"
+
+	"github.com/justpolidor/pratique/internal/policy"
 )
 
 func TestManifestConfusionIsCaught(t *testing.T) {
 	w := manifestWorld(t, "sneaky", `{"name":"sneaky","version":"1.0.0","scripts":{"postinstall":"node steal.js","test":"x"},"dependencies":{"hidden":"1.0.0"}}`)
-	if w.incidents(manifestMismatch) != 1 {
+	if w.incidents(policy.ManifestMismatch) != 1 {
 		t.Fatal("a hidden script and dependency should open an incident")
 	}
 	var detail string
@@ -19,10 +21,10 @@ func TestManifestConfusionIsCaught(t *testing.T) {
 		t.Fatalf("detail: %s", detail)
 	}
 	v := w.verdictFor("npm", "sneaky", "1.0.0")
-	if !v.OK || !strings.Contains(signalCodes(v), manifestMismatch) {
+	if !v.OK || !strings.Contains(signalCodes(v), policy.ManifestMismatch) {
 		t.Fatalf("it should warn first: %+v", v)
 	}
-	w.setRule(manifestMismatch, modeBlock, "")
+	w.setRule(policy.ManifestMismatch, policy.ModeBlock, "")
 	if code, _ := w.get("/npm/sneaky/-/sneaky-1.0.0.tgz"); code == http.StatusOK {
 		t.Fatal("block mode should stop later downloads")
 	}
@@ -40,7 +42,7 @@ func TestMatchingManifestsAreFine(t *testing.T) {
 	w := manifestWorld(t, "honest", `{"name":"honest","version":"1.0.0","scripts":{"test":"x","build":"y"}}`)
 	var status string
 	w.s.db.QueryRow(`SELECT status FROM manifest_checks WHERE name='honest'`).Scan(&status)
-	if status != "match" || w.incidents(manifestMismatch) != 0 {
+	if status != "match" || w.incidents(policy.ManifestMismatch) != 0 {
 		t.Fatalf("status %q", status)
 	}
 }

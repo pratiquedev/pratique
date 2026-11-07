@@ -10,6 +10,8 @@ import (
 	"strings"
 	"time"
 
+	"github.com/justpolidor/pratique/internal/policy"
+
 	"github.com/justpolidor/pratique/internal/blobstore"
 	"github.com/justpolidor/pratique/internal/database"
 )
@@ -108,22 +110,22 @@ func (s *Server) uiSettings(w http.ResponseWriter, r *http.Request) {
 		s.serverError(w, r, err)
 		return
 	}
-	var quarantineRules []rule
+	var quarantineRules []policy.Rule
 	type ruleGroup struct {
 		Name  string
-		Rules []rule
+		Rules []policy.Rule
 	}
 	var ruleGroups []ruleGroup
-	for _, g := range ruleGroupOrder {
+	for _, g := range policy.RuleGroupOrder {
 		group := ruleGroup{Name: g}
-		for _, d := range ruleDefs {
+		for _, d := range policy.RuleDefs {
 			if !d.Quarantine && d.Group == g {
 				group.Rules = append(group.Rules, rules[d.Code])
 			}
 		}
 		ruleGroups = append(ruleGroups, group)
 	}
-	for _, d := range ruleDefs {
+	for _, d := range policy.RuleDefs {
 		if d.Quarantine {
 			quarantineRules = append(quarantineRules, rules[d.Code])
 		}
@@ -212,7 +214,7 @@ func quarantineBack(r *http.Request, eco, name string) string {
 func (s *Server) uiSetQuarantine(w http.ResponseWriter, r *http.Request) {
 	defer s.forgetBlocked()
 	eco := r.PostFormValue("eco")
-	name := normalizeForEco(eco, strings.TrimSpace(r.PostFormValue("name")))
+	name := policy.NormalizeName(eco, strings.TrimSpace(r.PostFormValue("name")))
 	if s.managedQuarantine(eco, name) {
 		s.managedConflict(w, r)
 		return
@@ -251,7 +253,7 @@ func (s *Server) uiSetQuarantine(w http.ResponseWriter, r *http.Request) {
 
 func (s *Server) uiDeleteQuarantine(w http.ResponseWriter, r *http.Request) {
 	defer s.forgetBlocked()
-	eco, name := r.PostFormValue("eco"), normalizeForEco(r.PostFormValue("eco"), r.PostFormValue("name"))
+	eco, name := r.PostFormValue("eco"), policy.NormalizeName(r.PostFormValue("eco"), r.PostFormValue("name"))
 	if ecoLabel(eco) == "" {
 		s.message(w, r, http.StatusBadRequest, "That rule wasn't removed", "The registry isn't valid.")
 		return

@@ -9,6 +9,8 @@ import (
 	"strings"
 	"testing"
 	"time"
+
+	"github.com/justpolidor/pratique/internal/policy"
 )
 
 func TestConfigFromEnv(t *testing.T) {
@@ -119,7 +121,7 @@ func TestExampleConfigIsValid(t *testing.T) {
 	if c.Quarantine != 7*24*time.Hour || m.Quarantine["pypi\x00"] != 3*24*time.Hour || m.Quarantine["npm\x00typescript"] != 24*time.Hour {
 		t.Fatalf("quarantine: %v %v", c.Quarantine, m.Quarantine)
 	}
-	if m.Rules["typosquat"].Mode != modeBlock || m.Rules["cve"].Param != "critical" || m.Rules["license"].Param != "AGPL-3.0,unknown" {
+	if m.Rules["typosquat"].Mode != policy.ModeBlock || m.Rules["cve"].Param != "critical" || m.Rules["license"].Param != "AGPL-3.0,unknown" {
 		t.Fatalf("rules: %+v", m.Rules)
 	}
 	if len(m.Exceptions) != 3 || len(m.Feeds) != 2 || c.AllowAnonymous {
@@ -201,7 +203,7 @@ func TestSubstitutionCantChangeStructure(t *testing.T) {
 		t.Fatal(err)
 	}
 	applyConfigToEnv(f)
-	if m.Rules["typosquat"].Mode != modeBlock {
+	if m.Rules["typosquat"].Mode != policy.ModeBlock {
 		t.Fatal("a variable's value changed the policy")
 	}
 }

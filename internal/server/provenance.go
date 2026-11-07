@@ -19,6 +19,8 @@ import (
 	"sync"
 	"time"
 
+	"github.com/justpolidor/pratique/internal/policy"
+
 	protobundle "github.com/sigstore/protobuf-specs/gen/pb-go/bundle/v1"
 	"github.com/sigstore/sigstore-go/pkg/bundle"
 	"github.com/sigstore/sigstore-go/pkg/root"
@@ -33,8 +35,6 @@ import (
 // for a release still in quarantine.
 
 const (
-	provenanceInvalid = "provenance-invalid"
-	provenanceRepo    = "provenance-repo"
 	provenanceEvery   = time.Minute
 	provenanceBatch   = 20
 	provenanceBudget  = 30 * time.Second
@@ -49,26 +49,6 @@ var repoPinRe = regexp.MustCompile(`^https://[A-Za-z0-9.-]+(/[A-Za-z0-9._~-]+)+$
 type buildIdentity struct {
 	Repo, Workflow, Commit string
 }
-
-type provenanceRow struct {
-	Version, Status        string
-	Repo, Workflow, Commit string
-	Detail                 string
-	Published              time.Time
-	ChangedFrom            string // the repository the release before it was built from, if different
-	PinMismatch            bool
-}
-
-// CommitShort is the part of a commit people recognise.
-func (p provenanceRow) CommitShort() string {
-	if len(p.Commit) > 12 {
-		return p.Commit[:12]
-	}
-	return p.Commit
-}
-
-// RepoName drops the scheme, which is the same for nearly every repository.
-func (p provenanceRow) RepoName() string { return strings.TrimPrefix(p.Repo, "https://") }
 
 // --- Queueing
 
@@ -105,7 +85,7 @@ func (s *Server) runProvenanceChecks(ctx context.Context) error {
 	if err != nil {
 		return err
 	}
-	if rules[provenanceInvalid].Mode == modeOff && rules[provenanceRepo].Mode == modeOff {
+	if rules[policy.ProvenanceInvalid].Mode == policy.ModeOff && rules[policy.ProvenanceRepo].Mode == policy.ModeOff {
 		return nil
 	}
 	rows, err := s.db.QueryContext(ctx, `SELECT eco, name, version, attempts FROM provenance WHERE status='pending' ORDER BY attempts, published DESC LIMIT ?`, provenanceBatch)
@@ -165,7 +145,7 @@ func (s *Server) runProvenanceChecks(ctx context.Context) error {
 			return err
 		}
 		if status == "invalid" {
-			s.openIncident(ctx, provenanceInvalid, it.eco, it.name, it.version, "its build provenance doesn't verify")
+			s.openIncident(ctx, policy.ProvenanceInvalid, it.eco, it.name, it.version, "its build provenance doesn't verify")
 		}
 		if status == "verified" {
 			if err := s.flagRepoChange(ctx, it.eco, it.name, it.version); err != nil {
@@ -182,7 +162,7 @@ func (s *Server) flagRepoChange(ctx context.Context, eco, name, version string) 
 		return err
 	}
 	if r, ok := rows[version]; ok && (r.ChangedFrom != "" || r.PinMismatch) {
-		s.openIncident(ctx, provenanceRepo, eco, name, version, "it was built from a different repository than expected")
+		s.openIncident(ctx, policy.ProvenanceRepo, eco, name, version, "it was built from a different repository than expected")
 	}
 	return nil
 }
@@ -454,7 +434,7 @@ func (s *Server) verifySigstore(raw []byte, algorithm string, digest []byte) (bu
 
 // provenanceFor returns a package's checked releases, and works out where a release's repository
 // differs from the verified release before it, or from a repository someone has required.
-func (s *Server) provenanceFor(ctx context.Context, eco, name string) (map[string]provenanceRow, error) {
+func (s *Server) provenanceFor(ctx context.Context, eco, name string) (map[string]policy.Provenance, error) {
 	var pin string
 	var pinnedAt int64
 	if err := s.db.QueryRowContext(ctx, `SELECT repo, created_at FROM package_repos WHERE eco=? AND name=?`, eco, name).Scan(&pin, &pinnedAt); err != nil && !errors.Is(err, sql.ErrNoRows) {
@@ -465,10 +445,10 @@ func (s *Server) provenanceFor(ctx context.Context, eco, name string) (map[strin
 		return nil, err
 	}
 	defer rows.Close()
-	out := map[string]provenanceRow{}
+	out := map[string]policy.Provenance{}
 	last := ""
 	for rows.Next() {
-		var p provenanceRow
+		var p policy.Provenance
 		var published int64
 		if err := rows.Scan(&p.Version, &p.Status, &p.Repo, &p.Workflow, &p.Commit, &p.Detail, &published); err != nil {
 			return nil, err
@@ -489,32 +469,9 @@ func (s *Server) provenanceFor(ctx context.Context, eco, name string) (map[strin
 	return out, rows.Err()
 }
 
-// provenanceSignals are the warnings a release's provenance raises.
-func provenanceSignals(p provenanceRow, rules map[string]rule) []riskSignal {
-	var out []riskSignal
-	if p.Status == "invalid" && rules[provenanceInvalid].Mode != modeOff {
-		detail := p.Detail
-		if detail == "" {
-			detail = "the signature doesn't verify"
-		}
-		out = append(out, riskSignal{Code: provenanceInvalid, Detail: detail})
-	}
-	if rules[provenanceRepo].Mode != modeOff {
-		switch {
-		case p.PinMismatch && p.Status == "none":
-			out = append(out, riskSignal{Code: provenanceRepo, Detail: "this package must be built from a required repository, and this release has no verifiable build"})
-		case p.PinMismatch:
-			out = append(out, riskSignal{Code: provenanceRepo, Detail: "built from " + p.RepoName() + ", not the required repository"})
-		case p.ChangedFrom != "":
-			out = append(out, riskSignal{Code: provenanceRepo, Detail: "built from " + p.RepoName() + ", and the release before it from " + strings.TrimPrefix(p.ChangedFrom, "https://")})
-		}
-	}
-	return out
-}
-
 // uiPinRepo requires a package's new releases to be built from one repository.
 func (s *Server) uiPinRepo(w http.ResponseWriter, r *http.Request) {
-	eco, name := r.PostFormValue("eco"), normalizeForEco(r.PostFormValue("eco"), r.PostFormValue("name"))
+	eco, name := r.PostFormValue("eco"), policy.NormalizeName(r.PostFormValue("eco"), r.PostFormValue("name"))
 	repo := strings.TrimRight(strings.TrimSpace(r.PostFormValue("repo")), "/")
 	if !validName(eco, name) || (eco != "npm" && eco != "pypi") {
 		s.message(w, r, http.StatusBadRequest, "That wasn't saved", "npm and Python packages can have a required repository.")

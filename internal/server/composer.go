@@ -16,6 +16,8 @@ import (
 	"sort"
 	"strings"
 	"time"
+
+	"github.com/justpolidor/pratique/internal/policy"
 )
 
 var (
@@ -32,7 +34,7 @@ type composerVersion struct {
 	DistURL   string
 	Shasum    string
 	Published time.Time
-	Facts     versionFacts
+	Facts     policy.Facts
 }
 
 func rawString(m map[string]json.RawMessage, key string) string {
@@ -142,7 +144,7 @@ func (s *Server) composerLoad(ctx context.Context, name string) ([]composerVersi
 		v.Facts.License = composerLicense(e)
 		// Composer 2 still loads the legacy composer-installer type as code, with only a warning.
 		if t := rawString(e, "type"); t == "composer-plugin" || t == "composer-installer" {
-			v.Facts.Signals = append(v.Facts.Signals, riskSignal{Code: "composer-plugin", Detail: "Composer plugins run code during install"})
+			v.Facts.Signals = append(v.Facts.Signals, policy.Signal{Code: "composer-plugin", Detail: "Composer plugins run code during install"})
 		}
 		v.Facts.Deprecated = composerAbandoned(e["abandoned"])
 		out = append(out, v)
@@ -156,7 +158,7 @@ func (s *Server) composerLoad(ctx context.Context, name string) ([]composerVersi
 			first = v.Published
 		}
 	}
-	established := isEstablished(first, len(out), s.now())
+	established := policy.IsEstablished(first, len(out), s.now())
 	order := make([]int, len(out))
 	for i := range out {
 		out[i].Facts.Established = established
@@ -169,7 +171,7 @@ func (s *Server) composerLoad(ctx context.Context, name string) ([]composerVersi
 		for k, i := range order {
 			out[i].Facts.Idle = s.now().Sub(newest)
 			if k > 0 {
-				out[i].Facts.ReleaseGap = recentGap(out[order[k-1]].Published, out[i].Published, s.now())
+				out[i].Facts.ReleaseGap = policy.RecentGap(out[order[k-1]].Published, out[i].Published, s.now())
 			}
 		}
 	}
@@ -188,7 +190,7 @@ func composerAbandoned(raw json.RawMessage) string {
 	if json.Unmarshal(raw, &replacement) != nil || replacement == "" {
 		return ""
 	}
-	return clampText("abandoned by its maintainer, who suggests " + replacement)
+	return policy.ClampText("abandoned by its maintainer, who suggests " + replacement)
 }
 
 // composerSeen records when each release first appeared and which commit it pointed to. The first
@@ -380,11 +382,11 @@ func (s *Server) composerMetadata(w http.ResponseWriter, r *http.Request, name s
 	withheld := 0
 	var newest string
 	var newestAt time.Time
-	var newestVerdict verdict
+	var newestVerdict policy.Verdict
 	for _, v := range versions {
 		vd := pol.Check(v.Version, v.Published, v.Facts)
 		if vd.OK && v.DistURL == "" {
-			vd = verdict{Rule: "no-dist", Reason: "this release has no downloadable archive, and installing from Git isn't allowed"}
+			vd = policy.Verdict{Rule: "no-dist", Reason: "this release has no downloadable archive, and installing from Git isn't allowed"}
 		}
 		if !vd.OK {
 			withheld++
@@ -421,7 +423,7 @@ func (s *Server) composerMetadata(w http.ResponseWriter, r *http.Request, name s
 			newestOffered = v.Published
 		}
 	}
-	if withheld > 0 && worthLogging(newestVerdict, newestAt, newestOffered) {
+	if withheld > 0 && policy.WorthLogging(newestVerdict, newestAt, newestOffered) {
 		s.logEventOnce(ctx, event{
 			Actor: actorOf(r), IP: s.clientIP(r), Eco: "composer", Name: name, Version: newest,
 			Action: newestVerdict.Status(), Rule: newestVerdict.Rule,

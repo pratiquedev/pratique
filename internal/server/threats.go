@@ -8,6 +8,8 @@ import (
 	"slices"
 	"sort"
 	"time"
+
+	"github.com/justpolidor/pratique/internal/policy"
 )
 
 // The Threats page answers "what would have happened without Pratique?". People will repeat its numbers,
@@ -52,26 +54,17 @@ type threatReport struct {
 	DatedRelease int // versions with both a release date and a report date
 }
 
-// reportedAt is when a report was published, or zero if it doesn't say or can't be read.
-func (e malEntry) reportedAt() time.Time {
-	t, err := time.Parse(time.RFC3339, e.Reported)
-	if err != nil {
-		return time.Time{}
-	}
-	return t
-}
-
 // firstReport picks the earliest dated report for a version, so the margin is never overstated. A report
 // with no date is only used when none has one.
-func firstReport(mal []malEntry, version string) (malEntry, bool) {
-	var best malEntry
+func firstReport(mal []policy.Advisory, version string) (policy.Advisory, bool) {
+	var best policy.Advisory
 	found := false
 	for _, m := range mal {
 		if !m.Matches(version) {
 			continue
 		}
-		t := m.reportedAt()
-		if !found || (!t.IsZero() && (best.reportedAt().IsZero() || t.Before(best.reportedAt()))) {
+		t := m.ReportedAt()
+		if !found || (!t.IsZero() && (best.ReportedAt().IsZero() || t.Before(best.ReportedAt()))) {
 			best, found = m, true
 		}
 	}
@@ -85,7 +78,7 @@ func threatHow(rule string) string {
 	case "malware":
 		return "Known malware"
 	}
-	return ruleLabel(rule)
+	return policy.RuleLabel(rule)
 }
 
 // threats works out the page. Most versions are looked up once per package and nearly all have no report,
@@ -121,7 +114,7 @@ func (s *Server) threats(ctx context.Context) (threatReport, error) {
 	rep.Checked = len(all)
 
 	type pkgKey struct{ eco, name string }
-	reports := map[pkgKey][]malEntry{}
+	reports := map[pkgKey][]policy.Advisory{}
 	failed := map[pkgKey]bool{}
 	actors := map[string]int{}
 	var ages []time.Duration
@@ -158,7 +151,7 @@ func (s *Server) threats(ctx context.Context) (threatReport, error) {
 		}
 		row := threatRow{Eco: b.eco, Name: b.name, Version: b.version, Report: report.ID, Summary: report.Summary,
 			ReportLink: osvReportID.MatchString(report.ID), How: threatHow(rule), Requested: b.requested == 1,
-			Blocked: time.Unix(b.first, 0), Reported: report.reportedAt()}
+			Blocked: time.Unix(b.first, 0), Reported: report.ReportedAt()}
 		if row.Requested {
 			rep.Requested++
 		}
