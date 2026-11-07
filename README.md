@@ -178,6 +178,24 @@ These environment variables override the same setting in `pratique.yaml`.
 | `PRATIQUE_OSV_URL`, `PRATIQUE_OSV_FEED_URL` | OSV | Use a different OSV service |
 | `PRATIQUE_COMPOSER_DIST_HOSTS` | GitHub, GitLab, Bitbucket | Hosts Composer archives may come from |
 
+## Code layout
+
+```text
+cmd/pratique/        the command, a thin entry point
+internal/server/     the proxy, policy, web UI and API, one file per area (npm.go, policy.go, ui_*.go)
+  ui/                HTML templates and assets, embedded in the binary
+internal/database/   SQLite and Postgres behind one interface, and the migrations
+internal/blobstore/  package files on local disk or in S3
+internal/archive/    reading package archives without running or unpacking them
+internal/lockfile/   where a lockfile's packages come from, for `pratique lockcheck`
+internal/tlsreload/  certificates that renew without a restart
+scripts/             end-to-end tests against real clients and services
+docs/                the operations guide
+```
+
+Tests sit beside the code they cover. In `internal/server`, `world_test.go` starts a server against fake
+registries and feeds, and each feature has its own test file.
+
 ## Tests
 
 ```sh
