@@ -12,6 +12,8 @@ import (
 	"sort"
 	"strings"
 	"unicode/utf8"
+
+	"github.com/justpolidor/pratique/internal/archive"
 )
 
 const (
@@ -38,17 +40,17 @@ func (s *Server) releaseTree(ctx context.Context, a artifactReq, sum string) (ma
 	}
 	defer cleanup()
 	var names []string
-	if err := walkArchive(a.File, spool, func(name string, _ int64, _ io.Reader) error {
-		names = append(names, cleanEntryName(name))
+	if err := archive.Walk(a.File, spool, func(name string, _ int64, _ io.Reader) error {
+		names = append(names, archive.CleanEntryName(name))
 		return nil
 	}); err != nil {
 		return nil, err
 	}
-	top := stripTopFolder(names)
+	top := archive.StripTopFolder(names)
 	tree := map[string]treeEntry{}
 	budget := int64(maxDiffTreeBytes)
-	err = walkArchive(a.File, spool, func(name string, _ int64, r io.Reader) error {
-		name = strings.TrimPrefix(cleanEntryName(name), top)
+	err = archive.Walk(a.File, spool, func(name string, _ int64, r io.Reader) error {
+		name = strings.TrimPrefix(archive.CleanEntryName(name), top)
 		h := sha256.New()
 		head := &strings.Builder{}
 		// Keep what fits, while hashing the whole file so that a change past the limit still shows.
@@ -337,7 +339,7 @@ func (s *Server) compareReleases(ctx context.Context, eco, name, from, to string
 				out.Blocked = v + " isn't cleared (" + check.Reason + "), so Pratique hasn't downloaded it and can't show what changed."
 				return out, nil
 			}
-			if sum, err = s.fetchForCompare(ctx, a); errors.Is(err, errArchiveSkipped) {
+			if sum, err = s.fetchForCompare(ctx, a); errors.Is(err, archive.ErrSkipped) {
 				out.Blocked = v + " is too large to compare."
 				return out, nil
 			}

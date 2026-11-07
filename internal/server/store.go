@@ -22,6 +22,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/justpolidor/pratique/internal/archive"
 	"golang.org/x/sync/semaphore"
 )
 
@@ -777,7 +778,7 @@ func (s *Server) download(ctx context.Context, a artifactReq) (string, error) {
 	}
 	if n > limit {
 		if a.MaxBytes > 0 {
-			return "", errArchiveSkipped
+			return "", archive.ErrSkipped
 		}
 		return "", fmt.Errorf("file exceeds the size limit")
 	}

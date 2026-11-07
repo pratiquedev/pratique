@@ -5,7 +5,6 @@ import (
 	"bytes"
 	"compress/gzip"
 	"encoding/json"
-	"errors"
 	"fmt"
 	"io"
 	"mime/multipart"
@@ -64,17 +63,6 @@ func TestMalwareRecordMatchesEverySpellingOfAPythonName(t *testing.T) {
 		if code != 403 || !strings.Contains(body, "MAL-2026-1") {
 			t.Fatalf("record spelled %q: got %d %q", spelled, code, body)
 		}
-	}
-}
-
-func TestHugeEntryNamesMakeAnArchiveUnreadable(t *testing.T) {
-	body := rawTgz(t, func(tw *tar.Writer) {
-		if err := tw.WriteHeader(&tar.Header{Name: "package/" + strings.Repeat("A", maxEntryName+1), Mode: 0o644, Typeflag: tar.TypeReg, Format: tar.FormatPAX}); err != nil {
-			t.Fatal(err)
-		}
-	})
-	if _, err := readArchive("x.tgz", spool(t, "x.tgz", body)); !errors.Is(err, errArchiveSkipped) {
-		t.Fatalf("got %v", err)
 	}
 }
 
@@ -340,22 +328,6 @@ func TestReservedPatternsDontFailOpen(t *testing.T) {
 type nopCloser struct{ io.Writer }
 
 func (nopCloser) Close() error { return nil }
-
-func TestContiguousEntriesCountTowardsTheSizeLimit(t *testing.T) {
-	size := int64(maxArchiveTotal + 1<<20)
-	zeros := make([]byte, 1<<20)
-	body := rawTgz(t, func(tw *tar.Writer) {
-		if err := tw.WriteHeader(&tar.Header{Name: "package/x", Mode: 0o644, Size: size, Typeflag: tar.TypeCont, Format: tar.FormatGNU}); err != nil {
-			t.Fatal(err)
-		}
-		for range size >> 20 {
-			tw.Write(zeros)
-		}
-	})
-	if _, err := readArchive("x.tgz", spool(t, "x.tgz", body)); !errors.Is(err, errArchiveSkipped) {
-		t.Fatalf("got %v", err)
-	}
-}
 
 func TestMetadataWaitsForMemory(t *testing.T) {
 	w := newWorld(t)

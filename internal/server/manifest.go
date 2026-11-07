@@ -8,6 +8,8 @@ import (
 	"log/slog"
 	"strings"
 	"time"
+
+	"github.com/justpolidor/pratique/internal/archive"
 )
 
 // npm's registry lists what a version's manifest says, but clients run what's in the tarball, and
@@ -72,16 +74,16 @@ func compareManifests(inTarball, listed npmManifest, listedHasScript bool) strin
 // twice, and extraction leaves the last one, so that's the one that counts.
 func readTarballManifest(file, spool string) ([]byte, error) {
 	var names []string
-	if err := walkArchive(file, spool, func(name string, _ int64, _ io.Reader) error {
-		names = append(names, cleanEntryName(name))
+	if err := archive.Walk(file, spool, func(name string, _ int64, _ io.Reader) error {
+		names = append(names, archive.CleanEntryName(name))
 		return nil
 	}); err != nil {
 		return nil, err
 	}
-	top := stripTopFolder(names)
+	top := archive.StripTopFolder(names)
 	var found []byte
-	err := walkArchive(file, spool, func(name string, _ int64, r io.Reader) error {
-		if strings.TrimPrefix(cleanEntryName(name), top) != "package.json" {
+	err := archive.Walk(file, spool, func(name string, _ int64, r io.Reader) error {
+		if strings.TrimPrefix(archive.CleanEntryName(name), top) != "package.json" {
 			return nil
 		}
 		b, err := io.ReadAll(io.LimitReader(r, maxManifestBytes+1))
@@ -89,7 +91,7 @@ func readTarballManifest(file, spool string) ([]byte, error) {
 			return err
 		}
 		if len(b) > maxManifestBytes {
-			return fmt.Errorf("%w: package.json is too large", errArchiveSkipped)
+			return fmt.Errorf("%w: package.json is too large", archive.ErrSkipped)
 		}
 		found = b
 		return nil
@@ -150,7 +152,7 @@ func (s *Server) runManifestChecks(ctx context.Context) error {
 // checkManifest compares one release. Anything it can't read is noted and left alone, because a file
 // that can't be compared isn't evidence of anything.
 func (s *Server) checkManifest(ctx context.Context, name, version, file, sum string, size int64) (string, string) {
-	if size > maxArchiveBytes {
+	if size > archive.MaxBytes {
 		return "skipped", "too large to read"
 	}
 	// Only what's cached: this job must not cause traffic for a package nobody is asking about.

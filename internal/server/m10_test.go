@@ -12,6 +12,7 @@ import (
 	"net/http/httptest"
 	"net/url"
 	"os"
+	"path/filepath"
 	"slices"
 	"strings"
 	"testing"
@@ -1402,4 +1403,13 @@ func TestPreviewDoesntWaitOnUpstream(t *testing.T) {
 	if got := w.upstream.Load(); got != before {
 		t.Fatalf("%d upstream requests", got-before)
 	}
+}
+
+func spool(t *testing.T, name string, data []byte) string {
+	t.Helper()
+	p := filepath.Join(t.TempDir(), name)
+	if err := os.WriteFile(p, data, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	return p
 }
