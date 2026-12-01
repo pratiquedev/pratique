@@ -124,6 +124,9 @@ In Cloudflare Gateway, add an HTTP or DNS policy that blocks the hosts in
 [Block direct access](OPERATIONS.md#block-direct-access) for WARP devices. The Hetzner server does not
 run WARP, so Pratique can still reach the registries.
 
+To send those requests to Pratique instead of blocking them, use redirect rules. See
+[Redirect at your web gateway](OPERATIONS.md#redirect-at-your-web-gateway).
+
 CI runners that do not run WARP need their own egress rules. See the examples in the same section.
 
 ## 6. Back up

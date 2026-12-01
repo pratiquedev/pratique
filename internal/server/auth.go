@@ -108,8 +108,10 @@ func (s *Server) clientAuth(next http.Handler) http.Handler {
 			return
 		}
 		if !ok {
+			// A client that reached Pratique through a redirect at the network edge has no token for it yet,
+			// so the message says how to connect. npm only shows a message sent as JSON.
 			w.Header().Set("WWW-Authenticate", `Basic realm="pratique"`)
-			http.Error(w, "pratique: a valid client token is required. Create one under Access tokens at "+s.cfg.PublicURL+"/tokens", http.StatusUnauthorized)
+			clientRefusal(w, r, http.StatusUnauthorized, "pratique: a valid client token is required. Create one at "+s.cfg.PublicURL+"/tokens, and set up your package manager as "+s.cfg.PublicURL+"/connect shows")
 			return
 		}
 		if p.Triage {

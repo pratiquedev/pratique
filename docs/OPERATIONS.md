@@ -582,6 +582,40 @@ guarantee. Lockfile checks still catch mistakes.
 **Developer machines:** full enforcement usually needs a managed proxy or endpoint policy. As a
 lighter step, distribute `.npmrc` and `pip.conf`, and rely on the CI check below.
 
+### Redirect at your web gateway
+
+If your company inspects HTTPS at a secure web gateway or SASE service (for example Zscaler, Netskope,
+Cloudflare Gateway, Palo Alto Prisma Access or an on-premises proxy), you can redirect the registries to
+Pratique instead of only blocking them. This covers developer machines, CI and AI agents, with nothing to
+install on them.
+
+Add one redirect rule per host. Keep the path and query, and use a 307 or 308 redirect:
+
+| Requests to | Redirect to |
+|---|---|
+| `https://registry.npmjs.org/*` | `https://pratique.example.com/npm/*` |
+| `https://registry.yarnpkg.com/*` | `https://pratique.example.com/npm/*` |
+| `https://pypi.org/simple/*` | `https://pratique.example.com/pypi/simple/*` |
+| `https://files.pythonhosted.org/packages/*` | `https://pratique.example.com/pypi/packages/*` |
+| `https://repo.packagist.org/*` | `https://pratique.example.com/composer/*` |
+| `https://proxy.golang.org/*` | `https://pratique.example.com/go/*` |
+| `https://sum.golang.org/*` | `https://pratique.example.com/go/sumdb/sum.golang.org/*` |
+
+What happens then:
+
+- **A configured client** sends its requests to Pratique directly, with its token. The rules don't touch it.
+- **A client that isn't configured** is redirected, and gets a 401 that says where to create a token and how
+  to set up the package manager (the **Connect** page). Package managers only send a token to the address
+  they're configured for, so a redirected request never carries one. Nothing is downloaded without a token,
+  so every download in the audit log still names a person or a bot.
+- **Lockfiles** that record public addresses, such as `files.pythonhosted.org` links in `uv.lock`, keep
+  working once the client is configured, because those addresses are redirected too.
+
+Keep blocking the hosts the rules don't cover, such as `api.github.com` and `codeload.github.com` for
+Composer downloads. They serve far more than packages, so redirecting them isn't possible. A configured
+Composer client downloads through Pratique instead. Without HTTPS inspection, a gateway can't see paths, so
+block the hosts instead.
+
 ## Composer
 
 Add Pratique to `composer.json` and turn off Packagist. The **Connect** page has the exact block.

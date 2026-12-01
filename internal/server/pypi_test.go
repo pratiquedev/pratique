@@ -93,3 +93,28 @@ func TestOldPythonInstallersAreIgnored(t *testing.T) {
 		t.Fatalf("asked for directly, it's still refused: %d", code)
 	}
 }
+
+// A gateway can redirect files.pythonhosted.org to /pypi/, so the file addresses lockfiles record still
+// reach the policy. Without a token, the client is told how to connect.
+func TestRedirectedPyPIFileAddress(t *testing.T) {
+	w := newWorld(t)
+	wheel := []byte("wheel")
+	w.addPyPIFile("my-pkg", "my_pkg-1.0.0-py3-none-any.whl", wheel, oldTime)
+	if code, b := w.get("/pypi/packages/ab/cd/0123456789abcdef/my_pkg-1.0.0-py3-none-any.whl"); code != 200 || b != string(wheel) {
+		t.Fatalf("redirected file address: %d", code)
+	}
+	if code, _ := w.get("/pypi/packages/ab/cd/0123456789abcdef/my_pkg-9.9.9-py3-none-any.whl"); code != 404 {
+		t.Fatalf("a file the listing doesn't name: %d", code)
+	}
+	w.s.cfg.AllowAnonymous = false
+	w.s.cfg.ClientTokens = map[string]string{"ci": "ci-token-0123456789"}
+	if code, b := w.get("/pypi/packages/ab/cd/0123456789abcdef/my_pkg-1.0.0-py3-none-any.whl"); code != 401 || !strings.Contains(b, "/connect") {
+		t.Fatalf("no token: %d %s", code, b)
+	}
+	w.addNPM("demo", "1.0.0", map[string]string{"1.0.0": oldTime})
+	code, b := w.get("/npm/demo")
+	var doc struct{ Error string }
+	if code != 401 || json.Unmarshal([]byte(b), &doc) != nil || !strings.Contains(doc.Error, "/connect") {
+		t.Fatalf("npm only shows a JSON error: %d %s", code, b)
+	}
+}
