@@ -101,3 +101,15 @@ func TestDiffPage(t *testing.T) {
 		t.Errorf("comparison needs a sign-in: %d", code)
 	}
 }
+
+// Files that run during install come first in a diff, because that's where to look first.
+func TestInstallFilesComeFirstInDiff(t *testing.T) {
+	to := map[string]treeEntry{"a.js": {SHA: "1"}, "package.json": {SHA: "2"}, "lib/x.pth": {SHA: "3"}}
+	var got []string
+	for _, d := range diffTrees(map[string]treeEntry{}, to) {
+		got = append(got, d.Path)
+	}
+	if strings.Join(got, ",") != "lib/x.pth,package.json,a.js" {
+		t.Fatalf("order: %v", got)
+	}
+}

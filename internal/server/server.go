@@ -194,6 +194,10 @@ func configFromEnv() (Config, error) {
 	if c.AdminToken != "" && len(c.AdminToken) < 16 {
 		return c, errors.New("PRATIQUE_ADMIN_TOKEN must be at least 16 characters")
 	}
+	if c.AdminToken != "" && len(c.AdminToken) < 32 {
+		// A later release will refuse it, as it does below 16.
+		slog.Warn("PRATIQUE_ADMIN_TOKEN is shorter than 32 characters; generate one with: openssl rand -hex 24")
+	}
 	if c.LDAPURL != "" {
 		u, err := url.Parse(c.LDAPURL)
 		if err != nil || (u.Scheme != "ldap" && u.Scheme != "ldaps") || u.Host == "" {

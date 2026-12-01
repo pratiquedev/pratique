@@ -569,9 +569,9 @@ func (s *Server) composerUpload(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	file := version + ".zip"
-	inserted, err := s.insertPrivate(ctx, s.db, "composer", name, version, file, sum, size, meta, actorOf(r))
+	inserted, err := s.insertPrivate(ctx, s.db, principalOf(r), "composer", name, version, file, sum, size, meta)
 	if err != nil {
-		s.unavailable(w, err)
+		s.publishFailed(w, r, err)
 		return
 	}
 	if !inserted {

@@ -413,3 +413,33 @@ func TestClientIPReadsEveryForwardedLine(t *testing.T) {
 		t.Fatalf("got %s", got)
 	}
 }
+
+// A former admin's personal tokens lose publish access when they sign in. Bot tokens keep it.
+func TestSignInRemovesPublishFromFormerAdmins(t *testing.T) {
+	w := newWorld(t)
+	w.s.cfg.Allowed = []string{"@example.com"}
+	for i, bot := range []int{0, 1} {
+		if _, err := w.s.db.Exec(`INSERT INTO tokens (hash, name, owner, publish, bot, created_at) VALUES (?,?,?,1,?,0)`, fmt.Sprint("h", i), fmt.Sprint("t", i), "bob@example.com", bot); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := w.s.startSessionAs(t.Context(), httptest.NewRecorder(), "bob@example.com", false); err != nil {
+		t.Fatal(err)
+	}
+	var personal, bot int
+	w.s.db.QueryRow(`SELECT publish FROM tokens WHERE bot=0`).Scan(&personal)
+	w.s.db.QueryRow(`SELECT publish FROM tokens WHERE bot=1`).Scan(&bot)
+	if personal != 0 || bot != 1 {
+		t.Fatalf("personal %d, bot %d", personal, bot)
+	}
+}
+
+// A personal publish token must expire within 90 days.
+func TestPersonalPublishTokensExpire(t *testing.T) {
+	w := newWorld(t)
+	if code, _, _ := w.form(w.adminBrowser(), "/tokens", url.Values{"name": {"laptop"}, "publish": {"on"}, "expires_days": {"0"}}); code != 400 {
+		t.Fatalf("a publish token that never expires: %d", code)
+	}
+	w.mintToken(w.adminBrowser(), url.Values{"name": {"laptop"}, "publish": {"on"}, "expires_days": {"90"}})
+	w.mintToken(w.adminBrowser(), url.Values{"name": {"ci"}, "kind": {"bot"}, "publish": {"on"}, "expires_days": {"0"}})
+}

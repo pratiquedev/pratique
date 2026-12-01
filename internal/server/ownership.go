@@ -89,6 +89,11 @@ func claimName(ctx context.Context, q rowQuerier, p principal, name string, need
 	if err != nil {
 		return "", err
 	}
+	return decideOwner(p, name, owner, found, needTeam)
+}
+
+// decideOwner applies the ownership rules to a name's current owner.
+func decideOwner(p principal, name, owner string, found, needTeam bool) (string, error) {
 	mine := writerOwner(p)
 	switch {
 	case !found || owner == "":
@@ -157,7 +162,7 @@ func (s *Server) uiSetOwner(w http.ResponseWriter, r *http.Request) {
 	}
 	defer tx.Rollback()
 	var changed int64
-	for _, q := range []string{`UPDATE projects SET owner=? WHERE name=?`, `UPDATE builds SET owner=? WHERE name=?`} {
+	for _, q := range []string{`UPDATE projects SET owner=? WHERE name=?`, `UPDATE builds SET owner=? WHERE name=?`, `UPDATE private_files SET owner=? WHERE name=?`} {
 		res, err := tx.ExecContext(ctx, q, owner, name)
 		if err != nil {
 			s.serverError(w, r, err)

@@ -113,6 +113,12 @@ func (s *Server) policyFor(ctx context.Context, eco, name string) (*policy.Polic
 		if p.Provenance, err = s.provenanceFor(ctx, eco, name); err != nil {
 			return nil, err
 		}
+		var since int64
+		err := s.db.QueryRowContext(ctx, `SELECT repo, created_at FROM package_repos WHERE eco=? AND name=?`, eco, name).Scan(&p.RequiredRepo, &since)
+		if err != nil && !errors.Is(err, sql.ErrNoRows) {
+			return nil, err
+		}
+		p.RequiredSince = time.Unix(since, 0)
 	}
 	if rules[policy.FastTrackRule].Mode == policy.ModeFastTrack && len(data.Vulns) > 0 {
 		if p.InUse, err = s.versionsInUse(ctx, eco, name); err != nil {
