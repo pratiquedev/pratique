@@ -401,3 +401,15 @@ func TestLoginLimitCoversTheAuthorizationHeader(t *testing.T) {
 		t.Fatalf("after the window: %d", code)
 	}
 }
+
+// A proxy can add its own X-Forwarded-For line instead of extending the client's one.
+func TestClientIPReadsEveryForwardedLine(t *testing.T) {
+	w := newWorld(t)
+	w.s.cfg.TrustProxy = true
+	r := httptest.NewRequest("GET", "/", nil)
+	r.Header.Add("X-Forwarded-For", "203.0.113.7")
+	r.Header.Add("X-Forwarded-For", "198.51.100.2")
+	if got := w.s.clientIP(r); got != "198.51.100.2" {
+		t.Fatalf("got %s", got)
+	}
+}

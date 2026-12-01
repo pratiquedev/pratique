@@ -27,8 +27,6 @@ type uiT struct {
 	assets fs.FS
 }
 
-const maxVersionsShown = 100
-
 // versionsPerPage keeps a selected version and its explanation on one screen.
 const versionsPerPage = 25
 

@@ -464,7 +464,7 @@ func provenanceSignals(p Provenance, rules map[string]Rule) []Signal {
 	}
 	if rules[ProvenanceRepo].Mode != ModeOff {
 		switch {
-		case p.PinMismatch && p.Status == "none":
+		case p.PinMismatch && p.Status != "verified":
 			out = append(out, Signal{Code: ProvenanceRepo, Detail: "this package must be built from a required repository, and this release has no verifiable build"})
 		case p.PinMismatch:
 			out = append(out, Signal{Code: ProvenanceRepo, Detail: "built from " + p.RepoName() + ", not the required repository"})

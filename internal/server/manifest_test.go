@@ -115,3 +115,23 @@ func TestLastPackageJSONCounts(t *testing.T) {
 		t.Fatalf("got %s", got)
 	}
 }
+
+// npm drops the first path element of every entry, so an extra top-level entry mustn't hide the
+// package.json that gets installed.
+func TestExtraTopLevelEntryDoesntHideManifest(t *testing.T) {
+	body := rawTgz(t, func(tw *tar.Writer) {
+		for name, content := range map[string]string{"package/package.json": `{"name":"real"}`, "x": "decoy", "package.json": `{"name":"root"}`} {
+			if err := tw.WriteHeader(&tar.Header{Name: name, Mode: 0o644, Size: int64(len(content)), Typeflag: tar.TypeReg}); err != nil {
+				t.Fatal(err)
+			}
+			tw.Write([]byte(content))
+		}
+	})
+	got, err := readTarballManifest("x.tgz", spool(t, "x.tgz", body))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if string(got) != `{"name":"real"}` {
+		t.Fatalf("got %q", got)
+	}
+}

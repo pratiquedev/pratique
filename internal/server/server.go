@@ -374,7 +374,7 @@ var bodyTimeout = time.Minute
 func limitBodies(next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		timeout := uploadTimeout
-		if p := r.URL.Path; !strings.HasPrefix(p, "/npm/") && !strings.HasPrefix(p, "/pypi/") && !strings.HasPrefix(p, "/composer/") && !strings.HasPrefix(p, "/go/") && p != "/api/inventory" && p != "/api/builds" && p != "/projects/upload" {
+		if p := r.URL.Path; !strings.HasPrefix(p, "/npm/") && !strings.HasPrefix(p, "/pypi/") && !strings.HasPrefix(p, "/composer/") && !strings.HasPrefix(p, "/go/") && p != "/api/inventory" && p != "/api/builds" && p != "/projects/upload" && !strings.HasPrefix(p, "/scim/") {
 			timeout = bodyTimeout
 			r.Body = http.MaxBytesReader(w, r.Body, maxFormBytes)
 		}
@@ -408,7 +408,9 @@ func (b *deadlineBody) Read(p []byte) (int, error) {
 // only one the proxy itself vouches for; earlier entries are supplied by the client.
 func (s *Server) clientIP(r *http.Request) string {
 	if s.cfg.TrustProxy {
-		if f := r.Header.Get("X-Forwarded-For"); f != "" {
+		// A proxy may add its own header line rather than extend the client's, so the last
+		// address across every line is the one the proxy vouches for.
+		if f := strings.Join(r.Header.Values("X-Forwarded-For"), ","); f != "" {
 			parts := strings.Split(f, ",")
 			return strings.TrimSpace(parts[len(parts)-1])
 		}
@@ -543,7 +545,7 @@ func run(configPath string) error {
 		return err
 	}
 	cfg.Managed = managed
-	if cfg.AdminToken == "" && cfg.OIDCIssuer == "" {
+	if cfg.AdminToken == "" && cfg.OIDCIssuer == "" && cfg.SAMLMetadata == "" && cfg.LDAPURL == "" {
 		b := make([]byte, 24)
 		if _, err := rand.Read(b); err != nil {
 			return err
