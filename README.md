@@ -131,6 +131,8 @@ To manage settings as code, copy [`pratique.example.yaml`](pratique.example.yaml
 
 To deploy for a team, read [docs/OPERATIONS.md](docs/OPERATIONS.md). It covers Docker, HTTPS, sign-in, teams,
 scaling, the audit log, blocking direct registry access, CI checks, alerts, metrics and backups.
+For a worked example on one Hetzner Cloud server behind a Cloudflare Tunnel, read
+[docs/DEPLOY-HETZNER.md](docs/DEPLOY-HETZNER.md).
 
 Before relying on it, block direct access to the public registries. A proxy only protects those who can't go
 around it.
