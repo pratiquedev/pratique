@@ -240,6 +240,9 @@ func diffTrees(from, to map[string]treeEntry) []fileDiff {
 		}
 	}
 	sort.Slice(paths, func(i, j int) bool {
+		if a, b := reviewFirst(paths[i]), reviewFirst(paths[j]); a != b {
+			return a < b
+		}
 		return paths[i] < paths[j]
 	})
 	var out []fileDiff

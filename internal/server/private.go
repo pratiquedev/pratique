@@ -71,18 +71,73 @@ func (s *Server) mayPublish(w http.ResponseWriter, r *http.Request) bool {
 	return true
 }
 
+// publishFailed answers an insertPrivate error.
+func (s *Server) publishFailed(w http.ResponseWriter, r *http.Request, err error) {
+	var owned ownerError
+	var equivalent errEquivalentVersion
+	switch {
+	case errors.As(err, &owned):
+		s.logRefusedWrite(r.Context(), principalOf(r), "private-package", owned)
+		http.Error(w, "pratique: "+owned.Error(), http.StatusForbidden)
+	case errors.As(err, &equivalent):
+		http.Error(w, "pratique: "+equivalent.Error(), http.StatusConflict)
+	default:
+		s.unavailable(w, err)
+	}
+}
+
 func (s *Server) recordPublish(ctx context.Context, r *http.Request, eco, name, version, file, sum string) {
 	s.logEvent(ctx, event{Actor: actorOf(r), IP: s.clientIP(r), Eco: eco, Name: name, Version: version, File: file,
 		Action: "published", Rule: "private", Detail: "published " + file + " (sha256:" + sum + ")"})
 }
 
-// insertPrivate returns false when the file already exists: published files are immutable.
+// errEquivalentVersion is a publish refused because clients would treat it as an existing version.
+type errEquivalentVersion struct{ name, version, existing string }
+
+func (e errEquivalentVersion) Error() string {
+	return fmt.Sprintf("%s %s is the same version as the published %s to package managers, and published versions can't change", e.name, e.version, e.existing)
+}
+
+// insertPrivate returns false when the file already exists: published files are immutable. It
+// returns an ownerError when another team or person owns the name, and errEquivalentVersion when
+// the version is another spelling of a published one, such as 1.0 for 1.0.0 or v1.0.0.
+// ponytail: two first publishes of one new name can race on Postgres; a unique owner table fixes that if it matters.
 func (s *Server) insertPrivate(ctx context.Context, tx interface {
 	ExecContext(context.Context, string, ...any) (sql.Result, error)
-}, eco, name, version, file, sum string, size int64, meta []byte, publisher string) (bool, error) {
+	QueryContext(context.Context, string, ...any) (*sql.Rows, error)
+	QueryRowContext(context.Context, string, ...any) *sql.Row
+}, p principal, eco, name, version, file, sum string, size int64, meta []byte) (bool, error) {
+	var current string
+	err := tx.QueryRowContext(ctx, `SELECT owner FROM private_files WHERE eco=? AND name=? ORDER BY published_at LIMIT 1`, eco, name).Scan(&current)
+	if err != nil && !errors.Is(err, sql.ErrNoRows) {
+		return false, err
+	}
+	owner, err := decideOwner(p, name, current, err == nil, s.cfg.ClaimNeedsTeam)
+	if err != nil {
+		return false, err
+	}
+	rows, err := tx.QueryContext(ctx, `SELECT DISTINCT version FROM private_files WHERE eco=? AND name=?`, eco, name)
+	if err != nil {
+		return false, err
+	}
+	defer rows.Close()
+	canonical := policy.CanonicalVersion(eco, version)
+	for rows.Next() {
+		var v string
+		if err := rows.Scan(&v); err != nil {
+			return false, err
+		}
+		if v != version && policy.CanonicalVersion(eco, v) == canonical {
+			return false, errEquivalentVersion{name, version, v}
+		}
+	}
+	if err := rows.Err(); err != nil {
+		return false, err
+	}
+	rows.Close() // before the insert, which may need the same connection
 	res, err := tx.ExecContext(ctx,
-		`INSERT INTO private_files (eco, name, version, file, sha256, size, meta, publisher, published_at) VALUES (?,?,?,?,?,?,?,?,?) ON CONFLICT DO NOTHING`,
-		eco, name, version, file, sum, size, meta, publisher, s.now().Unix())
+		`INSERT INTO private_files (eco, name, version, file, sha256, size, meta, publisher, published_at, owner) VALUES (?,?,?,?,?,?,?,?,?,?) ON CONFLICT DO NOTHING`,
+		eco, name, version, file, sum, size, meta, p.Actor, s.now().Unix(), owner)
 	if err != nil {
 		return false, err
 	}
@@ -182,9 +237,9 @@ func (s *Server) npmPublish(w http.ResponseWriter, r *http.Request, name string)
 		return
 	}
 	defer tx.Rollback()
-	inserted, err := s.insertPrivate(ctx, tx, "npm", name, version, file, sum, size, metaOut, actorOf(r))
+	inserted, err := s.insertPrivate(ctx, tx, principalOf(r), "npm", name, version, file, sum, size, metaOut)
 	if err != nil {
-		s.unavailable(w, err)
+		s.publishFailed(w, r, err)
 		return
 	}
 	if !inserted {
@@ -293,6 +348,22 @@ func (s *Server) privateFile(w http.ResponseWriter, r *http.Request, eco, name, 
 		s.unavailable(w, err)
 		return
 	}
+	// Quarantine and OSV don't apply, but a person's block does, so a bad internal release can be stopped.
+	overrides, err := s.overridesFor(ctx, eco, name)
+	if err != nil {
+		s.unavailable(w, err)
+		return
+	}
+	byVersion := map[string]policy.Override{}
+	for _, o := range overrides {
+		byVersion[o.Version] = o
+	}
+	for _, v := range []string{version, "*"} {
+		if o, ok := byVersion[v]; ok && o.Action == "block" {
+			s.refuse(w, r, event{Actor: actorOf(r), IP: s.clientIP(r), Eco: eco, Name: name, Version: version, File: file}, "override", "blocked by "+o.Actor+": "+o.Reason)
+			return
+		}
+	}
 	s.logEvent(ctx, event{Actor: actorOf(r), IP: s.clientIP(r), Eco: eco, Name: name, Version: version, File: file,
 		Action: "cleared", Rule: "private", Detail: "sha256:" + sum})
 	s.serveBlob(w, r, sum)
@@ -377,9 +448,9 @@ func (s *Server) pypiUpload(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	ctx := r.Context()
-	inserted, err := s.insertPrivate(ctx, s.db, "pypi", name, version, file, sum, size, meta, actorOf(r))
+	inserted, err := s.insertPrivate(ctx, s.db, principalOf(r), "pypi", name, version, file, sum, size, meta)
 	if err != nil {
-		s.unavailable(w, err)
+		s.publishFailed(w, r, err)
 		return
 	}
 	if !inserted {

@@ -212,6 +212,17 @@ func (s *Server) startSessionAs(ctx context.Context, w http.ResponseWriter, emai
 		hashSecret(secret), email, s.now().Add(sessionTTL).Unix(), boolInt(admin)); err != nil {
 		return err
 	}
+	// Only admins may publish. Group-based admin status is only known at sign-in, so this is where a
+	// former admin's personal tokens lose publish access. Bot tokens serve CI and keep theirs.
+	if p, ok := s.userFor(ctx, email, admin); ok && !p.Admin {
+		res, err := s.db.ExecContext(ctx, `UPDATE tokens SET publish=0 WHERE owner=? AND bot=0 AND publish=1`, email)
+		if err != nil {
+			return err
+		}
+		if n, _ := res.RowsAffected(); n > 0 {
+			s.logEvent(ctx, event{Actor: "system", Action: "setting", Rule: "publish", Detail: fmt.Sprintf("removed publish access from %d of %s's tokens, who is no longer an admin", n, email)})
+		}
+	}
 	http.SetCookie(w, &http.Cookie{
 		Name: sessionCookie, Value: secret, Path: "/", HttpOnly: true, SameSite: http.SameSiteLaxMode,
 		Secure: s.secureCookies(), MaxAge: int(sessionTTL.Seconds()),
@@ -275,6 +286,13 @@ func (s *Server) currentUser(r *http.Request) (principal, bool) {
 			slog.Error("session lookup failed", "err", err)
 		}
 		return failed()
+	}
+	// A wrong token sent with a valid session still counts as a guess, or a signed-in viewer could try
+	// admin tokens without limit. Browsers resend a client token they were given, so that doesn't count.
+	if tok != "" {
+		if _, ok, err := s.lookupClientToken(r.Context(), tok); err == nil && !ok {
+			s.limiter.fail(ip, s.now())
+		}
 	}
 	return s.userFor(r.Context(), email, sessionAdmin)
 }

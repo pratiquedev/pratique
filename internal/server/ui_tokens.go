@@ -13,6 +13,9 @@ import (
 	"time"
 )
 
+// maxPublishTokenDays limits a personal token with publish access.
+const maxPublishTokenDays = 90
+
 type tokenRow struct {
 	ID                              int64
 	Name, Owner                     string
@@ -106,6 +109,12 @@ func (s *Server) uiCreateToken(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	kind := r.PostFormValue("kind")
+	// A personal token that can publish is valuable to steal, and outlives its owner's admin role unless
+	// they sign in again, so it can't last longer than 90 days.
+	if publish && kind != "bot" && kind != "agent" && (days == 0 || days > maxPublishTokenDays) {
+		s.message(w, r, http.StatusBadRequest, "That token wasn't created", fmt.Sprintf("A personal token with publish access must expire within %d days. Use a bot token for CI.", maxPublishTokenDays))
+		return
+	}
 	opts := tokenOptions{Publish: publish, Bot: kind == "bot" || kind == "agent", Triage: kind == "agent", WhoPulled: kind == "agent" && r.PostFormValue("who_pulled") == "on"}
 	if team := r.PostFormValue("team"); team != "" {
 		if !p.Admin {

@@ -91,3 +91,21 @@ func TestExplainMarksTheDecidingStep(t *testing.T) {
 		}
 	}
 }
+
+// A release of a pinned package isn't cleared until its build has been checked.
+func TestRequiredRepoWaitsForTheCheck(t *testing.T) {
+	now := time.Date(2026, 6, 1, 0, 0, 0, 0, time.UTC)
+	old := now.Add(-30 * 24 * time.Hour)
+	p := &Policy{Now: func() time.Time { return now }, Quarantine: 7 * 24 * time.Hour, Overrides: map[string]Override{},
+		Rules: map[string]Rule{ProvenanceRepo: {Mode: ModeBlock}}, RequiredRepo: "https://github.com/acme/widget", RequiredSince: old.Add(-time.Hour),
+		Provenance: map[string]Provenance{"1.0.0": {Status: "pending"}, "1.1.0": {Status: "verified", Repo: "https://github.com/acme/widget"}}}
+	for version, ok := range map[string]bool{"1.0.0": false, "2.0.0-rc.1": false, "1.1.0": true} {
+		if v := p.Check(version, old, Facts{}); v.OK != ok {
+			t.Errorf("%s: got %+v", version, v)
+		}
+	}
+	p.RequiredSince = now // releases from before the pin aren't held
+	if v := p.Check("2.0.0-rc.1", old, Facts{}); !v.OK {
+		t.Errorf("a release from before the pin: %+v", v)
+	}
+}

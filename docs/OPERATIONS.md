@@ -462,13 +462,15 @@ was affected, and 0.58% of all versions were, mostly old `pm2` releases.
 | License deny list | All | Licenses on your list |
 
 **Provenance** is a signed record of where a release was built. A stolen publish token can upload anything,
-but it can't sign as your project's CI. For the three newest releases of each package clients request,
-Pratique fetches that record from the registry, then verifies its signature against Sigstore's public trust
+but it can't sign as your project's CI. For the three newest releases of each package clients request, and any
+prereleases published among them, Pratique fetches that record from the registry, then verifies its signature against Sigstore's public trust
 root and transparency log, and that it covers the exact file listed. It never fetches the package, so this
 also works in quarantine. A failure opens an incident, and so does a change of repository. Rules start on
 warn, so watch them before you block, and to hold a package to one repository, use **Require a repository**
-on its page. It needs outbound access to `tuf-repo-cdn.sigstore.dev`, and if that's unavailable, releases
-stay unchecked rather than flagged. Many packages don't publish provenance, and that isn't flagged, unless
+on its page. A release of that package published after you required it isn't cleared until its check has
+finished, and a check that can't finish counts as a mismatch. It needs outbound access to
+`tuf-repo-cdn.sigstore.dev`, and if that's unavailable, releases of other packages stay unchecked rather
+than flagged. Many packages don't publish provenance, and that isn't flagged, unless
 you've required a repository. Composer has no equivalent.
 
 **Manifest mismatch** catches manifest confusion. npm's registry lists what a version's manifest says, but
@@ -710,7 +712,9 @@ It also fails when it finds no lockfiles, so a misconfigured path can't pass sil
 ## Publish private packages
 
 1. Set `PRATIQUE_RESERVED` to your internal patterns, such as `@acme/*,acme-*`.
-2. As an admin, create a token with publish access under **Access tokens**.
+2. As an admin, create a token with publish access under **Access tokens**. Use a bot token for CI. A
+   personal token with publish access must expire within 90 days, and it loses publish access when its
+   owner signs in and is no longer an admin.
 3. Publish with `npm publish`, `uv publish` or `twine upload`. Composer has no publish command, so
    upload a zip that contains `composer.json`:
 
@@ -721,7 +725,13 @@ It also fails when it finds no lockfiles, so a misconfigured path can't pass sil
 
 Only reserved names can be published, so a private package can't shadow a public one. Reserved names
 are never looked up upstream, and neither are names that have been published. Published versions
-can't be changed, and they skip quarantine and malware checks, because your team made them.
+can't be changed, and they skip quarantine and malware checks, because your team made them. A block
+that a person sets still applies.
+
+A name belongs to the team, or the person, whose token published it first, so one leaked token can't
+publish over every internal package. To give a name to a team, an admin posts to **/ownership**, the same
+as for a project. A version that package managers treat as one already published, such as `1.0` for
+`1.0.0`, `v1.0.0` or `1.0.0+build`, is refused.
 
 ## Alerts
 

@@ -100,26 +100,7 @@ func TestPrivatePyPI(t *testing.T) {
 	w := newWorld(t)
 	publisher := w.mintToken(w.adminBrowser(), url.Values{"name": {"ci"}, "publish": {"on"}, "expires_days": {"30"}})
 	reader := w.mintToken(w.adminBrowser(), url.Values{"name": {"dev"}, "expires_days": {"30"}})
-	upload := func(tok, name, version, file string, content []byte, digest string) int {
-		t.Helper()
-		var buf bytes.Buffer
-		mw := multipart.NewWriter(&buf)
-		for k, v := range map[string]string{":action": "file_upload", "name": name, "version": version, "sha256_digest": digest, "requires_python": ">=3.9"} {
-			mw.WriteField(k, v)
-		}
-		fw, _ := mw.CreateFormFile("content", file)
-		fw.Write(content)
-		mw.Close()
-		req, _ := http.NewRequest("POST", w.front.URL+"/pypi/legacy/", &buf)
-		req.Header.Set("Content-Type", mw.FormDataContentType())
-		req.SetBasicAuth("__token__", tok)
-		resp, err := http.DefaultClient.Do(req)
-		if err != nil {
-			t.Fatal(err)
-		}
-		resp.Body.Close()
-		return resp.StatusCode
-	}
+	upload := w.pypiUpload
 	wheel := []byte("wheel bytes")
 	file := "acme_core-1.0.0-py3-none-any.whl"
 	if code := upload(reader, "acme-core", "1.0.0", file, wheel, hexsum(wheel)); code != 403 {
@@ -285,5 +266,54 @@ func TestGoReservedCoversSubpaths(t *testing.T) {
 		if err != nil || got != want {
 			t.Errorf("%s: got %v, %v; want %v", path, got, err, want)
 		}
+	}
+}
+
+func (w *world) pypiUpload(tok, name, version, file string, content []byte, digest string) int {
+	w.t.Helper()
+	var buf bytes.Buffer
+	mw := multipart.NewWriter(&buf)
+	for k, v := range map[string]string{":action": "file_upload", "name": name, "version": version, "sha256_digest": digest, "requires_python": ">=3.9"} {
+		mw.WriteField(k, v)
+	}
+	fw, _ := mw.CreateFormFile("content", file)
+	fw.Write(content)
+	mw.Close()
+	req, _ := http.NewRequest("POST", w.front.URL+"/pypi/legacy/", &buf)
+	req.Header.Set("Content-Type", mw.FormDataContentType())
+	req.SetBasicAuth("__token__", tok)
+	resp, err := http.DefaultClient.Do(req)
+	if err != nil {
+		w.t.Fatal(err)
+	}
+	resp.Body.Close()
+	return resp.StatusCode
+}
+
+// A private name belongs to whoever published it first, an equivalent version spelling can't sit beside
+// a published one, and a person's block applies to private packages too.
+func TestPrivatePackageOwnershipVersionsAndBlocks(t *testing.T) {
+	w := newWorld(t)
+	first := w.mintToken(w.adminBrowser(), url.Values{"name": {"ci-a"}, "kind": {"bot"}, "publish": {"on"}, "expires_days": {"30"}})
+	other := w.mintToken(w.adminBrowser(), url.Values{"name": {"ci-b"}, "kind": {"bot"}, "publish": {"on"}, "expires_days": {"30"}})
+	wheel := []byte("wheel bytes")
+	if code := w.pypiUpload(first, "acme-core", "1.0.0", "acme_core-1.0.0-py3-none-any.whl", wheel, hexsum(wheel)); code != 200 {
+		t.Fatalf("first publish: %d", code)
+	}
+	if code := w.pypiUpload(other, "acme-core", "1.1.0", "acme_core-1.1.0-py3-none-any.whl", wheel, hexsum(wheel)); code != 403 {
+		t.Fatalf("another owner's token published: %d", code)
+	}
+	if code := w.pypiUpload(first, "acme-core", "1.0", "acme_core-1.0-py3-none-any.whl", wheel, hexsum(wheel)); code != 409 {
+		t.Fatalf("an equivalent version was published: %d", code)
+	}
+	if code := w.pypiUpload(first, "acme-core", "1.0.0", "acme_core-1.0.0.tar.gz", wheel, hexsum(wheel)); code != 200 {
+		t.Fatalf("a second file for the same version: %d", code)
+	}
+	if code, _ := w.get("/pypi/files/acme-core/acme_core-1.0.0-py3-none-any.whl"); code != 200 {
+		t.Fatalf("before the block: %d", code)
+	}
+	w.s.db.Exec(`INSERT INTO overrides (eco, name, version, action, reason, actor, created_at) VALUES ('pypi','acme-core','1.0.0','block','bad build','admin',0)`)
+	if code, _ := w.get("/pypi/files/acme-core/acme_core-1.0.0-py3-none-any.whl"); code != 403 {
+		t.Fatalf("a blocked private version was served: %d", code)
 	}
 }

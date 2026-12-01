@@ -184,4 +184,7 @@ CREATE TABLE team_groups (team TEXT NOT NULL, name TEXT NOT NULL, PRIMARY KEY (t
 `, `
 ALTER TABLE incidents ADD COLUMN resolved_by TEXT NOT NULL DEFAULT '';
 ALTER TABLE incidents ADD COLUMN resolution TEXT NOT NULL DEFAULT '';
+`, `
+ALTER TABLE private_files ADD COLUMN owner TEXT NOT NULL DEFAULT '';
+UPDATE private_files SET owner='actor:'||publisher;
 `}

@@ -110,3 +110,35 @@ func TestLicenseDenied(t *testing.T) {
 }
 
 var clock = time.Date(2026, 6, 1, 0, 0, 0, 0, time.UTC)
+
+func TestCanonicalVersion(t *testing.T) {
+	for _, c := range []struct{ eco, in, want string }{
+		{"pypi", "1.0", "1"},
+		{"pypi", "1.0.0", "1"},
+		{"pypi", "v01.02.0", "1.2"},
+		{"pypi", "1.0.0-beta1", "1b1"},
+		{"pypi", "1.0.0.Alpha.2", "1a2"},
+		{"pypi", "1.0c3", "1rc3"},
+		{"pypi", "1.0-preview", "1rc0"},
+		{"pypi", "1.0-1", "1.post1"},
+		{"pypi", "1.0.rev", "1.post0"},
+		{"pypi", "1.0.post2.dev3", "1.post2.dev3"},
+		{"pypi", "0!1.0", "1"},
+		{"pypi", "2!1.0", "2!1"},
+		{"pypi", "1.0+Local_Build-1", "1+local.build.1"},
+		{"pypi", "not a version", "not a version"},
+		{"npm", "1.0.0+build.5", "1.0.0"},
+		{"npm", "1.0.0-beta.1", "1.0.0-beta.1"},
+		{"composer", "v1.0.0", "1.0.0"},
+	} {
+		if got := CanonicalVersion(c.eco, c.in); got != c.want {
+			t.Errorf("%s %q: got %q, want %q", c.eco, c.in, got, c.want)
+		}
+	}
+	if !(Advisory{Versions: []string{"1.0.0-beta1"}}).Matches("1.0.0b1") {
+		t.Error("a Python malware report should match the normalized file version")
+	}
+	if (Advisory{Versions: []string{"1.0.1"}}).Matches("1.0.0") {
+		t.Error("different versions must not match")
+	}
+}

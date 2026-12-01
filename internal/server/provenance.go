@@ -41,6 +41,8 @@ const (
 	provenanceTries   = 5
 	maxAttestation    = 16 << 20
 	maxProvenanceKept = 3 // the newest releases of a package, which is what anyone is about to install
+	// maxProvenanceQueued bounds a package that ships many prereleases, such as nightly builds.
+	maxProvenanceQueued = 20
 )
 
 var repoPinRe = regexp.MustCompile(`^https://[A-Za-z0-9.-]+(/[A-Za-z0-9._~-]+)+$`)
@@ -55,15 +57,23 @@ type buildIdentity struct {
 // queueProvenance asks for a package's newest releases to be checked. It's on the metadata path, so
 // a release already asked about is skipped from memory, without touching the database.
 func (s *Server) queueProvenance(ctx context.Context, eco, name string, published map[string]time.Time) {
-	versions := make([]string, 0, len(published))
+	// The newest stable releases, and any prerelease published among them: a stolen token can publish
+	// an -rc as easily as a release, and a required repository must cover both.
+	all := make([]string, 0, len(published))
 	for v := range published {
-		if !isPrerelease(eco, v) {
-			versions = append(versions, v)
-		}
+		all = append(all, v)
 	}
-	sort.Slice(versions, func(i, j int) bool { return published[versions[i]].After(published[versions[j]]) })
-	if len(versions) > maxProvenanceKept {
-		versions = versions[:maxProvenanceKept]
+	sort.Slice(all, func(i, j int) bool { return published[all[i]].After(published[all[j]]) })
+	var versions []string
+	stable := 0
+	for _, v := range all {
+		if stable == maxProvenanceKept || len(versions) == maxProvenanceQueued {
+			break
+		}
+		if !isPrerelease(eco, v) {
+			stable++
+		}
+		versions = append(versions, v)
 	}
 	for _, v := range versions {
 		key := eco + "\x00" + name + "\x00" + v

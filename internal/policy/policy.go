@@ -49,7 +49,7 @@ func (m Advisory) Matches(version string) bool {
 		return true
 	}
 	for _, v := range m.Versions {
-		if strings.EqualFold(trimV(v), trimV(version)) {
+		if strings.EqualFold(trimV(v), trimV(version)) || samePEP440(v, version) {
 			return true
 		}
 	}
@@ -59,6 +59,17 @@ func (m Advisory) Matches(version string) bool {
 		}
 	}
 	return false
+}
+
+// samePEP440 lets a Python malware report written as 1.0.0-beta1 match the file version 1.0.0b1. An
+// Advisory doesn't know its ecosystem, so this runs for all of them. It only ever adds matches.
+func samePEP440(a, b string) bool {
+	ca, ok := pep440Canonical(strings.ToLower(a))
+	if !ok {
+		return false
+	}
+	cb, ok := pep440Canonical(strings.ToLower(b))
+	return ok && ca == cb
 }
 
 // trimV drops the v that Composer versions often carry, so v2.0.1 matches 2.0.1.
@@ -158,6 +169,10 @@ type Policy struct {
 	InUse       map[string]bool   // versions already stored, which is what makes a fix urgent for you
 	Manifest    map[string]string // versions whose file doesn't match the registry's listing
 	Provenance  map[string]Provenance
+	// RequiredRepo is the repository a package must be built from, for releases published since
+	// RequiredSince. A release with no finished provenance check doesn't satisfy it yet.
+	RequiredRepo  string
+	RequiredSince time.Time
 }
 
 // aiHold reports whether an override is a hold placed by an AI agent, and not a person's decision.
@@ -248,6 +263,11 @@ func (p *Policy) Explain(version string, published time.Time, facts Facts) (Verd
 		return v, steps
 	}
 	signals := p.SignalsFor(version, facts)
+	if p.RequiredRepo != "" && !published.Before(p.RequiredSince) && p.Rules[ProvenanceRepo].Mode != ModeOff {
+		if row, ok := p.Provenance[version]; !ok || row.Status == "pending" {
+			signals = append(signals, Signal{Code: ProvenanceRepo, Detail: "this package must be built from a required repository, and this release's build hasn't been checked yet. Try again in a few minutes"})
+		}
+	}
 	exact, hasExact := p.Overrides[version]
 	wild, hasWild := p.Overrides["*"]
 	// A person's whole-package allow outranks an AI hold, because an AI can't override a person.
