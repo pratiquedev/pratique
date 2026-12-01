@@ -31,6 +31,16 @@ func (s *Server) isPrivate(ctx context.Context, eco, name string) (bool, error) 
 	if s.reserved(name) {
 		return true, nil
 	}
+	// GOPRIVATE matches leading path elements, so a reserved acme.com/x/* also covers
+	// acme.com/x/repo/v2 and acme.com/x/repo/sub. The go command probes those prefixes too.
+	if eco == "go" {
+		for p := name; strings.Contains(p, "/"); {
+			p = p[:strings.LastIndex(p, "/")]
+			if s.reserved(p) {
+				return true, nil
+			}
+		}
+	}
 	var n int
 	err := s.db.QueryRowContext(ctx, `SELECT count(*) FROM private_files WHERE eco=? AND name=? LIMIT 1`, eco, name).Scan(&n)
 	return n > 0, err

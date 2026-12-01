@@ -1039,13 +1039,6 @@ func newHookServer(got chan string) *httptest.Server {
 	}))
 }
 
-func establishedHistory(latest map[string]string, previous map[string]string) []npmRel {
-	return []npmRel{
-		{"1.0.0", 900, previous}, {"1.1.0", 800, previous}, {"1.2.0", 700, previous}, {"1.3.0", 600, previous},
-		{"1.4.0", 60, previous}, {"1.5.0", 2, latest},
-	}
-}
-
 // configEnvKeys are cleared around each test, because a config file fills in unset variables.
 var configEnvKeys = []string{
 	"PRATIQUE_LISTEN", "PRATIQUE_PUBLIC_URL", "PRATIQUE_TLS_CERT", "PRATIQUE_TLS_KEY", "PRATIQUE_MODE", "PRATIQUE_DATA", "PRATIQUE_TRUST_PROXY", "PRATIQUE_ADMIN_TOKEN", "PRATIQUE_AUDIT_KEY",
@@ -1206,8 +1199,6 @@ func (w *world) addNPMVersion(name string, extra map[string]any) {
 	w.docs["/"+name] = string(b)
 }
 
-type nopCloser struct{ io.Writer }
-
 type countingReader struct {
 	r io.Reader
 	n atomic.Int64
@@ -1273,5 +1264,3 @@ func (testLogger) Fatalln(...any)        {}
 func (testLogger) Panic(...any)          {}
 func (testLogger) Panicf(string, ...any) {}
 func (testLogger) Panicln(...any)        {}
-
-func (nopCloser) Close() error { return nil }

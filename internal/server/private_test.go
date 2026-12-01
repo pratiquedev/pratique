@@ -269,3 +269,21 @@ func TestUploadPermissionIsCheckedBeforeReading(t *testing.T) {
 		t.Fatalf("read all %d bytes without permission", n)
 	}
 }
+
+// Go reserved names cover the paths below them, as GOPRIVATE does.
+func TestGoReservedCoversSubpaths(t *testing.T) {
+	w := newWorld(t)
+	w.s.cfg.Reserved = []string{"github.com/acme/*"}
+	for path, want := range map[string]bool{
+		"github.com/acme/repo":         true,
+		"github.com/acme/repo/v2":      true,
+		"github.com/acme/repo/sub/pkg": true,
+		"github.com/acmecorp/repo":     false,
+		"github.com/other/acme/repo":   false,
+	} {
+		got, err := w.s.isPrivate(t.Context(), "go", path)
+		if err != nil || got != want {
+			t.Errorf("%s: got %v, %v; want %v", path, got, err, want)
+		}
+	}
+}

@@ -74,17 +74,11 @@ func compareManifests(inTarball, listed npmManifest, listedHasScript bool) strin
 // readTarballManifest returns the package.json clients would use. An archive can hold the same path
 // twice, and extraction leaves the last one, so that's the one that counts.
 func readTarballManifest(file, spool string) ([]byte, error) {
-	var names []string
-	if err := archive.Walk(file, spool, func(name string, _ int64, _ io.Reader) error {
-		names = append(names, archive.CleanEntryName(name))
-		return nil
-	}); err != nil {
-		return nil, err
-	}
-	top := archive.StripTopFolder(names)
+	// npm drops the first path element of every entry, whatever it's called and even when other
+	// entries sit beside it, so an extra top-level file can't hide the real package.json.
 	var found []byte
 	err := archive.Walk(file, spool, func(name string, _ int64, r io.Reader) error {
-		if strings.TrimPrefix(archive.CleanEntryName(name), top) != "package.json" {
+		if _, rest, ok := strings.Cut(archive.CleanEntryName(name), "/"); !ok || rest != "package.json" {
 			return nil
 		}
 		b, err := io.ReadAll(io.LimitReader(r, maxManifestBytes+1))

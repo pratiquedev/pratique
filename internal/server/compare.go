@@ -33,10 +33,6 @@ func isPrerelease(eco, version string) bool {
 
 var preVersion = regexp.MustCompile(`(a|b|rc|alpha|beta|dev|pre|preview)[._-]?[0-9]*(\+.*)?$|-(alpha|beta|rc|dev|pre)`)
 
-// errReportedMalware stops inspection fetching a version a threat feed has reported. Reading it could
-// tell us nothing we don't already know, and known malware shouldn't be pulled onto this server.
-var errReportedMalware = errors.New("reported as malware, so it isn't downloaded")
-
 // reportedMalware returns the check every inspection download goes through. It covers OSV and custom
 // feeds. When threat data is unavailable it returns an error, so nothing is fetched on a guess.
 func (s *Server) reportedMalware(ctx context.Context, eco, name string) (func(string) string, error) {

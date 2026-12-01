@@ -461,7 +461,7 @@ func (s *Server) provenanceFor(ctx context.Context, eco, name string) (map[strin
 			last = p.Repo
 		}
 		// A required repository applies to what's published after it was set.
-		if pin != "" && published >= pinnedAt && (p.Status == "verified" || p.Status == "none") && !strings.EqualFold(pin, p.Repo) {
+		if pin != "" && published >= pinnedAt && (p.Status == "verified" || p.Status == "none" || p.Status == "unknown") && !strings.EqualFold(pin, p.Repo) {
 			p.PinMismatch = true
 		}
 		out[p.Version] = p

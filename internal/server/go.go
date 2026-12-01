@@ -178,6 +178,11 @@ func (s *Server) goVersion(ctx context.Context, path, version string) (versionIn
 	if err != nil || !ok {
 		return versionInfo{}, false, err
 	}
+	// A tag the listing doesn't show yet is newer than the listing. Its commit time can be
+	// backdated, so it waits from now until the next listing records when it was first seen.
+	if !module.IsPseudoVersion(version) {
+		at = s.now()
+	}
 	return versionInfo{Published: at}, true, nil
 }
 
