@@ -113,6 +113,16 @@ func (s *Server) handlePyPI(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 	}
+	// files.pythonhosted.org/packages/<a>/<b>/<hash>/<file> is the address lockfiles record. It arrives here
+	// when the network edge redirects that host to /pypi/. The project is in the file name, and the project's
+	// listing then decides as usual, so a made-up path can't fetch anything the listing doesn't name.
+	if sub, ok := strings.CutPrefix(rest, "packages/"); ok {
+		file := sub[strings.LastIndex(sub, "/")+1:]
+		if name := pypiFileName(strings.TrimSuffix(file, ".metadata")); name != "" {
+			s.pypiFileGet(w, r, name, file)
+			return
+		}
+	}
 	http.NotFound(w, r)
 }
 
