@@ -366,6 +366,7 @@ var notices = map[string]string{
 	"quarantine-saved":   "Quarantine setting saved. It applies to the next request.",
 	"project-saved":      "Project saved.",
 	"owner-set":          "Owner changed. It applies to the next report.",
+	"owner-set-package":  "Owner changed. Only the new owner can publish new versions.",
 	"cleanup-saved":      "Cleanup policy saved.",
 	"cleanup-ran":        "Cleanup finished.",
 	"repo-saved":         "Required repository saved. It applies to releases published from now on.",

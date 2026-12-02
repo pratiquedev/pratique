@@ -119,6 +119,7 @@ type ownership struct {
 	Name, Label, Team string
 	Teams             []team
 	Admin             bool
+	Package           bool // a private package's name, which owners publish under rather than report
 }
 
 func (s *Server) ownershipOf(ctx context.Context, p principal, name string) (ownership, error) {
@@ -126,14 +127,32 @@ func (s *Server) ownershipOf(ctx context.Context, p principal, name string) (own
 	if err != nil {
 		return ownership{}, err
 	}
+	return s.ownershipWith(ctx, p, name, owner)
+}
+
+// packageOwnership is who may publish new versions of a private package.
+func (s *Server) packageOwnership(ctx context.Context, p principal, eco, name string) (ownership, error) {
+	var owner string
+	err := s.db.QueryRowContext(ctx, `SELECT owner FROM private_files WHERE eco=? AND name=? ORDER BY published_at LIMIT 1`, eco, name).Scan(&owner)
+	if err != nil && !errors.Is(err, sql.ErrNoRows) {
+		return ownership{}, err
+	}
+	o, err := s.ownershipWith(ctx, p, name, owner)
+	o.Package = true
+	return o, err
+}
+
+func (s *Server) ownershipWith(ctx context.Context, p principal, name, owner string) (ownership, error) {
 	o := ownership{Name: name, Label: ownerLabel(owner), Team: strings.TrimPrefix(owner, ownerTeam), Admin: p.Admin}
 	if !strings.HasPrefix(owner, ownerTeam) {
 		o.Team = ""
 	}
 	if p.Admin {
-		if o.Teams, err = s.allTeams(ctx); err != nil {
+		teams, err := s.allTeams(ctx)
+		if err != nil {
 			return ownership{}, err
 		}
+		o.Teams = teams
 	}
 	return o, nil
 }
@@ -185,9 +204,15 @@ func (s *Server) uiSetOwner(w http.ResponseWriter, r *http.Request) {
 		noticeRedirect(w, r, "/projects/"+strconv.FormatInt(id, 10), "owner-set")
 		return
 	}
-	if err := s.db.QueryRowContext(ctx, `SELECT id FROM builds WHERE name=? ORDER BY created_at DESC, id DESC LIMIT 1`, name).Scan(&id); err != nil {
+	if err := s.db.QueryRowContext(ctx, `SELECT id FROM builds WHERE name=? ORDER BY created_at DESC, id DESC LIMIT 1`, name).Scan(&id); err == nil {
+		noticeRedirect(w, r, "/builds/"+strconv.FormatInt(id, 10), "owner-set")
+		return
+	}
+	// A name with only private packages has no project or build to return to.
+	var eco string
+	if err := s.db.QueryRowContext(ctx, `SELECT eco FROM private_files WHERE name=? LIMIT 1`, name).Scan(&eco); err != nil {
 		s.serverError(w, r, err)
 		return
 	}
-	noticeRedirect(w, r, "/builds/"+strconv.FormatInt(id, 10), "owner-set")
+	noticeRedirect(w, r, pkgPath(eco, name)+"?tab=policy", "owner-set-package")
 }

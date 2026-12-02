@@ -339,9 +339,12 @@ up to 12 hours. Removing someone through SCIM ends their session, which covers t
 
 Set the window under **Settings**, or on a package's page. The most specific rule wins:
 
-1. A rule for that package.
-2. A rule for its registry (npm or Python).
-3. `PRATIQUE_QUARANTINE`, the server default of 168 hours.
+1. A window for that package.
+2. The team's window, for that team's tokens.
+3. A window for its registry (npm, Python, Composer or Go).
+4. `PRATIQUE_QUARANTINE`, the server default of 168 hours.
+
+At the package and registry levels, a window set in the config file wins over one set in the UI.
 
 A value of 0 turns quarantine off for that scope. Known malware is refused either way.
 
@@ -353,7 +356,8 @@ release then skips the rest of its quarantine only if all of these are true:
 - You already use a version the report affects: a client received it through Pratique, or a project's
   lockfile lists it.
 - Nothing suggests an account takeover: no new publisher, newly added install script, dropped provenance,
-  sudden release after silence, or remote dependency.
+  sudden release after silence, remote dependency, manifest mismatch, provenance that doesn't verify, or
+  build from another repository. A sign only counts while its rule isn't off.
 
 It only shortens quarantine. Malware reports, blocking rules and a person's decision still apply, and the
 package's page and **Activity** say why the release was let through. The risk that remains is a report
@@ -391,7 +395,7 @@ Anything a team doesn't set follows the Settings page. **What a team can't do:**
 - Override a quarantine rule set for one package, because that's the most specific decision.
 - If made in the UI, relax something the config file sets. A team in the config file can.
 
-To check a team's policy, open a package and choose the team next to **Decisions for**. People's sign-ins
+To check a team's policy, open a package's **Versions** tab and choose the team under **Team policy**. People's sign-ins
 and AI agents use the default policy.
 
 ### Who can report a project or build
@@ -467,8 +471,9 @@ prereleases published among them, Pratique fetches that record from the registry
 root and transparency log, and that it covers the exact file listed. It never fetches the package, so this
 also works in quarantine. A failure opens an incident, and so does a change of repository. Rules start on
 warn, so watch them before you block, and to hold a package to one repository, use **Require a repository**
-on its page. A release of that package published after you required it isn't cleared until its check has
-finished, and a check that can't finish counts as a mismatch. It needs outbound access to
+on its page. A release of that package published after you required it is flagged until its check has
+finished, and a check that can't finish counts as a mismatch. Set **Built from another repository** to block
+to refuse those releases instead of flagging them. It needs outbound access to
 `tuf-repo-cdn.sigstore.dev`, and if that's unavailable, releases of other packages stay unchecked rather
 than flagged. Many packages don't publish provenance, and that isn't flagged, unless
 you've required a repository. Composer has no equivalent.
@@ -675,6 +680,8 @@ go env -w GOPROXY=https://pratique.example.com/go GONOSUMDB= GONOPROXY= GOPRIVAT
 ```
 
 To use a token, add it to `~/.netrc` as `machine pratique.example.com login token password YOUR_TOKEN`.
+The machine must match the address's host, including its port if it has one, such as
+`pratique.example.com:8443`. Go only sends these credentials over HTTPS.
 
 Quarantine, threat data, exceptions, teams and the rules that use dates work as they do elsewhere, and
 `go.sum` works with `pratique inventory`. Go's protocol lists no hashes, so every file is verified against
@@ -763,8 +770,8 @@ can't be changed, and they skip quarantine and malware checks, because your team
 that a person sets still applies.
 
 A name belongs to the team, or the person, whose token published it first, so one leaked token can't
-publish over every internal package. To give a name to a team, an admin posts to **/ownership**, the same
-as for a project. A version that package managers treat as one already published, such as `1.0` for
+publish over every internal package. To give a name to a team, an admin uses **Owner** on the
+package's **Policy** tab. A version that package managers treat as one already published, such as `1.0` for
 `1.0.0`, `v1.0.0` or `1.0.0+build`, is refused.
 
 ## Alerts

@@ -337,6 +337,15 @@ func (s *Server) uiPackage(w http.ResponseWriter, r *http.Request) {
 		s.serverError(w, r, err)
 		return
 	}
+	var own *ownership
+	if private {
+		o, err := s.packageOwnership(ctx, principalOf(r), eco, name)
+		if err != nil {
+			s.serverError(w, r, err)
+			return
+		}
+		own = &o
+	}
 	var rels []release
 	var pol *policy.Policy
 	var infos map[string]versionInfo
@@ -521,7 +530,7 @@ func (s *Server) uiPackage(w http.ResponseWriter, r *http.Request) {
 		"UsedBy": usedBy, "Builds": builds, "RepeatedSignals": repeated, "Vulns": vulns, "VulnVersions": vulnVersions,
 		"Teams": teams, "ViewTeam": viewTeam,
 		"LatestVerified": latestVerified, "RequiredRepo": requiredRepo, "CanRequireRepo": eco == "npm" || eco == "pypi",
-		"Eco": eco, "Name": name, "Private": private, "Releases": rels, "Total": total, "Shown": len(rels),
+		"Eco": eco, "Name": name, "Private": private, "Ownership": own, "Releases": rels, "Total": total, "Shown": len(rels),
 		"Cleared": counts["cleared"], "Held": counts["held"], "Refused": counts["refused"],
 		"Overrides": ovs, "Events": events, "Quarantine": q, "QuarantineSource": source, "QuarantineValue": qValue, "QuarantineHours": qHours, "QuarantineManaged": s.managedQuarantine(eco, name),
 		"Expiries": expiryOptions, "Today": today, "Cols": cols,
