@@ -457,6 +457,8 @@ func (s *Server) uiPackage(w http.ResponseWriter, r *http.Request) {
 	}
 	vpage := newPager(pr2, matched, versionsPerPage)
 	rels = pageOf(rels, vpage)
+	today := installedToday(eco, allRels)
+	cols := versionColumns(rels)
 	ovs, err := s.overridesFor(ctx, eco, name)
 	if err != nil {
 		s.serverError(w, r, err)
@@ -508,11 +510,6 @@ func (s *Server) uiPackage(w http.ResponseWriter, r *http.Request) {
 		s.serverError(w, r, err)
 		return
 	}
-	tree, err := s.packageTree(ctx, eco, name, q0.Get("tq"), allRels)
-	if err != nil {
-		s.serverError(w, r, err)
-		return
-	}
 	if tab == "audit" {
 		if events, err = s.recentEvents(ctx, `eco=? AND name=?`, 100, eco, name); err != nil {
 			s.serverError(w, r, err)
@@ -520,15 +517,51 @@ func (s *Server) uiPackage(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 	s.render(w, r, http.StatusOK, "package", name, map[string]any{
-		"Removable": removableExceptions(ovs), "ExposedVersions": exposedVersions, "ExposedClients": exposedClients, "Tab": tab, "Selected": selected, "VPager": vpage, "Matched": matched, "Why": why, "Facets": facets, "Tree": tree, "PkgPath": pkgPath(eco, name),
+		"Removable": removableExceptions(ovs), "ExposedVersions": exposedVersions, "ExposedClients": exposedClients, "Tab": tab, "Selected": selected, "VPager": vpage, "Matched": matched, "Why": why, "Facets": facets, "PkgPath": pkgPath(eco, name),
 		"UsedBy": usedBy, "Builds": builds, "RepeatedSignals": repeated, "Vulns": vulns, "VulnVersions": vulnVersions,
 		"Teams": teams, "ViewTeam": viewTeam,
 		"LatestVerified": latestVerified, "RequiredRepo": requiredRepo, "CanRequireRepo": eco == "npm" || eco == "pypi",
 		"Eco": eco, "Name": name, "Private": private, "Releases": rels, "Total": total, "Shown": len(rels),
 		"Cleared": counts["cleared"], "Held": counts["held"], "Refused": counts["refused"],
 		"Overrides": ovs, "Events": events, "Quarantine": q, "QuarantineSource": source, "QuarantineValue": qValue, "QuarantineHours": qHours, "QuarantineManaged": s.managedQuarantine(eco, name),
-		"Expiries": expiryOptions,
+		"Expiries": expiryOptions, "Today": today, "Cols": cols,
 	})
+}
+
+// today is what a plain install resolves to now, and whether the newest release is being kept back.
+type today struct{ Cleared, Newest release }
+
+// installedToday finds the newest stable version that's cleared, which is what a plain install gets, and
+// the newest stable release overall. Clients follow the registry's own "latest" tag, which is nearly always
+// the highest version, so this is the answer in practice.
+func installedToday(eco string, rels []release) today {
+	var t today
+	newer := func(a, b string) bool { c, ok := policy.CompareVersions(a, b); return ok && c > 0 }
+	for _, r := range rels {
+		if r.Version == "" || isPrerelease(eco, r.Version) {
+			continue
+		}
+		if t.Newest.Version == "" || newer(r.Version, t.Newest.Version) {
+			t.Newest = r
+		}
+		if r.Status == "cleared" && (t.Cleared.Version == "" || newer(r.Version, t.Cleared.Version)) {
+			t.Cleared = r
+		}
+	}
+	return t
+}
+
+// versionColumns says which optional columns have anything to show on this page of versions.
+type columns struct{ Pinned, Provenance, Pulls bool }
+
+func versionColumns(rels []release) columns {
+	var c columns
+	for _, r := range rels {
+		c.Pinned = c.Pinned || r.Pinned != ""
+		c.Provenance = c.Provenance || (r.Provenance != nil && r.Provenance.Status != "none")
+		c.Pulls = c.Pulls || r.Pulls30 > 0
+	}
+	return c
 }
 
 // removableExceptions are the versions with an exception someone can remove here, which excludes ones
