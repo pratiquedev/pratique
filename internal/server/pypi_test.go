@@ -115,6 +115,15 @@ func TestRedirectedPyPIFileAddress(t *testing.T) {
 	code, b := w.get("/npm/demo")
 	var doc struct{ Error string }
 	if code != 401 || json.Unmarshal([]byte(b), &doc) != nil || !strings.Contains(doc.Error, "/connect") {
-		t.Fatalf("npm only shows a JSON error: %d %s", code, b)
+		t.Fatalf("missing token: %d %s", code, b)
+	}
+	// npm prints its own text for a 401, never the body, but it prints an npm-notice header.
+	resp, err := http.Get(w.front.URL + "/npm/demo")
+	if err != nil {
+		t.Fatal(err)
+	}
+	resp.Body.Close()
+	if !strings.Contains(resp.Header.Get("npm-notice"), "/connect") {
+		t.Fatalf("npm-notice: %q", resp.Header.Get("npm-notice"))
 	}
 }

@@ -109,9 +109,14 @@ func (s *Server) clientAuth(next http.Handler) http.Handler {
 		}
 		if !ok {
 			// A client that reached Pratique through a redirect at the network edge has no token for it yet,
-			// so the message says how to connect. npm only shows a message sent as JSON.
+			// so the message says how to connect. npm prints its own text for a 401 and never the body, but it
+			// does print an npm-notice header.
+			msg := "pratique: a valid client token is required. Create one at " + s.cfg.PublicURL + "/tokens, and set up your package manager as " + s.cfg.PublicURL + "/connect shows"
 			w.Header().Set("WWW-Authenticate", `Basic realm="pratique"`)
-			clientRefusal(w, r, http.StatusUnauthorized, "pratique: a valid client token is required. Create one at "+s.cfg.PublicURL+"/tokens, and set up your package manager as "+s.cfg.PublicURL+"/connect shows")
+			if strings.HasPrefix(r.URL.Path, "/npm/") {
+				w.Header().Set("npm-notice", msg)
+			}
+			clientRefusal(w, r, http.StatusUnauthorized, msg)
 			return
 		}
 		if p.Triage {
