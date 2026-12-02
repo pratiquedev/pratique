@@ -2,6 +2,7 @@ package server
 
 import (
 	"context"
+	"errors"
 	"net/http"
 	"net/url"
 	"path/filepath"
@@ -178,8 +179,12 @@ func (s *Server) uiSetMetadataCache(w http.ResponseWriter, r *http.Request) {
 	}
 	value, err := strconv.Atoi(r.PostFormValue("value"))
 	unit := time.Minute
-	if r.PostFormValue("unit") == "hours" {
+	switch r.PostFormValue("unit") {
+	case "minutes":
+	case "hours":
 		unit = time.Hour
+	default:
+		err = errors.New("unknown unit")
 	}
 	// Checked before multiplying, so a huge number can't overflow into something that looks valid.
 	if err != nil || value < 1 || value > int(maxMetadataCache/time.Minute) || time.Duration(value)*unit > maxMetadataCache {
@@ -211,6 +216,25 @@ func quarantineBack(r *http.Request, eco, name string) string {
 	return "/packages/" + eco + "/" + name
 }
 
+// formWindow reads a whole number of hours or days from a form. It refuses any other unit, and checks the
+// number before multiplying, so a huge one can't overflow into a short or negative quarantine.
+func formWindow(value, unit string, max time.Duration) (time.Duration, bool) {
+	n, err := strconv.Atoi(value)
+	var per time.Duration
+	switch unit {
+	case "hours":
+		per = time.Hour
+	case "days":
+		per = 24 * time.Hour
+	default:
+		return 0, false
+	}
+	if err != nil || n < 0 || int64(n) > int64(max/per) {
+		return 0, false
+	}
+	return time.Duration(n) * per, true
+}
+
 func (s *Server) uiSetQuarantine(w http.ResponseWriter, r *http.Request) {
 	defer s.forgetBlocked()
 	eco := r.PostFormValue("eco")
@@ -223,18 +247,13 @@ func (s *Server) uiSetQuarantine(w http.ResponseWriter, r *http.Request) {
 		s.message(w, r, http.StatusBadRequest, "That setting wasn't saved", "The registry or package name isn't valid.")
 		return
 	}
-	value, err := strconv.Atoi(r.PostFormValue("value"))
-	unit := time.Hour
-	if r.PostFormValue("unit") == "days" {
-		unit = 24 * time.Hour
-	}
-	window := time.Duration(value) * unit
-	if err != nil || value < 0 || window > maxQuarantine {
+	window, ok := formWindow(r.PostFormValue("value"), r.PostFormValue("unit"), maxQuarantine)
+	if !ok {
 		s.message(w, r, http.StatusBadRequest, "That setting wasn't saved", "Enter a whole number from 0 up to 365 days. Use 0 for no quarantine.")
 		return
 	}
 	ctx := r.Context()
-	_, err = s.db.ExecContext(ctx,
+	_, err := s.db.ExecContext(ctx,
 		`INSERT INTO quarantine (eco, name, seconds, actor, updated_at) VALUES (?,?,?,?,?)
 		 ON CONFLICT (eco, name) DO UPDATE SET seconds=excluded.seconds, actor=excluded.actor, updated_at=excluded.updated_at`,
 		eco, name, int64(window/time.Second), actorOf(r), s.now().Unix())

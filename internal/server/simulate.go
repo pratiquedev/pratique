@@ -8,7 +8,6 @@ import (
 	"log/slog"
 	"net/http"
 	"sort"
-	"strconv"
 	"strings"
 	"time"
 
@@ -254,13 +253,9 @@ func (s *Server) uiSimulate(w http.ResponseWriter, r *http.Request) {
 		page["RuleLabel"], page["Mode"], page["Param"] = proposed.Label, mode, proposed.Param
 	} else {
 		scopeEco = q.Get("eco")
-		value, err := strconv.Atoi(q.Get("value"))
-		unit := time.Hour
-		if q.Get("unit") == "days" {
-			unit = 24 * time.Hour
-		}
-		window = time.Duration(value) * unit
-		if ecoLabel(scopeEco) == "" || err != nil || value < 0 || window > maxQuarantine {
+		var ok bool
+		window, ok = formWindow(q.Get("value"), q.Get("unit"), maxQuarantine)
+		if ecoLabel(scopeEco) == "" || !ok {
 			s.message(w, r, http.StatusBadRequest, "That preview isn't valid", "Go back to Settings, and enter a whole number from 0 up to 365 days.")
 			return
 		}

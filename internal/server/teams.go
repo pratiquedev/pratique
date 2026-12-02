@@ -366,16 +366,12 @@ func (s *Server) uiSaveTeam(w http.ResponseWriter, r *http.Request) {
 	}
 	var seconds any
 	if r.PostFormValue("quarantine") == "custom" {
-		value, err := strconv.Atoi(r.PostFormValue("value"))
-		unit := time.Hour
-		if r.PostFormValue("unit") == "days" {
-			unit = 24 * time.Hour
-		}
-		if err != nil || value < 0 || value > 8760 || time.Duration(value)*unit > maxQuarantine {
+		window, ok := formWindow(r.PostFormValue("value"), r.PostFormValue("unit"), maxQuarantine)
+		if !ok {
 			s.message(w, r, http.StatusBadRequest, "That team wasn't saved", "Enter a quarantine from 0 up to 365 days. Use 0 for none.")
 			return
 		}
-		seconds = int64(time.Duration(value) * unit / time.Second)
+		seconds = int64(window / time.Second)
 	}
 	type saved struct {
 		code string
