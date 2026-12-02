@@ -317,3 +317,25 @@ func TestPrivatePackageOwnershipVersionsAndBlocks(t *testing.T) {
 		t.Fatalf("a blocked private version was served: %d", code)
 	}
 }
+
+// An admin can hand a private name on from its page, even with no project or build of that name.
+func TestPrivatePackageOwnerCanBeChanged(t *testing.T) {
+	w := newWorld(t)
+	first := w.mintToken(w.adminBrowser(), url.Values{"name": {"ci-a"}, "kind": {"bot"}, "publish": {"on"}, "expires_days": {"30"}})
+	other := w.mintToken(w.adminBrowser(), url.Values{"name": {"ci-b"}, "kind": {"bot"}, "publish": {"on"}, "expires_days": {"30"}})
+	wheel := []byte("wheel bytes")
+	if code := w.pypiUpload(first, "acme-core", "1.0.0", "acme_core-1.0.0-py3-none-any.whl", wheel, hexsum(wheel)); code != 200 {
+		t.Fatalf("first publish: %d", code)
+	}
+	admin := w.adminBrowser()
+	if _, page := w.page(admin, "/packages/pypi/acme-core?tab=policy"); !strings.Contains(page, "Only its owner can publish new versions") {
+		t.Fatal("the private package page should show its owner")
+	}
+	code, _, resp := w.form(admin, "/ownership", url.Values{"name": {"acme-core"}, "team": {""}})
+	if loc := resp.Header.Get("Location"); code != 303 || !strings.HasPrefix(loc, "/packages/pypi/acme-core?tab=policy") {
+		t.Fatalf("change owner: %d to %q", code, loc)
+	}
+	if code := w.pypiUpload(other, "acme-core", "1.1.0", "acme_core-1.1.0-py3-none-any.whl", wheel, hexsum(wheel)); code != 200 {
+		t.Fatalf("a freed name should be claimable: %d", code)
+	}
+}

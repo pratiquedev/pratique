@@ -220,7 +220,7 @@
 {{end}}
 
 {{if eq .Tab "policy"}}
-{{if .Private}}<p class="empty panel">Private packages skip quarantine and the risk rules. The team that published them answers for them.</p>{{else}}
+{{if .Private}}<p class="empty panel">Private packages skip quarantine, threat feeds and the risk rules, because your team published them. A block that a person sets still applies.</p>{{with .Ownership}}{{template "ownership" .}}{{end}}{{else}}
 <div class="columns columns-even">
   <section class="panel" id="quarantine">
     <div class="panel-head"><div><h2>Quarantine</h2><p class="muted">{{if .QuarantineManaged}}Set in the config file.{{else if eq .QuarantineSource "package"}}Set for this package.{{else if eq .QuarantineSource "registry"}}Inherited from the {{ecoLabel .Eco}} setting.{{else}}The server default.{{end}}</p></div>{{if .QuarantineManaged}}<span class="tag">In code</span>{{end}}</div>

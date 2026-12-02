@@ -20,7 +20,7 @@ index-url = {{.Scheme}}://token:{{$t}}@{{.Host}}/pypi/simple/</code></pre></div>
     <div><p class="small"><strong>uv</strong>, in your shell</p><pre><code id="use-uv">export UV_INDEX_PRATIQUE_USERNAME=token
 export UV_INDEX_PRATIQUE_PASSWORD={{$t}}</code></pre></div>
     <div><p class="small"><strong>Composer</strong>, in <code>auth.json</code></p><pre><code id="use-composer">{"http-basic": {"{{.Host}}": {"username": "token", "password": "{{$t}}"}}}</code></pre></div>
-    <div><p class="small"><strong>Go</strong>, in <code>~/.netrc</code></p><pre><code id="use-go">machine {{.HostName}} login token password {{$t}}</code></pre></div>
+    <div><p class="small"><strong>Go</strong>, in <code>~/.netrc</code></p><pre><code id="use-go">machine {{.Host}} login token password {{$t}}</code></pre></div>
   </div>
   <p class="small"><a href="/connect">The rest of each tool's setup</a></p>
   {{end}}
