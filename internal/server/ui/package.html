@@ -3,8 +3,7 @@
 
 {{define "content"}}{{with .Data}}
 {{$eco := .Eco}}{{$name := .Name}}{{$admin := $.User.Admin}}{{$expiries := .Expiries}}{{$private := .Private}}{{$base := .PkgPath}}{{$sel := .Selected}}
-<div class="pkg-layout">
-{{template "pkgtree" .Tree}}
+<div class="pkg-layout pkg-layout-single">
 <div class="pkg-main">
 {{template "notice" $}}
 
@@ -122,10 +121,13 @@
 {{if .ViewTeam}}<p class="muted small section-note">Showing what {{.ViewTeam}}'s tokens get. Quarantine settings are still everyone's.</p>{{end}}
 {{end}}
 
+{{with .Today}}{{if .Newest.Version}}
+<p class="install-today">{{if .Cleared.Version}}A new install gets <strong class="mono">{{.Cleared.Version}}</strong>.{{else}}No stable version is cleared, so a new install fails.{{end}}{{if ne .Newest.Version .Cleared.Version}} The newest release, <a class="mono" href="{{$base}}?version={{.Newest.Version}}#why">{{.Newest.Version}}</a>, is {{.Newest.Status}}{{with .Newest.Verdict.Until}}{{if not .IsZero}} until {{absolute .}}{{end}}{{end}}.{{end}}</p>
+{{end}}{{end}}
 {{if .Releases}}
 <div class="table-wrap">
 <table>
-  <thead><tr><th scope="col">Version</th><th scope="col">Decision</th><th scope="col">Rule</th><th scope="col">Published</th>{{if not .Private}}<th scope="col">Pinned sha256</th><th scope="col">Provenance</th><th scope="col" class="num">Pulls 30d</th><th scope="col"><span class="sr">Actions</span></th>{{end}}</tr></thead>
+  <thead><tr><th scope="col">Version</th><th scope="col">Decision</th><th scope="col">Rule</th><th scope="col">Published</th>{{if not .Private}}{{if $.Data.Cols.Pinned}}<th scope="col">Pinned sha256</th>{{end}}{{if $.Data.Cols.Provenance}}<th scope="col">Provenance</th>{{end}}{{if $.Data.Cols.Pulls}}<th scope="col" class="num">Pulls 30d</th>{{end}}<th scope="col"><span class="sr">Actions</span></th>{{end}}</tr></thead>
   <tbody>
   {{range .Releases}}
     <tr {{if and $sel (eq .Version $sel)}}aria-selected="true"{{end}}>
@@ -134,9 +136,9 @@
       <td class="cell-why" data-label="Rule">{{decisionRule .Verdict.Rule .Verdict.OK}}{{if ne .Verdict.Rule "age"}}<span class="cell-sub">{{title .Verdict.Reason}}</span>{{end}}{{if and $admin (eq .Verdict.Rule "override") (index $.Data.Removable .Version)}}<form action="/overrides/delete" method="post" class="inline-remove"><input type="hidden" name="eco" value="{{$eco}}"><input type="hidden" name="name" value="{{$name}}"><input type="hidden" name="version" value="{{.Version}}"><button type="submit" class="button button-small">Remove exception<span class="sr"> for {{.Version}}</span></button></form>{{end}}{{if .Verdict.Signals}}<ul class="signals">{{range .Unique}}<li title="{{.Detail}}"><strong>{{ruleLabel .Code}}:</strong> {{.Detail}}</li>{{end}}{{range .Repeated}}<li title="{{.Detail}}"><strong>{{ruleLabel .Code}}</strong></li>{{end}}{{if .Vulns}}<li><details class="vuln-summary"><summary><strong>Known vulnerabilities:</strong> {{len .Vulns}}{{with (index .Vulns 0).Sev}}, worst {{.}}{{end}}</summary><ul class="vuln-list">{{range .Vulns}}<li>{{template "vuln" .}}</li>{{end}}</ul></details></li>{{end}}</ul>{{end}}{{range .Assessments}}{{template "assessment" .}}{{end}}</td>
       <td class="nowrap" data-label="Published">{{if .Published.IsZero}}<span class="muted">Unknown</span>{{else}}<span title="{{absolute .Published}}">{{.Published.UTC.Format "2 Jan 2006"}}</span>{{end}}<span class="cell-sub">{{if eq .Status "held"}}{{with .Verdict.Until}}{{if not .IsZero}}Clears {{ago .}}{{end}}{{end}}{{else if .Requests}}Requested {{plural .Requests "time"}}{{else if .PulledBy}}Pulled by {{plural (len .PulledBy) "client"}}{{else}}Not requested{{end}}</span>{{if and (ne .Status "cleared") .PulledBy}}<span class="cell-sub count-held">Already pulled by {{join .PulledBy ", "}}</span>{{end}}</td>
       {{if not $private}}
-      <td class="nowrap mono small" data-label="Pinned sha256">{{if .Pinned}}<span title="{{.Pinned}}">{{shortHash .Pinned}}</span>{{else}}<span class="muted">Not stored</span>{{end}}</td>
-      <td class="nowrap" data-label="Provenance">{{with .Provenance}}{{if eq .Status "verified"}}<span class="tag tag-good" title="Signed by {{.RepoName}}">Verified</span>{{else if eq .Status "invalid"}}<span class="tag tag-bad">Doesn't verify</span>{{else if .PinMismatch}}<span class="tag tag-bad">Wrong repo</span>{{else}}<span class="tag">{{title .Status}}</span>{{end}}{{else}}<span class="tag">None</span>{{end}}</td>
-      <td class="num mono" data-label="Pulls 30d">{{comma .Pulls30}}</td>
+      {{if $.Data.Cols.Pinned}}<td class="nowrap mono small" data-label="Pinned sha256">{{if .Pinned}}<span title="{{.Pinned}}">{{shortHash .Pinned}}</span>{{else}}<span class="muted">Not stored</span>{{end}}</td>{{end}}
+      {{if $.Data.Cols.Provenance}}<td class="nowrap" data-label="Provenance">{{with .Provenance}}{{if eq .Status "verified"}}<span class="tag tag-good" title="Signed by {{.RepoName}}">Verified</span>{{else if eq .Status "invalid"}}<span class="tag tag-bad">Doesn't verify</span>{{else if .PinMismatch}}<span class="tag tag-bad">Wrong repo</span>{{else}}<span class="tag">{{title .Status}}</span>{{end}}{{else}}<span class="tag">None</span>{{end}}</td>{{end}}
+      {{if $.Data.Cols.Pulls}}<td class="num mono" data-label="Pulls 30d">{{comma .Pulls30}}</td>{{end}}
       <td class="cell-actions">
         <details class="row-menu">
           <summary aria-label="Actions for {{.Version}}">{{template "icon" "dots"}}</summary>

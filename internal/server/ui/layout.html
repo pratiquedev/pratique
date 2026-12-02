@@ -16,7 +16,7 @@
 <aside class="sidebar" aria-label="Sidebar">
   <a class="brand" href="/" title="Pratique">
     <span class="brand-mark"><span class="mark" aria-hidden="true"></span></span>
-    <span class="brand-text"><span class="brand-name">Pratique</span><span class="brand-sub">{{.Instance}}, {{if .Firewall}}firewall{{else}}artifactory{{end}} mode</span></span>
+    <span class="brand-text"><span class="brand-name">Pratique</span><span class="brand-sub" title="{{.Instance}}, {{if .Firewall}}firewall{{else}}artifactory{{end}} mode">{{.Instance}}{{if .Firewall}}, firewall mode{{end}}</span></span>
   </a>
   <form class="side-search" action="/packages" method="get" role="search">
     {{template "icon" "search"}}<label class="sr" for="side-q">Search packages</label><input id="side-q" name="q" autocomplete="off" spellcheck="false" placeholder="Search packages">
@@ -28,18 +28,22 @@
     {{template "navlink" (navItem . "/threats" "threats" "shield" "Threats stopped")}}
     <a href="/incidents" title="Incidents" {{if eq .Nav "incidents"}}aria-current="page"{{end}}>{{template "icon" "alert"}}<span class="nav-text">Incidents</span>{{if .OpenIncidents}}<span class="badge badge-alert">{{.OpenIncidents}}<span class="sr"> open</span></span><span class="rail-dot" aria-hidden="true"></span>{{end}}</a>
     <a href="/exceptions" title="Blocked and allowed" {{if eq .Nav "exceptions"}}aria-current="page"{{end}}>{{template "icon" "inbox"}}<span class="nav-text">Blocked and allowed</span>{{if .PendingRequests}}<span class="badge">{{.PendingRequests}}<span class="sr"> requests pending</span></span>{{end}}</a>
+    <div class="nav-label">Inventory</div>
     {{template "navlink" (navItem . "/projects" "projects" "layers" "Projects")}}
     {{template "navlink" (navItem . "/builds" "builds" "hammer" "Builds")}}
     <div class="nav-label">Policy</div>
+    {{template "navlink" (navItem . "/settings" "settings" "sliders" "Settings")}}
     {{template "navlink" (navItem . "/teams" "teams" "users" "Teams")}}
     {{template "navlink" (navItem . "/feeds" "feeds" "radar" "Threat feeds")}}
-    {{if .User.Admin}}{{template "navlink" (navItem . "/reports" "reports" "file" "Reports")}}{{end}}
-    <div class="nav-label">Administration</div>
-    {{if .User.Admin}}{{template "navlink" (navItem . "/people" "people" "person" "People")}}{{end}}
-    {{template "navlink" (navItem . "/tokens" "tokens" "key" "Access tokens")}}
-    {{if and .User.Admin (not .Firewall)}}{{template "navlink" (navItem . "/storage" "storage" "disk" "Storage")}}{{end}}
+    <div class="nav-label">Set up</div>
     {{template "navlink" (navItem . "/connect" "connect" "plug" "Connect clients")}}
-    {{template "navlink" (navItem . "/settings" "settings" "sliders" "Settings")}}
+    {{template "navlink" (navItem . "/tokens" "tokens" "key" "Access tokens")}}
+    {{if .User.Admin}}
+    <div class="nav-label">Administration</div>
+    {{template "navlink" (navItem . "/people" "people" "person" "People")}}
+    {{template "navlink" (navItem . "/reports" "reports" "file" "Reports")}}
+    {{if not .Firewall}}{{template "navlink" (navItem . "/storage" "storage" "disk" "Storage")}}{{end}}
+    {{end}}
   </nav>
   <div class="account">
     <span class="avatar" aria-hidden="true">{{initial .User.Actor}}</span>
@@ -53,7 +57,7 @@
 <div class="frame">
 <div class="surface">
   <header class="topbar">
-    <nav class="crumbs-bar" aria-label="Breadcrumb"><ol>{{block "crumbs" .}}<li><a href="/">{{.Instance}}</a></li><li aria-current="page">{{.Title}}</li>{{end}}</ol></nav>
+    <nav class="crumbs-bar" aria-label="Breadcrumb"><ol>{{block "crumbs" .}}{{if ne .Title "Overview"}}<li><a href="/">Overview</a></li>{{end}}<li aria-current="page">{{.Title}}</li>{{end}}</ol></nav>
     <div class="topbar-actions">{{block "actions" .}}{{end}}</div>
   </header>
   <main id="main">

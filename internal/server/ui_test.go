@@ -640,3 +640,20 @@ func TestUnreachedStepsAreShown(t *testing.T) {
 		t.Fatal("the nine checks after the block should be listed as not reached")
 	}
 }
+
+// The package page answers what a plain install gets, and hides columns with nothing to show.
+func TestInstalledTodayAndColumns(t *testing.T) {
+	rels := []release{
+		{Version: "2.0.0-rc.1", Status: "cleared"},
+		{Version: "1.10.0", Status: "held"},
+		{Version: "1.9.0", Status: "cleared"},
+		{Version: "1.2.0", Status: "cleared", Pulls30: 3},
+	}
+	got := installedToday("npm", rels)
+	if got.Cleared.Version != "1.9.0" || got.Newest.Version != "1.10.0" {
+		t.Fatalf("got %s and %s", got.Cleared.Version, got.Newest.Version)
+	}
+	if c := versionColumns(rels); c.Pinned || c.Provenance || !c.Pulls {
+		t.Fatalf("columns: %+v", c)
+	}
+}

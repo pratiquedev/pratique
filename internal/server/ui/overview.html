@@ -56,7 +56,7 @@
 {{with .Chart}}
 <section class="panel" aria-labelledby="chart-title">
   <div class="panel-head">
-    <div><h2 id="chart-title">Decisions per {{.Unit}}</h2><p class="muted">Cleared on the left axis. Held and refused on the right, so small numbers stay visible.</p></div>
+    <div><h2 id="chart-title">Decisions per {{.Unit}}</h2><p class="muted">Cleared above, held and refused below, each on its own scale so small numbers stay visible.</p></div>
     <ul class="legend" aria-label="Totals">
       <li><span class="legend-line" aria-hidden="true"></span>Cleared <strong>{{comma .Cleared}}</strong></li>
       <li><span class="dot dot-held" aria-hidden="true"></span>Held <strong>{{comma .Held}}</strong></li>
@@ -65,9 +65,12 @@
   </div>
   {{if .HasData}}
   {{$c := .}}
-  <div class="chart-scroll"><svg class="chart chart-wide" viewBox="0 0 {{.W}} {{.H}}" role="img" aria-label="Cleared downloads as an area, with held and refused as stacked bars on their own scale. A table follows.">
+  <div class="chart-scroll"><svg class="chart chart-wide" viewBox="0 0 {{.W}} {{.H}}" role="img" aria-label="Cleared downloads as an area, and below it held and refused as stacked bars on their own scale. A table follows.">
     {{range .LeftTicks}}<line class="grid" x1="{{$c.Left}}" x2="{{$c.Right}}" y1="{{.Y}}" y2="{{.Y}}"/><text class="tick" x="36" y="{{.Y}}" text-anchor="end" dominant-baseline="middle">{{.Label}}</text>{{end}}
-    {{range .RightTicks}}<text class="tick tick-held" x="964" y="{{.Y}}" dominant-baseline="middle">{{.Label}}</text>{{end}}
+    {{range .RightTicks}}<line class="grid" x1="{{$c.Left}}" x2="{{$c.Right}}" y1="{{.Y}}" y2="{{.Y}}"/><text class="tick tick-held" x="36" y="{{.Y}}" text-anchor="end" dominant-baseline="middle">{{.Label}}</text>{{end}}
+    <line class="axis" x1="{{.Left}}" x2="{{.Right}}" y1="{{.Mid}}" y2="{{.Mid}}"/>
+    <text class="tick" x="{{.Right}}" y="{{.Top}}" text-anchor="end">Cleared</text>
+    <text class="tick tick-held" x="{{.Right}}" y="{{.Lower}}" text-anchor="end" dy="-4">Held and refused</text>
     <path class="area" d="{{.Area}}"/>
     {{range .Slots}}<g class="slot"><title>{{.Tip}}</title><rect class="hit" x="{{.X}}" y="{{$c.Top}}" width="{{.W}}" height="200"/>{{if .Held}}<rect class="seg-held" x="{{.BarX}}" y="{{.HeldY}}" width="{{.BarW}}" height="{{.HeldH}}" rx="2"/>{{end}}{{if .Refused}}<rect class="seg-refused" x="{{.BarX}}" y="{{.RefusedY}}" width="{{.BarW}}" height="{{.RefusedH}}" rx="2"/>{{end}}</g>{{end}}
     <path class="line" d="{{.Line}}"/>

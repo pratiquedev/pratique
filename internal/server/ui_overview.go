@@ -100,6 +100,7 @@ type chartSlot struct {
 
 type decisionChart struct {
 	W, H, Left, Right, Top, Base float64
+	Mid, Lower                   float64 // the cleared band ends at Mid; held and refused start at Lower
 	Line, Area                   string
 	Slots                        []chartSlot
 	LeftTicks, RightTicks        []chartTick
@@ -197,12 +198,14 @@ func (s *Server) buildDecisionChart(ctx context.Context, rg overviewRange) (deci
 	}
 	c.HasData = c.Cleared+c.Held+c.Refused > 0
 	leftMax, rightMax := float64(niceCeil(maxCleared)), float64(niceCeil(maxBlocked))
-	h := c.Base - c.Top
-	for i, f := range []float64{0, 0.5, 1} {
-		y := c.Base - f*h
-		c.LeftTicks = append(c.LeftTicks, chartTick{y, shortCount(int(f * leftMax))})
-		c.RightTicks = append(c.RightTicks, chartTick{y, shortCount(int(f * rightMax))})
-		_ = i
+	// Two bands on one time axis, each with its own scale: one chart with two axes is easy to misread.
+	c.Mid, c.Lower = c.Top+112, c.Top+140
+	topH, lowH := c.Mid-c.Top, c.Base-c.Lower
+	for _, f := range []float64{0, 0.5, 1} {
+		c.LeftTicks = append(c.LeftTicks, chartTick{c.Mid - f*topH, shortCount(int(f * leftMax))})
+	}
+	for _, f := range []float64{0, 1} {
+		c.RightTicks = append(c.RightTicks, chartTick{c.Base - f*lowH, shortCount(int(f * rightMax))})
 	}
 	slotW := (c.Right - c.Left) / float64(n)
 	barW := math.Max(2, math.Min(slotW*0.55, 22))
@@ -213,9 +216,9 @@ func (s *Server) buildDecisionChart(ctx context.Context, rg overviewRange) (deci
 		x := c.Left + float64(i)*slotW
 		cx := x + slotW/2
 		sl := chartSlot{X: x, W: slotW, BarX: cx - barW/2, BarW: barW, Cleared: v[0], Held: v[1], Refused: v[2]}
-		sl.HeldH = float64(v[1]) / rightMax * h
+		sl.HeldH = float64(v[1]) / rightMax * lowH
 		sl.HeldY = c.Base - sl.HeldH
-		sl.RefusedH = float64(v[2]) / rightMax * h
+		sl.RefusedH = float64(v[2]) / rightMax * lowH
 		sl.RefusedY = sl.HeldY - sl.RefusedH
 		label := at.UTC().Format("15:04")
 		if rg.Step >= 24*time.Hour {
@@ -234,11 +237,11 @@ func (s *Server) buildDecisionChart(ctx context.Context, rg overviewRange) (deci
 		}
 		c.Slots = append(c.Slots, sl)
 		xs = append(xs, cx)
-		ys = append(ys, c.Base-float64(v[0])/leftMax*h)
+		ys = append(ys, c.Mid-float64(v[0])/leftMax*topH)
 	}
-	c.Line = smoothPath(xs, ys, c.Base)
+	c.Line = smoothPath(xs, ys, c.Mid)
 	if len(xs) > 0 {
-		c.Area = fmt.Sprintf("%s L%.1f,%.1f L%.1f,%.1f Z", c.Line, xs[len(xs)-1], c.Base, xs[0], c.Base)
+		c.Area = fmt.Sprintf("%s L%.1f,%.1f L%.1f,%.1f Z", c.Line, xs[len(xs)-1], c.Mid, xs[0], c.Mid)
 	}
 	return c, nil
 }
@@ -438,7 +441,13 @@ func (s *Server) quarantineQueue(ctx context.Context, limit int) ([]queuedReleas
 	if err := rows.Err(); err != nil {
 		return nil, 0, err
 	}
-	sort.Slice(all, func(i, j int) bool { return all[i].Until.Before(all[j].Until) })
+	// Stable releases first, then by when they clear, so the few shown aren't nightly or canary builds.
+	sort.Slice(all, func(i, j int) bool {
+		if pi, pj := isPrerelease(all[i].Eco, all[i].Version), isPrerelease(all[j].Eco, all[j].Version); pi != pj {
+			return pj
+		}
+		return all[i].Until.Before(all[j].Until)
+	})
 	total := len(all)
 	if len(all) > limit {
 		all = all[:limit]
