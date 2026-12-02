@@ -310,6 +310,7 @@ func (s *Server) uiActivity(w http.ResponseWriter, r *http.Request) {
 		v.Set("before", strconv.FormatInt(events[activityPageSize-1].ID, 10))
 		nextLink = activityLink("/activity", v)
 	}
+	events = mergeWarnings(events)
 	var actors []actorSummary
 	anonymous := false
 	if downloads {
@@ -822,6 +823,23 @@ func (s *Server) uiRenewOverride(w http.ResponseWriter, r *http.Request) {
 	noticeRedirect(w, r, "/exceptions", "exception-renewed")
 }
 
+// mergeWarnings drops the cleared event that a flagged one follows. A download with warnings is logged
+// twice, so filters and counts see both, but on the page it's one download. Events are newest first.
+func mergeWarnings(events []event) []event {
+	out := events[:0:0]
+	for i := 0; i < len(events); i++ {
+		e := events[i]
+		out = append(out, e)
+		if e.Action == "flagged" && i+1 < len(events) {
+			n := events[i+1]
+			if n.Action == "cleared" && n.Actor == e.Actor && n.Eco == e.Eco && n.Name == e.Name && n.Version == e.Version && n.File == e.File {
+				i++
+			}
+		}
+	}
+	return out
+}
+
 // blockedSnapshot is what's blocked today, worked out for the whole list at once. Doing that takes a
 // look at every package, too much to repeat each time someone opens or pages through the list.
 type blockedSnapshot struct {
@@ -832,13 +850,30 @@ type blockedSnapshot struct {
 
 const blockedExceptionsPageSize = 25
 
+// blockedWait is how long opening the list waits for a fresh one after a new refusal or hold.
+const blockedWait = 3 * time.Second
+
 // blockedList returns the snapshot. One that's a little old is shown straight away while a new one is
 // worked out in the background, and only with none at all does a request wait.
 func (s *Server) blockedList(ctx context.Context) (*blockedSnapshot, error) {
 	snap := s.blockedSnap.Load()
 	if snap != nil && s.blockedMaxAge > 0 {
-		if s.now().Sub(snap.at) >= s.blockedMaxAge {
-			s.refreshBlocked(context.WithoutCancel(ctx))
+		if s.now().Sub(snap.at) < s.blockedMaxAge {
+			return snap, nil
+		}
+		fresh := s.refreshBlocked(context.WithoutCancel(ctx))
+		// Something was refused or held since: the old list would say nothing is, so wait a little for
+		// the new one. A slow refresh still shows the old list, with its time, rather than nothing.
+		if !s.blockedDirty.Load() {
+			return snap, nil
+		}
+		select {
+		case r := <-fresh:
+			if r.Err == nil {
+				return r.Val.(*blockedSnapshot), nil
+			}
+		case <-time.After(blockedWait):
+		case <-ctx.Done():
 		}
 		return snap, nil
 	}
@@ -857,6 +892,7 @@ func (s *Server) refreshBlocked(ctx context.Context) <-chan singleflight.Result 
 	return s.blockedFlight.DoChan("blocked", func() (any, error) {
 		ctx, cancel := context.WithTimeout(ctx, 5*time.Minute)
 		defer cancel()
+		s.blockedDirty.Store(false) // before reading, so a decision made during the refresh marks it again
 		logged, err := s.loggedBlocks(ctx, s.now().Add(-30*24*time.Hour).Unix())
 		if err != nil {
 			return nil, err

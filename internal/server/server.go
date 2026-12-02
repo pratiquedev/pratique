@@ -100,6 +100,7 @@ type Server struct {
 	blockedFlight     singleflight.Group
 	blockedSnap       atomic.Pointer[blockedSnapshot]
 	blockedMaxAge     time.Duration // how long the blocked list is reused; 0 always works it out
+	blockedDirty      atomic.Bool   // a refusal or hold was logged since the blocked list was worked out
 	provenanceQueued  sync.Map      // releases already asked about, to spare the database
 	sigstore          sigstoreVerifier
 	verifyAttestation func(bundle []byte, algorithm string, digest []byte) (buildIdentity, error) // replaced in tests

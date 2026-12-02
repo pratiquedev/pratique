@@ -62,7 +62,7 @@
 
 <section class="section" id="blocked">
   <div class="section-head"><h2>Blocked by a person or an AI{{if .BlockTotal}} <span class="count">{{.BlockTotal}}</span>{{end}}</h2></div>
-  {{if .Blocks}}{{template "exception-table" .Blocks}}{{template "pager" .BlockPager}}{{else if .Q}}<p class="empty panel">Nobody has blocked anything matching “{{.Q}}”.</p>{{else}}<p class="empty panel">Nobody has blocked a package this way. To do that, open the package and choose <strong>Set exception</strong>.</p>{{end}}
+  {{if .Blocks}}{{template "exception-table" .Blocks}}{{template "pager" .BlockPager}}{{else if .Q}}<p class="empty panel">Nobody has blocked anything matching “{{.Q}}”.</p>{{else}}<p class="empty panel">Nobody has blocked a package this way. To do that, open the package and choose <strong>Block package</strong>, or <strong>Set exception</strong> in one version's menu.</p>{{end}}
 </section>
 <details class="panel decision-panel section">
   <summary>How decisions work</summary>

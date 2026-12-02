@@ -1,5 +1,6 @@
 // Small conveniences on top of pages that work without JavaScript: one menu open at a time, menus
-// that close on an outside click or Escape, filters that apply when ticked, and copy buttons.
+// that close on an outside click or Escape, filters that apply when ticked, copy buttons, and a warning
+// before unsaved settings are lost.
 "use strict";
 document.documentElement.classList.add("js");
 
@@ -48,4 +49,31 @@ document.addEventListener("click", async (e) => {
   } catch {
     // Copying can be refused, for example on plain HTTP. The text stays selectable.
   }
+});
+
+// Each code block on the Connect page gets a copy button. Without JavaScript the text stays selectable.
+for (const [i, code] of document.querySelectorAll(".snippets pre > code").entries()) {
+  code.id ||= "snippet-" + i;
+  const button = document.createElement("button");
+  button.type = "button";
+  button.className = "button button-small snippet-copy";
+  button.dataset.copy = code.id;
+  button.append("Copy");
+  code.parentElement.after(button);
+}
+
+// Each setting saves on its own. Saving one leaves the page, so any other changed setting would be lost:
+// mark changed rows, and let the browser warn before they go.
+const unsaved = new Set();
+for (const type of ["input", "change"]) {
+  document.addEventListener(type, (e) => {
+    const form = e.target.closest && e.target.closest("form.setting-row");
+    if (!form) return;
+    unsaved.add(form);
+    form.classList.add("unsaved");
+  });
+}
+document.addEventListener("submit", (e) => unsaved.delete(e.target));
+window.addEventListener("beforeunload", (e) => {
+  if (unsaved.size) e.preventDefault();
 });

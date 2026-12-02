@@ -158,7 +158,9 @@ func eventListing(e event) *listingEvent {
 
 func eventLabel(e event) string {
 	switch e.Action {
-	case "cleared", "held", "refused", "incident", "published", "flagged":
+	case "flagged":
+		return "Cleared, with warnings"
+	case "cleared", "held", "refused", "incident", "published":
 		return titleCase(e.Action)
 	case "inventory":
 		return "Project"

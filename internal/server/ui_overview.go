@@ -52,7 +52,7 @@ func (s *Server) countDecisions(ctx context.Context, from, to time.Time) (decisi
 	err := s.db.QueryRowContext(ctx, `SELECT
 		(SELECT count(*) FROM events WHERE ts>=? AND ts<? AND action IN ('cleared','held','refused') AND file<>''),
 		(SELECT count(*) FROM events WHERE ts>=? AND ts<? AND action='cleared'),
-		(SELECT count(*) FROM events WHERE ts>=? AND ts<? AND action='refused'),
+		(SELECT count(*) FROM (SELECT DISTINCT eco, name, version FROM events WHERE ts>=? AND ts<? AND action='refused') r),
 		(SELECT count(*) FROM (SELECT DISTINCT eco, name, version FROM events WHERE ts>=? AND ts<? AND action='held') h),
 		(SELECT count(*) FROM (SELECT DISTINCT eco, name FROM events WHERE ts>=? AND ts<? AND action='held') p),
 		(SELECT count(DISTINCT actor) FROM events WHERE ts>=? AND ts<? AND action IN ('cleared','held','refused')),

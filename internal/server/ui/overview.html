@@ -34,7 +34,7 @@
     <div class="kpi-foot">From {{plural $cur.Clients "client"}}</div>
   </a>
   <a class="kpi" href="/activity?status=cleared">
-    <div class="kpi-top"><span>Cleared</span>{{with .ClearedShare}}<span class="tag tag-mono" title="Share of files requested">{{.}}</span>{{end}}</div>
+    <div class="kpi-top"><span>Files cleared</span>{{with .ClearedShare}}<span class="tag tag-mono" title="Share of files requested">{{.}}</span>{{end}}</div>
     <div class="kpi-value">{{comma $cur.Cleared}}</div>
     <div class="kpi-foot">Hash verified on every file</div>
     <div class="kpi-foot">{{if $.Firewall}}Deleted after delivery{{else}}{{comma $cur.FirstSeen}} stored for the first time{{end}}</div>
@@ -46,10 +46,10 @@
     <div class="kpi-foot">{{with .NextClear}}Next clears in {{.}}{{else}}Clients get the newest cleared version{{end}}</div>
   </a>
   <a class="kpi" href="/activity?status=refused">
-    <div class="kpi-top"><span>Refused</span>{{if $cur.Malware}}<span class="tag tag-refused">{{$cur.Malware}} malware</span>{{end}}</div>
+    <div class="kpi-top"><span>Versions refused</span>{{if $cur.Malware}}<span class="tag tag-refused">{{$cur.Malware}} malware</span>{{end}}</div>
     <div class="kpi-value">{{comma $cur.Refused}}</div>
     <div class="kpi-foot">{{if $.OpenIncidents}}{{plural $.OpenIncidents "open incident"}}{{else}}No open incidents{{end}}</div>
-    <div class="kpi-foot">Every refusal names its rule</div>
+    <div class="kpi-foot">In listings and downloads</div>
   </a>
 </div>
 

@@ -1113,3 +1113,11 @@ a.tag:hover { border-color: var(--border-strong); text-decoration: underline; }
 .token-uses { display: grid; grid-template-columns: repeat(auto-fit, minmax(18rem, 1fr)); gap: 4px 16px; margin-top: 8px; }
 .token-uses pre { margin-top: 4px; white-space: pre-wrap; overflow-wrap: anywhere; }
 .token-created h3 { margin-top: 16px; }
+
+/* Connect: long commands wrap instead of hiding past the edge. Copying keeps the original lines. */
+.snippets pre { white-space: pre-wrap; overflow-wrap: anywhere; }
+.snippet-copy { margin-top: -2px; }
+
+/* Settings: a changed row that isn't saved yet. */
+.setting-row.unsaved { box-shadow: inset 3px 0 0 var(--held); padding-left: 12px; }
+.setting-row.unsaved::after { content: "Not saved yet"; flex-basis: 100%; color: var(--held-text); font-size: 12px; }
