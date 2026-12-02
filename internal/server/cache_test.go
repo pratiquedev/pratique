@@ -439,3 +439,34 @@ func TestMetadataCacheInTheConfigFile(t *testing.T) {
 		t.Fatal("the page should say where it's set")
 	}
 }
+
+// After a new hold or refusal, an old list would say nothing is blocked. The page waits for the new one.
+func TestBlockedListWaitsAfterANewDecision(t *testing.T) {
+	w := newWorld(t)
+	w.logBlocked("early", "held", 1)
+	w.s.blockedMaxAge = time.Minute
+	admin := w.adminBrowser()
+	if _, page := w.page(admin, "/exceptions"); !strings.Contains(page, ">early-00<") {
+		t.Fatal("first look")
+	}
+	w.s.now = func() time.Time { return clock.Add(2 * time.Minute) }
+	w.logBlocked("late", "held", 1)
+	if _, page := w.page(admin, "/exceptions"); !strings.Contains(page, ">late-00<") {
+		t.Fatal("a hold logged after the old list should show on the next look")
+	}
+}
+
+// A download with warnings is logged twice, but shows as one row.
+func TestWarningsMergeIntoTheirDownload(t *testing.T) {
+	e := event{Actor: "dev", Eco: "npm", Name: "a", Version: "1.0.0", File: "a-1.0.0.tgz"}
+	flagged, cleared, other := e, e, e
+	flagged.Action, cleared.Action = "flagged", "cleared"
+	other.Action, other.Version = "cleared", "2.0.0"
+	got := mergeWarnings([]event{flagged, cleared, other})
+	if len(got) != 2 || got[0].Action != "flagged" || got[1].Version != "2.0.0" {
+		t.Fatalf("got %+v", got)
+	}
+	if eventLabel(flagged) != "Cleared, with warnings" || decisionRule("age", true) != "" {
+		t.Fatal("labels")
+	}
+}

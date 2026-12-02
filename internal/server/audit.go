@@ -56,6 +56,9 @@ func runAuditKeygen() error {
 // concurrent writers, including other replicas, append one at a time. The write ignores request
 // cancellation, because a client hanging up mustn't erase a record of what it did.
 func (s *Server) logEvent(ctx context.Context, e event) {
+	if e.Action == "refused" || e.Action == "held" {
+		s.blockedDirty.Store(true)
+	}
 	ctx = context.WithoutCancel(ctx)
 	if err := s.appendEvent(ctx, e); err != nil {
 		slog.Error("audit log write failed", "err", err, "action", e.Action, "name", e.Name)

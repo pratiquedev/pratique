@@ -31,7 +31,7 @@
       <div class="row-menu-list install-cmd"><pre><code id="install-cmd">{{if eq .Eco "npm"}}npm install {{.Name}}{{else if eq .Eco "pypi"}}pip install {{.Name}}{{else if eq .Eco "composer"}}composer require {{.Name}}{{else}}go get {{.Name}}{{end}}</code></pre><button type="button" class="button button-small js-only" data-copy="install-cmd">{{template "icon" "copy"}}Copy</button><p class="muted small">Through Pratique once the client is <a href="/connect">connected</a>.</p></div>
     </details>
     {{if $admin}}<a class="button" href="{{$base}}?tab=policy#quarantine">Set quarantine</a>
-    <a class="button button-danger" href="{{$base}}?tab=policy#exceptions">{{template "icon" "ban"}}Block package</a>{{end}}
+    <a class="button" href="{{$base}}?tab=policy#exceptions">{{template "icon" "ban"}}Block package</a>{{end}}
   </div>
   {{end}}
 </header>

@@ -362,6 +362,9 @@ func (s *Server) latestRequest(ctx context.Context, eco, name, version string) *
 
 // decisionRule names the rule behind one decision. A person's exception reads as what it did.
 func decisionRule(rule string, ok bool) string {
+	if rule == "age" {
+		return "" // no rule applied: the release is simply old enough
+	}
 	if rule == "override" {
 		if ok {
 			return "Allowed by a person"
