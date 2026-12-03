@@ -21,11 +21,11 @@ import (
 
 const (
 	intelTTL      = time.Hour
+	recheckEvery  = time.Hour
+	maxIntelBytes = 64 << 20
 	// intelMaxStale is how long a cached copy stands in for OSV during an outage. Past it, the package
 	// can't be evaluated and isn't served, rather than trusting threat data that may be weeks old.
 	intelMaxStale = 7 * 24 * time.Hour
-	recheckEvery  = time.Hour
-	maxIntelBytes = 64 << 20
 )
 
 // versionsInUse lists the versions clients have received, or that a project's lockfile uses. A stored
