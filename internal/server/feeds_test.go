@@ -197,6 +197,17 @@ func TestCustomFeeds(t *testing.T) {
 	if code, _ := w.get("/npm/bad-one-version/-/bad-one-version-1.1.0.tgz"); code != 200 {
 		t.Fatalf("removed from the list: %d", code)
 	}
+	// Removing a feed from the config file retires it, while other feeds stay.
+	w.s.cfg.Managed.Feeds = w.s.cfg.Managed.Feeds[1:]
+	if err := w.s.syncCustomFeeds(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	if code, _ := w.get("/npm/listed/-/listed-1.0.0.tgz"); code != 200 {
+		t.Fatalf("a retired feed still blocks: %d", code)
+	}
+	if code, _ := w.get("/npm/from-osv/-/from-osv-1.0.0.tgz"); code != 403 {
+		t.Fatalf("the remaining feed stopped blocking: %d", code)
+	}
 	if redactFeedURL("https://u:p@x.example/a?key=1") != "https://…@x.example/a?…" {
 		t.Fatalf("redact: %s", redactFeedURL("https://u:p@x.example/a?key=1"))
 	}

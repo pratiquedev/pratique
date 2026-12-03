@@ -119,6 +119,8 @@ func (s *Server) pruneEvents(ctx context.Context) error {
 	}
 	defer tx.Rollback()
 	// The head lock keeps appends out until this commits, so ids below the cut stay a prefix.
+	// ponytail: one DELETE under the lock, so the first run on a large log stalls logEvent until it
+	// finishes; prune in batches if that matters.
 	if _, err := tx.ExecContext(ctx, `UPDATE chain_head SET hash=hash WHERE id=1`); err != nil {
 		return err
 	}

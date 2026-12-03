@@ -319,7 +319,8 @@ sso:
 It reads an email from the usual attributes, then from the name ID. A login must start at Pratique, because
 accepting one started at the provider would let a stolen response be replayed. Each response works once, and
 only in the browser that started that login, which a short-lived cookie checks. The provider posts the response
-from its own site, so with an `https://` `PRATIQUE_PUBLIC_URL` that cookie is `SameSite=None; Secure`. Pratique
+from its own site, so that cookie is `SameSite=None; Secure`, and SAML needs an `https://` `PRATIQUE_PUBLIC_URL`.
+Over plain HTTP, browsers don't send the cookie with the provider's POST, and sign-in fails. Pratique
 doesn't sign its requests or accept encrypted assertions yet, so turn those requirements off in your provider.
 
 **LDAP.** People type their directory username and password on the sign-in page:
@@ -577,6 +578,8 @@ checks the chain from there. A log that was cut without that record still fails.
 when you turn it on:
 
 - An `--anchor` older than the cut can't be found anymore, so use one newer than the retention period.
+- The first run on a large log removes many rows at once, and new events wait until it finishes. Turn
+  it on at a quiet time.
 - Who-pulled, incidents and "malware after pull" use the downloads in this log. A package reported
   after its download events were removed won't show who pulled it or open that incident. Keep the
   period longer than you'd want to look back, and export the log first if you need it longer.

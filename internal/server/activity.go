@@ -496,8 +496,10 @@ func (s *Server) eventDetail(ctx context.Context, id int64) (*eventDetail, error
 	}
 	d := &eventDetail{Event: evs[0]}
 	err = s.db.QueryRowContext(ctx, `SELECT coalesce(hash,''), coalesce(prev,''), coalesce(sig,'') FROM events WHERE id=?`, id).Scan(&d.Hash, &d.Prev, &d.Signature)
-	// The hash covers the address and every other field is shown, so the hash would give the address away.
-	if !seesAddressOf(ctx, d.Actor) {
+	// A hash covers the address, and every other field is shown, so a hash, or the next event's prev,
+	// would give the address away. That holds for a viewer's own event too, whose prev is the hash of
+	// someone else's, so only admins see hashes.
+	if p, _ := ctx.Value(principalKey{}).(principal); !p.Admin {
 		d.Hash, d.Prev, d.HashHidden = "", "", true
 	}
 	return d, err

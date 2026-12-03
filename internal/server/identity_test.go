@@ -142,6 +142,15 @@ func TestSAMLRefusesWhatItShould(t *testing.T) {
 	})
 }
 
+// The identity provider's POST is cross-site, which only carries a SameSite=None cookie.
+func TestSAMLCookieReachesTheACSOverHTTPS(t *testing.T) {
+	w := newWorld(t)
+	w.s.cfg.PublicURL = "https://pratique.example.com"
+	if c := w.s.samlCookie("x", 60); c.SameSite != http.SameSiteNoneMode || !c.Secure || !c.HttpOnly {
+		t.Fatalf("over https: %+v", c)
+	}
+}
+
 func TestSAMLMetadataAndPages(t *testing.T) {
 	w := newWorld(t)
 	w.withSAML(saml.Session{})

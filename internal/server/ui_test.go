@@ -687,6 +687,11 @@ func TestClientAddressesAreForAdmins(t *testing.T) {
 	if _, body := w.page(viewer, "/activity"); !strings.Contains(body, "198.51.100.9") {
 		t.Fatal("a viewer should still see their own address")
 	}
+	var annEvent int64
+	w.s.db.QueryRow(`SELECT id FROM events WHERE actor='ann@example.com'`).Scan(&annEvent)
+	if _, body := w.page(viewer, fmt.Sprintf("/activity/event.json?id=%d", annEvent)); !strings.Contains(body, `"hash": ""`) || !strings.Contains(body, `"prev": ""`) {
+		t.Fatalf("a viewer's own event showed hashes, and its prev is someone else's hash: %s", body)
+	}
 	admin := w.adminBrowser()
 	for _, p := range pages {
 		if code, body := w.page(admin, p); code != 200 || !strings.Contains(body, "203.0.113.7") {

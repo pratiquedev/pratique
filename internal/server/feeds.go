@@ -116,6 +116,38 @@ func (s *Server) syncCustomFeeds(ctx context.Context) error {
 	if s.cfg.Managed == nil {
 		return nil
 	}
+	// A feed removed from the config file stops counting, which is how a feed is retired.
+	configured := map[string]bool{}
+	for _, feed := range s.cfg.Managed.Feeds {
+		configured[feed.Name] = true
+	}
+	rows, err := s.db.QueryContext(ctx, `SELECT feed FROM feed_status UNION SELECT DISTINCT feed FROM feed_entries`)
+	if err != nil {
+		return err
+	}
+	var retired []string
+	for rows.Next() {
+		var name string
+		if err := rows.Scan(&name); err != nil {
+			rows.Close()
+			return err
+		}
+		if !configured[name] {
+			retired = append(retired, name)
+		}
+	}
+	rows.Close()
+	if err := rows.Err(); err != nil {
+		return err
+	}
+	for _, name := range retired {
+		if _, err := s.db.ExecContext(ctx, `DELETE FROM feed_entries WHERE feed=?`, name); err != nil {
+			return err
+		}
+		if _, err := s.db.ExecContext(ctx, `DELETE FROM feed_status WHERE feed=?`, name); err != nil {
+			return err
+		}
+	}
 	for _, feed := range s.cfg.Managed.Feeds {
 		count, err := s.syncCustomFeed(ctx, feed)
 		errText := ""
