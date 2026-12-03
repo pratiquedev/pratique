@@ -67,6 +67,10 @@ func TestFailClosedCases(t *testing.T) {
 	if code, _ := w.get("/npm/thing"); code != 200 {
 		t.Fatalf("OSV down with stale data: %d", code)
 	}
+	w.advance(intelMaxStale + time.Hour)
+	if code, _ := w.get("/npm/thing"); code != 503 {
+		t.Fatalf("OSV down with threat data older than the limit: %d", code)
+	}
 }
 
 func TestHashProtections(t *testing.T) {
