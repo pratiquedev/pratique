@@ -262,8 +262,7 @@ PRATIQUE_S3_REGION=eu-west-1
 - **Other S3 services:** set `PRATIQUE_S3_ENDPOINT` as well.
 - **Moving data:** there's no migration from SQLite and local disk yet, so start fresh on the new
   backends, or stay on one instance.
-- **Upgrades:** database migrations run at startup and take turns under a lock, so replicas can
-  start together. Upgrade them promptly, because older replicas aren't tested against a newer schema.
+- **Upgrades:** see [Upgrade without downtime](#upgrade-without-downtime).
 - **Background jobs:** the threat feed, recheck and cleanup run on one replica at a time, and another
   takes over if it stops.
 - **Temp files:** each replica still needs `PRATIQUE_DATA` for files being verified, with room for
@@ -273,6 +272,54 @@ PRATIQUE_S3_REGION=eu-west-1
 
 Harden the bucket as well. Pratique hashes files from S3 as it serves them and aborts a download if
 they don't match, but a bucket should still be private, with versioning on.
+
+
+### Upgrade without downtime
+
+With two or more replicas behind a load balancer, upgrade them one at a time:
+
+1. Set `PRATIQUE_DRAIN_DELAY` to a bit more than the load balancer's health-check interval times its
+   unhealthy threshold, such as `15s`. Give the container that long plus 30 seconds to stop
+   (`docker stop --time 45`, or `stop_grace_period: 45s` in Compose).
+2. Point the load balancer's health check at `/readyz`.
+3. Replace one replica with the new version and wait until its `/readyz` answers. It applies any
+   database migrations when it starts, under a lock, so it's safe if two start at once.
+4. Repeat for each other replica.
+
+When a replica is told to stop, `/readyz` fails at once, so the load balancer stops sending it new
+requests. It keeps serving for `PRATIQUE_DRAIN_DELAY`, then stops taking connections and gives
+requests in progress up to 30 seconds to finish. Its background jobs move to another replica.
+
+Old and new replicas share the database during the upgrade. That's safe because a migration may only
+add tables, columns with a default, and indexes; a test refuses anything that drops, renames or
+changes a column, and another fails if a released migration changes. To remove something, stop using it
+in one release and drop it in a later one, marking that line `-- safe: unused since vX.Y.Z`. CI runs the last release and the
+new version side by side on the same Postgres and S3 before anything is merged, and checks draining.
+To skip versions, upgrade through each release in turn, or stop every replica first.
+
+A single instance has a few seconds of downtime while its container restarts. npm, pip, uv, Go and
+Composer retry, so most installs don't notice.
+
+### High availability on Hetzner
+
+```mermaid
+flowchart LR
+    c["Clients"] --> cf["Cloudflare"] --> lb["Hetzner Load Balancer<br/>health check: /readyz"]
+    lb --> a["Server A"]
+    lb --> b["Server B"]
+    a --> db[("Postgres<br/>replicated or managed")]
+    b --> db
+    a --> s3[("Hetzner Object Storage")]
+    b --> s3
+```
+
+- **Servers:** two small Cloud servers in different locations or placement groups, each running the image.
+- **Load balancer:** a Hetzner Load Balancer with a private network to the servers, HTTP health check on
+  `/readyz`, and TLS or Cloudflare in front.
+- **Files:** Hetzner Object Storage, S3-compatible: `PRATIQUE_S3_ENDPOINT=fsn1.your-objectstorage.com`,
+  `PRATIQUE_S3_REGION=fsn1`.
+- **Database:** Hetzner has no managed Postgres. Use a managed provider, or run Postgres with a replica
+  and failover (for example Patroni), or the database stays the single point of failure.
 
 ## Single sign-on
 

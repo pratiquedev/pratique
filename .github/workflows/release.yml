@@ -16,6 +16,9 @@ concurrency:
 jobs:
   ci:
     uses: ./.github/workflows/ci.yml
+    permissions:
+      contents: read
+      packages: read # the rolling-upgrade check pulls the previous release
 
   image:
     name: Image to GHCR, signed

@@ -117,6 +117,109 @@ jobs:
           "$RUNNER_TEMP/pratique-connect$(go env GOEXE)" version
           "$RUNNER_TEMP/pratique-connect$(go env GOEXE)" help | grep -q "pratique-connect login"
 
+  rolling-upgrade:
+    name: Rolling upgrade from the last release
+    runs-on: ubuntu-24.04
+    timeout-minutes: 25
+    permissions:
+      contents: read
+      packages: read # pull the last release's image
+    services:
+      postgres:
+        image: postgres:17-alpine@sha256:f9cf3e1f0066f0eb0c48707d864f0ac5941e9ff454a072077d97a4d278d07d73
+        env:
+          POSTGRES_PASSWORD: test
+        ports: ["5432:5432"]
+        options: >-
+          --health-cmd "pg_isready -U postgres" --health-interval 2s --health-timeout 5s --health-retries 30
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          fetch-depth: 0
+      - name: The last release
+        id: prev
+        run: |
+          tag=$(git tag -l 'v[0-9]*.[0-9]*.[0-9]*' --merged HEAD --sort=-v:refname | head -1)
+          echo "version=${tag#v}" >> "$GITHUB_OUTPUT"
+          echo "Upgrading from ${tag:-nothing yet}"
+      - name: Shared Postgres and S3
+        if: steps.prev.outputs.version != ''
+        run: |
+          docker run -d --name minio --network host -e MINIO_ROOT_USER=ci-access -e MINIO_ROOT_PASSWORD=ci-secret-key \
+            cgr.dev/chainguard/minio@sha256:482c1279e6609a7e874c2e95f9de0968b33573c26cd12cf966fd343be0b83589 server /data
+          for _ in $(seq 60); do curl -fsS http://127.0.0.1:9000/minio/health/live >/dev/null 2>&1 && break; sleep 1; done
+          docker run --rm --network host --entrypoint sh \
+            cgr.dev/chainguard/minio-client@sha256:1f561ef184989c08486a8b8f14e7b217c76399d32376f229149a50f1a9f8915f \
+            -c 'mc alias set s http://127.0.0.1:9000 ci-access ci-secret-key >/dev/null && mc mb -q s/packages'
+          {
+            echo "PRATIQUE_DATABASE_URL=postgres://postgres:test@127.0.0.1:5432/postgres?sslmode=disable"
+            echo "PRATIQUE_S3_BUCKET=packages"; echo "PRATIQUE_S3_ENDPOINT=127.0.0.1:9000"; echo "PRATIQUE_S3_INSECURE=true"
+            echo "PRATIQUE_S3_ACCESS_KEY=ci-access"; echo "PRATIQUE_S3_SECRET_KEY=ci-secret-key"
+            echo "PRATIQUE_ADMIN_TOKEN=$(openssl rand -hex 24)"
+            echo "PRATIQUE_CLIENT_TOKENS=ci:$(openssl rand -hex 24)"
+          } > "$RUNNER_TEMP/pratique.env"
+      - uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4.4.1
+        if: steps.prev.outputs.version != ''
+      - name: Build this version
+        if: steps.prev.outputs.version != ''
+        uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7.4.0
+        with:
+          context: .
+          load: true
+          tags: pratique:new
+          build-args: VERSION=new
+          cache-from: type=gha
+      - uses: docker/login-action@8aa5831fb8d48d8f76594c7ddde61ae58019f550 # v4.8.0
+        if: steps.prev.outputs.version != ''
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+      - name: New and old side by side on the same database
+        if: steps.prev.outputs.version != ''
+        env:
+          OLD: ghcr.io/justpolidor/pratique:${{ steps.prev.outputs.version }}
+        run: |
+          set -a; . "$RUNNER_TEMP/pratique.env"; set +a
+          token="${PRATIQUE_CLIENT_TOKENS#ci:}"
+          start() { # name image port [extra env]
+            docker run -d --name "$1" --network host --env-file "$RUNNER_TEMP/pratique.env" \
+              -e PRATIQUE_LISTEN="0.0.0.0:$3" -e PRATIQUE_PUBLIC_URL="http://127.0.0.1:$3" "${@:4}" "$2" >/dev/null
+            for _ in $(seq 90); do curl -fsS "http://127.0.0.1:$3/readyz" >/dev/null 2>&1 && return; sleep 1; done
+            docker logs "$1"; exit 1
+          }
+          # The new version migrates the database first, as in a rolling upgrade; the old one then runs on it.
+          start new pratique:new 8484 -e PRATIQUE_DRAIN_DELAY=8s
+          docker pull -q "$OLD" >/dev/null
+          start old "$OLD" 8485
+          for port in 8484 8485; do
+            dir="$RUNNER_TEMP/npm-$port" && mkdir -p "$dir" && cd "$dir"
+            printf 'registry=http://127.0.0.1:%s/npm/\n//127.0.0.1:%s/npm/:_authToken=%s\n' "$port" "$port" "$token" > .npmrc
+            npm init -y >/dev/null && npm install --no-audit --no-fund is-number@7.0.0
+          done
+          n=$(curl -fsS -H "Authorization: Bearer $PRATIQUE_ADMIN_TOKEN" "http://127.0.0.1:8485/activity.csv?days=1" | grep -c 'is-number,7.0.0,.*cleared')
+          test "$n" -ge 2 || { echo "expected both downloads in the shared log, found $n"; exit 1; }
+      - name: Draining on shutdown
+        if: steps.prev.outputs.version != ''
+        run: |
+          set -a; . "$RUNNER_TEMP/pratique.env"; set +a
+          token="${PRATIQUE_CLIENT_TOKENS#ci:}"
+          docker kill --signal TERM new >/dev/null
+          for _ in $(seq 30); do
+            code=$(curl -s -o /dev/null -w '%{http_code}' http://127.0.0.1:8484/readyz); [ "$code" = 503 ] && break; sleep 0.1
+          done
+          test "$code" = 503 || { echo "/readyz should fail while draining, got $code"; exit 1; }
+          curl -fsS -o /dev/null -H "Authorization: Bearer $token" http://127.0.0.1:8484/npm/is-number/-/is-number-7.0.0.tgz
+          curl -fsS -o /dev/null http://127.0.0.1:8485/readyz
+          for _ in $(seq 60); do [ "$(docker inspect -f '{{.State.Running}}' new)" = false ] && break; sleep 1; done
+          test "$(docker inspect -f '{{.State.ExitCode}}' new)" = 0 || { docker logs new; exit 1; }
+      - name: Server logs
+        if: failure()
+        run: |
+          docker logs new 2>&1 | tail -50 || true
+          docker logs old 2>&1 | tail -50 || true
+
   vulncheck:
     name: Known vulnerabilities
     runs-on: ubuntu-24.04

@@ -181,6 +181,7 @@ These environment variables override the same setting in `pratique.yaml`.
 | `PRATIQUE_CONFIG` | None | Path to `pratique.yaml`, the same as `--config` |
 | `PRATIQUE_REQUIRE_TOKENS` | `false` | Require a client token on a local address too |
 | `PRATIQUE_METRICS_TOKEN` | None | Turns on `/metrics` |
+| `PRATIQUE_DRAIN_DELAY` | `0s` | On shutdown, fail `/readyz` for this long before stopping, so a load balancer moves traffic first |
 | `PRATIQUE_CLIENTS_DIR` | `/clients` in the image | Folder of `pratique-connect` builds served at `/connect/download` |
 | `PRATIQUE_AUDIT_KEY` | None | Signs the audit log. Create one with `pratique audit-keygen` |
 | `PRATIQUE_EVENTS_DAYS` | `0` (keep forever) | Removes audit events older than this many days. `verify-log` still works. See the audit log section in OPERATIONS |
@@ -230,7 +231,9 @@ To run the unit tests on real backends, set `PRATIQUE_TEST_DATABASE_URL`, or
 
 ## Releases
 
-Push a tag such as `v0.2.0` from `main`. The release workflow runs every CI check on it, then:
+Push a tag such as `v0.2.0` from `main`. If the release adds database migrations, first raise
+`releasedMigrations` and `releasedHash` in `internal/database/migrations_test.go` to include them. The release
+workflow runs every CI check on it, then:
 
 - pushes `ghcr.io/justpolidor/pratique` as `0.2.0`, `0.2` and `latest`, for linux/amd64 and linux/arm64, with an
   SBOM and build provenance, signed with cosign (keyless, through GitHub Actions)
