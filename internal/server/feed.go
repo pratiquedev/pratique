@@ -133,7 +133,10 @@ func (s *Server) handleFeedRecord(ctx context.Context, eco, base, id string) err
 	defer body.Close()
 	var v policy.OSVRecord
 	if err := json.NewDecoder(io.LimitReader(body, maxFeedRecord)).Decode(&v); err != nil {
-		return fmt.Errorf("decoding %s: %w", id, err)
+		// One unreadable record mustn't hold back every change after it. The hourly recheck still
+		// queries each package directly.
+		slog.Warn("skipping an unreadable OSV feed record", "id", id, "eco", eco, "err", err)
+		return nil
 	}
 	ecosystem := policy.OSVEcosystem(eco)
 	for _, a := range v.Affected {

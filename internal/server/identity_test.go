@@ -114,6 +114,16 @@ func TestSAMLRefusesWhatItShould(t *testing.T) {
 		_, otherRelay := w.samlAnswer(i, w.browser())
 		refused(t, w, c, response, otherRelay)
 	})
+	t.Run("an answer submitted from another browser", func(t *testing.T) {
+		// Login CSRF: someone starts a sign-in, keeps the answer, and posts it from a victim's browser.
+		w := newWorld(t)
+		i := w.withSAML(session)
+		response, relay := w.samlAnswer(i, w.browser())
+		refused(t, w, w.browser(), response, relay)
+		victim := w.browser()
+		w.samlAnswer(i, victim) // the victim has a sign-in of their own in progress
+		refused(t, w, victim, response, relay)
+	})
 	t.Run("not on the allowed list", func(t *testing.T) {
 		w := newWorld(t)
 		i := w.withSAML(session)
@@ -130,6 +140,15 @@ func TestSAMLRefusesWhatItShould(t *testing.T) {
 		response, relay := w.samlAnswer(i, c)
 		refused(t, w, c, response, relay)
 	})
+}
+
+// The identity provider's POST is cross-site, which only carries a SameSite=None cookie.
+func TestSAMLCookieReachesTheACSOverHTTPS(t *testing.T) {
+	w := newWorld(t)
+	w.s.cfg.PublicURL = "https://pratique.example.com"
+	if c := w.s.samlCookie("x", 60); c.SameSite != http.SameSiteNoneMode || !c.Secure || !c.HttpOnly {
+		t.Fatalf("over https: %+v", c)
+	}
 }
 
 func TestSAMLMetadataAndPages(t *testing.T) {

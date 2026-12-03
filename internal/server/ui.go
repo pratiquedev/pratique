@@ -551,9 +551,19 @@ func (s *Server) recentEvents(ctx context.Context, where string, limit int, args
 			return nil, err
 		}
 		e.TS = time.Unix(ts, 0)
+		if !seesAddressOf(ctx, e.Actor) {
+			e.IP = ""
+		}
 		out = append(out, e)
 	}
 	return out, rows.Err()
+}
+
+// seesAddressOf says whether the person viewing may see the client address recorded for actor. Admins
+// see every address, everyone else only their own.
+func seesAddressOf(ctx context.Context, actor string) bool {
+	p, _ := ctx.Value(principalKey{}).(principal)
+	return p.Admin || (p.Actor != "" && p.Actor == actor)
 }
 
 // instanceName is the host clients reach this server on, shown so people know which one they're on.

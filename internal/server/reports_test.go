@@ -3,6 +3,7 @@ package server
 import (
 	"context"
 	"encoding/json"
+	"fmt"
 	"net/http"
 	"net/http/httptest"
 	"net/url"
@@ -174,5 +175,35 @@ func TestThreatsEmptyStateDoesNotClaimSafety(t *testing.T) {
 	_, page = w.page(w.adminBrowser(), "/threats")
 	if !strings.Contains(page, "None of the 1 release") || !strings.Contains(page, "proof they were safe") {
 		t.Fatalf("blocked but unreported: %s", page)
+	}
+}
+
+func TestComplianceReportSaysWhenAListIsCut(t *testing.T) {
+	w := newWorld(t)
+	admin := w.adminBrowser()
+	if _, page := w.page(admin, "/reports"); strings.Contains(page, "Only the newest") {
+		t.Fatal("a complete report claimed to be cut")
+	}
+	for i := range maxReportIncidents + 1 {
+		if _, err := w.s.db.Exec(`INSERT INTO incidents (ts, kind, eco, name, version, detail) VALUES (?,?,?,?,?,?)`, clock.Unix(), "malware-after-pull", "npm", fmt.Sprintf("p%d", i), "1.0.0", "x"); err != nil {
+			t.Fatal(err)
+		}
+	}
+	rep, err := w.s.buildReport(t.Context(), 30)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !rep.IncidentsTruncated || len(rep.Incidents) != maxReportIncidents {
+		t.Fatalf("truncated=%v with %d incidents", rep.IncidentsTruncated, len(rep.Incidents))
+	}
+	if _, page := w.page(admin, "/reports"); !strings.Contains(page, "Only the newest 1000 incidents") {
+		t.Fatal("the page didn't say the list was cut")
+	}
+	_, body := w.page(admin, "/reports/compliance.json")
+	var got struct {
+		Truncated bool `json:"incidents_truncated"`
+	}
+	if err := json.Unmarshal([]byte(body), &got); err != nil || !got.Truncated {
+		t.Fatalf("the JSON didn't say the list was cut: %v", err)
 	}
 }

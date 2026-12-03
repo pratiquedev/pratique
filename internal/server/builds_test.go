@@ -86,8 +86,12 @@ func TestBuildCatchesAFileItDidntMake(t *testing.T) {
 	}
 	var real string
 	w.s.db.QueryRow(`SELECT sha256 FROM artifacts WHERE name='shipped'`).Scan(&real)
-	if _, res := w.recordBuild("", buildInput{Name: "a", Number: "1", Produced: []buildItem{{"npm", "shipped", "1.0.0", real}}}); len(res.Mismatches) != 0 {
-		t.Fatalf("the same file: %+v", res)
+	_, same := w.recordBuild("", buildInput{Name: "a", Number: "1", Produced: []buildItem{{"npm", "shipped", "1.0.0", real}, {"npm", "never-stored", "1.0.0", sampleSHA}}})
+	if len(same.Mismatches) != 0 {
+		t.Fatalf("the same file: %+v", same)
+	}
+	if _, page := w.page(w.adminBrowser(), fmt.Sprintf("/builds/%d", same.ID)); !strings.Contains(page, "Same file") || !strings.Contains(page, "Nothing stored yet") || strings.Contains(page, "A different file is stored") {
+		t.Fatal("the page should compare each produced file with what's stored")
 	}
 	_, res := w.recordBuild("", buildInput{Name: "a", Number: "2", Produced: []buildItem{{"npm", "shipped", "1.0.0", sampleSHA}}})
 	if len(res.Mismatches) != 1 || w.incidents("build-mismatch") != 1 {

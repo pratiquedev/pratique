@@ -5,6 +5,8 @@ import (
 	"fmt"
 	"net/http"
 	"net/url"
+	"slices"
+	"sort"
 	"strconv"
 	"strings"
 	"time"
@@ -96,29 +98,12 @@ func (s *Server) uiIncidents(w http.ResponseWriter, r *http.Request) {
 		s.serverError(w, r, err)
 		return
 	}
+	if err := s.incidentPullers(ctx, list); err != nil {
+		s.serverError(w, r, err)
+		return
+	}
 	for i := range list {
 		in := &list[i]
-		pr, err := s.db.QueryContext(ctx, `SELECT actor, count(*), max(ts) FROM events WHERE eco=? AND name=? AND version=? AND action='cleared' GROUP BY actor ORDER BY 3 DESC`, in.Eco, in.Name, in.Version)
-		if err != nil {
-			s.serverError(w, r, err)
-			return
-		}
-		for pr.Next() {
-			var p puller
-			var ts int64
-			if err := pr.Scan(&p.Actor, &p.Count, &ts); err != nil {
-				pr.Close()
-				s.serverError(w, r, err)
-				return
-			}
-			p.Last = time.Unix(ts, 0)
-			in.Pulled = append(in.Pulled, p)
-		}
-		pr.Close()
-		if err := s.pullerAddresses(ctx, in); err != nil {
-			s.serverError(w, r, err)
-			return
-		}
 		in.Reports = s.incidentReports(ctx, in.Eco, in.Name, in.Version)
 		uses, err := s.projectsUsing(ctx, in.Name, in.Version)
 		if err != nil {
@@ -161,24 +146,67 @@ func (s *Server) uiResolveIncident(w http.ResponseWriter, r *http.Request) {
 	noticeRedirect(w, r, samePage(r, "/incidents"), "incident-resolved")
 }
 
-func (s *Server) pullerAddresses(ctx context.Context, in *incident) error {
-	rows, err := s.db.QueryContext(ctx, `SELECT DISTINCT actor, ip FROM events WHERE eco=? AND name=? AND version=? AND action='cleared' AND ip<>'' ORDER BY ip`, in.Eco, in.Name, in.Version)
+// incidentPullers fills in who downloaded each incident's version, and from where, with one query
+// for the whole page.
+func (s *Server) incidentPullers(ctx context.Context, list []incident) error {
+	if len(list) == 0 {
+		return nil
+	}
+	match := make([]string, len(list))
+	args := make([]any, 0, 3*len(list))
+	for i, in := range list {
+		match[i] = "(eco=? AND name=? AND version=?)"
+		args = append(args, in.Eco, in.Name, in.Version)
+	}
+	rows, err := s.db.QueryContext(ctx, `SELECT eco, name, version, actor, ip, count(*), max(ts) FROM events
+		WHERE action='cleared' AND (`+strings.Join(match, " OR ")+`) GROUP BY eco, name, version, actor, ip`, args...)
 	if err != nil {
 		return err
 	}
 	defer rows.Close()
-	ips := map[string][]string{}
+	type key struct{ eco, name, version string }
+	byKey := map[key]map[string]*puller{}
 	for rows.Next() {
+		var k key
 		var actor, ip string
-		if err := rows.Scan(&actor, &ip); err != nil {
+		var count int
+		var ts int64
+		if err := rows.Scan(&k.eco, &k.name, &k.version, &actor, &ip, &count, &ts); err != nil {
 			return err
 		}
-		ips[actor] = append(ips[actor], ip)
+		if byKey[k] == nil {
+			byKey[k] = map[string]*puller{}
+		}
+		p := byKey[k][actor]
+		if p == nil {
+			p = &puller{Actor: actor}
+			byKey[k][actor] = p
+		}
+		p.Count += count
+		if last := time.Unix(ts, 0); last.After(p.Last) {
+			p.Last = last
+		}
+		if ip != "" && seesAddressOf(ctx, actor) {
+			p.IPs = append(p.IPs, ip)
+		}
 	}
-	for i := range in.Pulled {
-		in.Pulled[i].IPs = ips[in.Pulled[i].Actor]
+	if err := rows.Err(); err != nil {
+		return err
 	}
-	return rows.Err()
+	for i := range list {
+		in := &list[i]
+		for _, p := range byKey[key{in.Eco, in.Name, in.Version}] {
+			slices.Sort(p.IPs)
+			in.Pulled = append(in.Pulled, *p)
+		}
+		sort.Slice(in.Pulled, func(a, b int) bool {
+			if !in.Pulled[a].Last.Equal(in.Pulled[b].Last) {
+				return in.Pulled[a].Last.After(in.Pulled[b].Last)
+			}
+			return in.Pulled[a].Actor < in.Pulled[b].Actor
+		})
+	}
+	return nil
 }
 
 // incidentReports finds the reports that name this version, from OSV's cached data and the custom feeds,

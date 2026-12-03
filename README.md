@@ -172,6 +172,7 @@ These environment variables override the same setting in `pratique.yaml`.
 | `PRATIQUE_METRICS_TOKEN` | None | Turns on `/metrics` |
 | `PRATIQUE_CLIENTS_DIR` | `/clients` in the image | Folder of `pratique-connect` builds served at `/connect/download` |
 | `PRATIQUE_AUDIT_KEY` | None | Signs the audit log. Create one with `pratique audit-keygen` |
+| `PRATIQUE_EVENTS_DAYS` | `0` (keep forever) | Removes audit events older than this many days. `verify-log` still works. See the audit log section in OPERATIONS |
 | `PRATIQUE_DATABASE_URL` | SQLite in `PRATIQUE_DATA` | A `postgres://` URL, needed for more than one instance |
 | `PRATIQUE_S3_BUCKET` | Local disk | Stores package files in S3, needed for more than one instance |
 | `PRATIQUE_S3_ENDPOINT` | `s3.amazonaws.com` | Host of an S3-compatible service |

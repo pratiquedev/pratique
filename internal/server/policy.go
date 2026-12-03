@@ -23,6 +23,9 @@ const (
 	intelTTL      = time.Hour
 	recheckEvery  = time.Hour
 	maxIntelBytes = 64 << 20
+	// intelMaxStale is how long a cached copy stands in for OSV during an outage. Past it, the package
+	// can't be evaluated and isn't served, rather than trusting threat data that may be weeks old.
+	intelMaxStale = 7 * 24 * time.Hour
 )
 
 // versionsInUse lists the versions clients have received, or that a project's lockfile uses. A stored
@@ -228,8 +231,8 @@ func (s *Server) malware(ctx context.Context, eco, name string, force bool) ([]p
 	return d.Malware, err
 }
 
-// intel returns a package's OSV records. A stale copy is preferred to an outage, but a package with
-// no threat data at all is not served.
+// intel returns a package's OSV records. A stale copy is preferred to an outage, up to intelMaxStale,
+// but a package with no threat data, or only data older than that, is not served.
 func (s *Server) intel(ctx context.Context, eco, name string, force bool) (policy.Intel, error) {
 	if s.cfg.Managed != nil && s.cfg.Managed.OSVDisabled {
 		return policy.Intel{}, nil
@@ -260,7 +263,7 @@ func (s *Server) intel(ctx context.Context, eco, name string, force bool) (polic
 
 	fresh, err := s.queryOSV(ctx, eco, name)
 	if err != nil {
-		if cached {
+		if cached && s.now().Sub(time.Unix(fetched, 0)) < intelMaxStale {
 			slog.Warn("OSV unavailable, using stale threat data", "eco", eco, "name", name, "err", err)
 			return data, nil
 		}

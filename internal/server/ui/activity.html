@@ -114,7 +114,7 @@
       <dt>Client</dt><dd>{{.Actor}}</dd>
       <dt>Source</dt><dd>{{with .IP}}{{.}}{{else}}Not recorded{{end}}</dd>
       <dt>Audit seq</dt><dd>{{comma (int .ID)}}</dd>
-      <dt>Chain hash</dt><dd title="{{.Hash}}">{{with .Hash}}{{shortHash .}}{{else}}Before the chain began{{end}}</dd>
+      <dt>Chain hash</dt><dd title="{{.Hash}}">{{with .Hash}}{{shortHash .}}{{else}}{{if .HashHidden}}Shown to admins{{else}}Before the chain began{{end}}{{end}}</dd>
       {{if .Prev}}<dt>Previous</dt><dd title="{{.Prev}}">{{shortHash .Prev}}</dd>{{end}}
       <dt>Signed</dt><dd>{{if .Signature}}<span class="verified">Yes</span>{{else}}No{{end}}</dd>
     </dl>
