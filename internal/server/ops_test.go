@@ -253,3 +253,22 @@ func TestChatMessagesCantBeInjected(t *testing.T) {
 		t.Fatal("no webhook")
 	}
 }
+
+// While draining, the load balancer sees the replica as not ready, but requests still work.
+func TestDrainingFailsReadinessButKeepsServing(t *testing.T) {
+	w := newWorld(t)
+	w.addNPM("demo", "1.0.0", map[string]string{"1.0.0": oldTime})
+	if code, _ := w.get("/readyz"); code != 200 {
+		t.Fatalf("ready before shutdown: %d", code)
+	}
+	w.s.drain(0)
+	if code, body := w.get("/readyz"); code != 503 || !strings.Contains(body, "shutting down") {
+		t.Fatalf("readyz while draining: %d %q", code, body)
+	}
+	if code, _ := w.get("/healthz"); code != 200 {
+		t.Fatalf("healthz while draining: %d", code)
+	}
+	if code, _ := w.get("/npm/demo/-/demo-1.0.0.tgz"); code != 200 {
+		t.Fatalf("a download while draining: %d", code)
+	}
+}

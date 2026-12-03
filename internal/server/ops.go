@@ -139,6 +139,10 @@ func (s *Server) notify(title, body string) {
 // handleReady checks what package traffic depends on. Upstreams are excluded on purpose: a
 // registry outage shouldn't restart this server, which can still serve its cached files.
 func (s *Server) handleReady(w http.ResponseWriter, r *http.Request) {
+	if s.draining.Load() {
+		http.Error(w, "shutting down", http.StatusServiceUnavailable)
+		return
+	}
 	if err := s.db.PingContext(r.Context()); err != nil {
 		slog.Error("readiness: database", "err", err)
 		http.Error(w, "database unavailable", http.StatusServiceUnavailable)

@@ -40,6 +40,7 @@ type Config struct {
 	Firewall        bool // decide and deliver, but keep no package files
 	DataDir         string
 	ClientsDir      string        // pratique-connect builds served at /connect/download
+	DrainDelay      time.Duration // how long /readyz fails before the server stops, so a load balancer notices
 	Quarantine      time.Duration // default; registry and package rules live in the database
 	Reserved        []string
 	ClientTokens    map[string]string // CI identities from the environment: name -> token
@@ -105,6 +106,7 @@ type Server struct {
 	blockedSnap       atomic.Pointer[blockedSnapshot]
 	blockedMaxAge     time.Duration // how long the blocked list is reused; 0 always works it out
 	blockedDirty      atomic.Bool   // a refusal or hold was logged since the blocked list was worked out
+	draining          atomic.Bool   // shutting down: /readyz fails so a load balancer stops sending requests
 	provenanceQueued  sync.Map      // releases already asked about, to spare the database
 	sigstore          sigstoreVerifier
 	verifyAttestation func(bundle []byte, algorithm string, digest []byte) (buildIdentity, error) // replaced in tests
@@ -189,6 +191,9 @@ func configFromEnv() (Config, error) {
 	}
 	if c.EventsDays, err = strconv.Atoi(env("PRATIQUE_EVENTS_DAYS", "0")); err != nil || c.EventsDays < 0 {
 		return c, errors.New("PRATIQUE_EVENTS_DAYS must be a number of days, or 0 to keep events forever")
+	}
+	if c.DrainDelay, err = time.ParseDuration(env("PRATIQUE_DRAIN_DELAY", "0s")); err != nil || c.DrainDelay < 0 || c.DrainDelay > 5*time.Minute {
+		return c, errors.New("PRATIQUE_DRAIN_DELAY must be a duration from 0s to 5m, such as 15s")
 	}
 	if c.Quarantine, err = time.ParseDuration(env("PRATIQUE_QUARANTINE", "168h")); err != nil || c.Quarantine < 0 || c.Quarantine > maxQuarantine {
 		return c, fmt.Errorf("PRATIQUE_QUARANTINE must be a duration from 0h to %s", maxQuarantine)
@@ -613,6 +618,7 @@ func run(configPath string) error {
 	go func() {
 		defer close(stopped)
 		<-ctx.Done()
+		s.drain(cfg.DrainDelay)
 		shutdown, cancel := context.WithTimeout(context.Background(), 30*time.Second)
 		defer cancel()
 		if err := srv.Shutdown(shutdown); err != nil {
@@ -637,4 +643,14 @@ func run(configPath string) error {
 	// progress get cut off and job leases stay held.
 	<-stopped
 	return nil
+}
+
+// drain makes /readyz fail, then keeps serving for delay, so a load balancer stops sending new requests
+// before the listener closes. Requests already in progress then get up to 30 seconds to finish.
+func (s *Server) drain(delay time.Duration) {
+	s.draining.Store(true)
+	if delay > 0 {
+		slog.Info("shutting down: failing /readyz, then stopping", "after", delay.String())
+		time.Sleep(delay)
+	}
 }
