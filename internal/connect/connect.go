@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"github.com/justpolidor/pratique/internal/version"
 	"io"
 	"net"
 	"net/http"
@@ -29,6 +30,9 @@ type Env struct {
 }
 
 var ErrMissing = errors.New("not installed")
+
+// Version is this build of pratique-connect.
+var Version = version.Version
 
 // System returns the real machine.
 func System() (*Env, error) {
@@ -202,21 +206,37 @@ func (e *Env) post(u, token string, form url.Values, out any) error {
 	return nil
 }
 
+// Identity is what the server says about a token.
+type Identity struct {
+	Actor         string `json:"actor"`
+	ExpiresAt     int64  `json:"expires_at"`
+	ServerVersion string `json:"server_version"`
+}
+
 // Whoami reports who the token belongs to, or an error if the server refuses it.
-func (e *Env) Whoami(server *url.URL, token string) (string, error) {
+func (e *Env) Whoami(server *url.URL, token string) (Identity, error) {
+	var id Identity
 	req, _ := http.NewRequest("GET", server.String()+"/connect/device/whoami", nil)
 	req.Header.Set("Authorization", "Bearer "+token)
 	resp, err := e.HTTP.Do(req)
 	if err != nil {
-		return "", fmt.Errorf("can't reach the server: %w", err)
+		return id, fmt.Errorf("can't reach the server: %w", err)
 	}
 	defer resp.Body.Close()
-	var out struct{ Actor string }
-	json.NewDecoder(io.LimitReader(resp.Body, 1<<20)).Decode(&out)
-	if resp.StatusCode != 200 || out.Actor == "" {
-		return "", fmt.Errorf("the server refused the token (HTTP %d); run pratique-connect login", resp.StatusCode)
+	json.NewDecoder(io.LimitReader(resp.Body, 1<<20)).Decode(&id)
+	if resp.StatusCode != 200 || id.Actor == "" {
+		return id, fmt.Errorf("the server refused the token (HTTP %d); run pratique-connect login", resp.StatusCode)
 	}
-	return out.Actor, nil
+	return id, nil
+}
+
+// SavedServer is the server this machine is connected to, or "" if none.
+func (e *Env) SavedServer() string {
+	st, err := e.loadState()
+	if err != nil || st == nil {
+		return ""
+	}
+	return st.Server
 }
 
 // --- Configuring the tools
@@ -493,10 +513,22 @@ func (e *Env) Doctor() bool {
 	}
 	server, _ := ServerURL(st.Server)
 	netrc, _ := readFile(e.netrcPath())
-	if who, err := e.Whoami(server, netrcToken(netrc, netrcHosts(server)[0])); err != nil {
+	if id, err := e.Whoami(server, netrcToken(netrc, netrcHosts(server)[0])); err != nil {
 		check(false, "token", err.Error())
 	} else {
-		check(true, "token", "signed in to "+st.Server+" as "+who)
+		msg := "signed in to " + st.Server + " as " + id.Actor
+		soon := false
+		if id.ExpiresAt > 0 {
+			left := time.Until(time.Unix(id.ExpiresAt, 0))
+			msg += fmt.Sprintf(", expires in %d days", int(left.Hours()/24))
+			if soon = left < 7*24*time.Hour; soon {
+				msg += "; run pratique-connect login to renew it"
+			}
+		}
+		check(!soon, "token", msg)
+		if Version != "dev" && id.ServerVersion != "" && id.ServerVersion != "dev" && id.ServerVersion != Version {
+			check(false, "version", fmt.Sprintf("pratique-connect %s, server %s; update with: curl -fsSL %s/connect/install.sh | sh", Version, id.ServerVersion, st.Server))
+		}
 	}
 	base := st.Server
 	if reg, err := e.Run("npm", "config", "get", "registry"); err != ErrMissing {

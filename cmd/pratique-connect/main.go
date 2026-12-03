@@ -13,10 +13,12 @@ import (
 )
 
 const usage = `Usage:
-  pratique-connect login <server>   sign in through the browser and set up npm, pip, uv, Go and Composer
+  pratique-connect login [server]   sign in through the browser and set up npm, pip, uv, Go and Composer;
+                                    without a server, renews the token for the one this machine uses
       --token-stdin                 read a token from standard input instead of signing in
   pratique-connect doctor           check that every installed tool really uses Pratique
   pratique-connect logout           revoke the token and undo the changes
+  pratique-connect version          print this tool's version
 `
 
 func main() {
@@ -46,6 +48,12 @@ func run(args []string) error {
 				server = a
 			}
 		}
+		if server == "" {
+			server = e.SavedServer()
+		}
+		if server == "" {
+			return errors.New("which server? run pratique-connect login https://pratique.example.com")
+		}
 		u, err := connect.ServerURL(server)
 		if err != nil {
 			return err
@@ -66,11 +74,11 @@ func run(args []string) error {
 				return err
 			}
 		}
-		who, err := e.Whoami(u, token)
+		id, err := e.Whoami(u, token)
 		if err != nil {
 			return err
 		}
-		fmt.Printf("Signed in as %s. Setting up:\n", who)
+		fmt.Printf("Signed in as %s. Setting up:\n", id.Actor)
 		if err := e.Configure(u, token); err != nil {
 			if !stdin {
 				e.Revoke(u, token) // a token stored nowhere would stay valid for 90 days
@@ -82,6 +90,10 @@ func run(args []string) error {
 		if !e.Doctor() {
 			os.Exit(1)
 		}
+	case "version", "--version":
+		fmt.Println("pratique-connect", connect.Version)
+	case "help", "-h", "--help":
+		fmt.Print(usage)
 	case "logout":
 		if err := e.Disconnect(); err != nil {
 			return err

@@ -2,6 +2,7 @@ package connect
 
 import (
 	"context"
+	"fmt"
 	"io"
 	"net"
 	"net/http"
@@ -281,5 +282,29 @@ func TestFailedLoginKeepsWhatLogoutRestores(t *testing.T) {
 	}
 	if got := get(t, e.npmrcPath()); got != "registry=https://npm.acme.test/\n" || tools.settings["goproxy"] != "https://goproxy.acme.test" {
 		t.Fatalf("after logout: npmrc %q, GOPROXY %q", got, tools.settings["goproxy"])
+	}
+}
+
+func TestDoctorWarnsBeforeTheTokenExpiresAndWhenOutdated(t *testing.T) {
+	srv := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		fmt.Fprintf(w, `{"actor":"dev@acme.test (connect: laptop)","expires_at":%d,"server_version":"1.1.0"}`, time.Now().Add(3*24*time.Hour).Unix())
+	}))
+	defer srv.Close()
+	e, _, _ := testEnv(t)
+	e.HTTP = toServer(srv)
+	var out strings.Builder
+	e.Out = &out
+	server, _ := ServerURL("https://pratique.test")
+	if err := e.Configure(server, "prq_x"); err != nil {
+		t.Fatal(err)
+	}
+	if e.SavedServer() != "https://pratique.test" {
+		t.Fatalf("saved server: %q", e.SavedServer())
+	}
+	defer func(v string) { Version = v }(Version)
+	Version = "1.0.0"
+	out.Reset()
+	if e.Doctor() || !strings.Contains(out.String(), "run pratique-connect login to renew it") || !strings.Contains(out.String(), "pratique-connect 1.0.0, server 1.1.0") {
+		t.Fatalf("doctor:\n%s", out.String())
 	}
 }

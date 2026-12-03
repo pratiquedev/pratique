@@ -8,6 +8,7 @@ import (
 	"encoding/hex"
 	"errors"
 	"fmt"
+	"github.com/justpolidor/pratique/internal/version"
 	"io"
 	"log/slog"
 	"net"
@@ -489,6 +490,8 @@ func (s *Server) releaseLeases() {
 }
 
 // Main runs the pratique command: the server by default, or one of its subcommands.
+const usage = "usage: pratique [--config FILE] [serve | config check FILE | config export | lockcheck --registry URL [path...] | inventory --registry URL --project NAME [path...] | report [--days N] | build record --registry URL [path...] | backup DIR | gc | audit-keygen | verify-log | healthcheck | version]"
+
 func Main() {
 	var err error
 	args := os.Args[1:]
@@ -532,8 +535,12 @@ func Main() {
 			}
 		}
 		err = runConfig(args)
+	case "version", "--version":
+		fmt.Println("pratique", version.Version)
+	case "help", "-h", "--help":
+		fmt.Println(usage)
 	default:
-		fmt.Fprintln(os.Stderr, "usage: pratique [--config FILE] [serve | config check FILE | config export | lockcheck --registry URL [path...] | inventory --registry URL --project NAME [path...] | report [--days N] | build record --registry URL [path...] | backup DIR | gc | audit-keygen | verify-log | healthcheck]")
+		fmt.Fprintln(os.Stderr, usage)
 		os.Exit(2)
 	}
 	if err != nil {

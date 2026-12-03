@@ -5,6 +5,7 @@ import (
 	"database/sql"
 	"errors"
 	"fmt"
+	"github.com/justpolidor/pratique/internal/version"
 	"net/http"
 	"path/filepath"
 	"regexp"
@@ -216,7 +217,7 @@ func (s *Server) deviceWhoami(w http.ResponseWriter, r *http.Request) {
 	}
 	var exp sql.NullInt64
 	s.db.QueryRowContext(r.Context(), `SELECT expires_at FROM tokens WHERE hash=?`, hashSecret(requestToken(r))).Scan(&exp)
-	writeJSON(w, http.StatusOK, map[string]any{"actor": p.Actor, "expires_at": exp.Int64})
+	writeJSON(w, http.StatusOK, map[string]any{"actor": p.Actor, "expires_at": exp.Int64, "server_version": version.Version})
 }
 
 var clientFile = regexp.MustCompile(`^pratique-connect-(linux|darwin)-(amd64|arm64)$|^pratique-connect-windows-(amd64|arm64)\.exe$`)
