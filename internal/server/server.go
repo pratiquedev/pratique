@@ -8,6 +8,7 @@ import (
 	"encoding/hex"
 	"errors"
 	"fmt"
+	"github.com/justpolidor/pratique/internal/version"
 	"io"
 	"log/slog"
 	"net"
@@ -37,6 +38,7 @@ type Config struct {
 	TLSCert, TLSKey string
 	Firewall        bool // decide and deliver, but keep no package files
 	DataDir         string
+	ClientsDir      string        // pratique-connect builds served at /connect/download
 	Quarantine      time.Duration // default; registry and package rules live in the database
 	Reserved        []string
 	ClientTokens    map[string]string // CI identities from the environment: name -> token
@@ -128,6 +130,7 @@ func configFromEnv() (Config, error) {
 	c := Config{
 		Listen:            env("PRATIQUE_LISTEN", "127.0.0.1:8484"),
 		DataDir:           env("PRATIQUE_DATA", "./data"),
+		ClientsDir:        env("PRATIQUE_CLIENTS_DIR", ""),
 		AdminToken:        os.Getenv("PRATIQUE_ADMIN_TOKEN"),
 		ClaimNeedsTeam:    os.Getenv("PRATIQUE_CLAIM_NEEDS_TEAM") == "true",
 		ClientTokens:      map[string]string{},
@@ -487,6 +490,8 @@ func (s *Server) releaseLeases() {
 }
 
 // Main runs the pratique command: the server by default, or one of its subcommands.
+const usage = "usage: pratique [--config FILE] [serve | config check FILE | config export | lockcheck --registry URL [path...] | inventory --registry URL --project NAME [path...] | report [--days N] | build record --registry URL [path...] | backup DIR | restore [--force] DIR | token create|list|revoke | gc | audit-keygen | verify-log | healthcheck | version]"
+
 func Main() {
 	var err error
 	args := os.Args[1:]
@@ -512,6 +517,10 @@ func Main() {
 		err = runBuild(args)
 	case "backup":
 		err = runBackup(args)
+	case "restore":
+		err = runRestore(args)
+	case "token":
+		err = runToken(configPath, args)
 	case "healthcheck":
 		err = runHealthcheck(configPath)
 	case "gc":
@@ -530,8 +539,12 @@ func Main() {
 			}
 		}
 		err = runConfig(args)
+	case "version", "--version":
+		fmt.Println("pratique", version.Version)
+	case "help", "-h", "--help":
+		fmt.Println(usage)
 	default:
-		fmt.Fprintln(os.Stderr, "usage: pratique [--config FILE] [serve | config check FILE | config export | lockcheck --registry URL [path...] | inventory --registry URL --project NAME [path...] | report [--days N] | build record --registry URL [path...] | backup DIR | gc | audit-keygen | verify-log | healthcheck]")
+		fmt.Fprintln(os.Stderr, usage)
 		os.Exit(2)
 	}
 	if err != nil {

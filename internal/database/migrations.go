@@ -187,4 +187,8 @@ ALTER TABLE incidents ADD COLUMN resolution TEXT NOT NULL DEFAULT '';
 `, `
 ALTER TABLE private_files ADD COLUMN owner TEXT NOT NULL DEFAULT '';
 UPDATE private_files SET owner='actor:'||publisher;
+`, `
+CREATE TABLE device_codes (
+  device_hash TEXT PRIMARY KEY, user_code TEXT NOT NULL UNIQUE, name TEXT NOT NULL, owner TEXT NOT NULL,
+  ip TEXT NOT NULL, created_at INTEGER NOT NULL, expires_at INTEGER NOT NULL);
 `}

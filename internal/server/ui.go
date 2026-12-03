@@ -91,7 +91,7 @@ func newUI() (*uiT, error) {
 		return nil, err
 	}
 	u := &uiT{pages: map[string]*template.Template{}, bare: map[string]*template.Template{}}
-	for _, p := range []string{"overview", "threats", "packages", "package", "projects", "project", "teams", "team", "reports", "people", "builds", "build", "storage", "activity", "requests", "incidents", "tokens", "settings", "connect", "message", "diff", "simulate", "feeds", "exceptions"} {
+	for _, p := range []string{"overview", "threats", "packages", "package", "projects", "project", "teams", "team", "reports", "people", "builds", "build", "storage", "activity", "requests", "incidents", "tokens", "settings", "connect", "device", "message", "diff", "simulate", "feeds", "exceptions"} {
 		t, err := base.Clone()
 		if err != nil {
 			return nil, err
@@ -320,6 +320,16 @@ func (s *Server) uiRoutes() http.Handler {
 	mux.HandleFunc("POST /tokens", user(s.uiCreateToken))
 	mux.HandleFunc("POST /tokens/{id}/revoke", user(s.uiRevokeToken))
 	mux.HandleFunc("GET /connect", user(s.uiConnect))
+	mux.HandleFunc("GET /connect/device", user(s.uiDevice))
+	mux.HandleFunc("POST /connect/device", user(s.uiDeviceCheck))
+	mux.HandleFunc("POST /connect/device/decide", user(s.uiDeviceDecide))
+	// pratique-connect calls these itself, before it has a token or with the one it holds.
+	mux.HandleFunc("POST /connect/device/start", s.deviceStart)
+	mux.HandleFunc("POST /connect/device/token", s.deviceToken)
+	mux.HandleFunc("POST /connect/device/revoke", s.deviceRevoke)
+	mux.HandleFunc("GET /connect/device/whoami", s.deviceWhoami)
+	mux.HandleFunc("GET /connect/install.sh", s.deviceInstallScript)
+	mux.HandleFunc("GET /connect/download/{file}", s.deviceDownload)
 	mux.HandleFunc("GET /settings", user(s.uiSettings))
 	mux.HandleFunc("GET /diff/{eco}/{name...}", user(s.uiDiff))
 	mux.HandleFunc("GET /simulate", user(s.uiSimulate))
