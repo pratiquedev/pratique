@@ -56,6 +56,7 @@
 <section class="section">
   <div class="section-head"><h2>Exceptions in force</h2></div>
   {{if $r.Forever}}<p class="callout callout-warn">{{plural $r.Forever "allow"}} {{if eq $r.Forever 1}}has{{else}}have{{end}} no end date.</p>{{end}}
+  {{if $r.ExceptionsTruncated}}<p class="callout callout-warn">Only the newest {{len $r.Exceptions}} exceptions are listed. More are in force.</p>{{end}}
   {{if $r.Exceptions}}
   <div class="table-wrap"><table>
     <thead><tr><th scope="col">Package</th><th scope="col">Version</th><th scope="col">Action</th><th scope="col">Reason</th><th scope="col">Owner</th><th scope="col">Set</th><th scope="col">Ends</th></tr></thead>
@@ -66,6 +67,7 @@
 
 <section class="section">
   <div class="section-head"><h2>Incidents</h2></div>
+  {{if $r.IncidentsTruncated}}<p class="callout callout-warn">Only the newest {{len $r.Incidents}} incidents are listed. More match this period.</p>{{end}}
   {{if $r.Incidents}}
   <div class="table-wrap"><table>
     <thead><tr><th scope="col">Incident</th><th scope="col">Package</th><th scope="col">Opened</th><th scope="col">Resolved</th></tr></thead>

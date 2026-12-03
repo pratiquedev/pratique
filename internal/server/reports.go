@@ -19,6 +19,8 @@ import (
 
 var reportPeriods = []int{30, 90, 365}
 
+const maxReportIncidents = 1000
+
 type reportRule struct {
 	Name    string `json:"name"`
 	Action  string `json:"action"`
@@ -89,6 +91,9 @@ type complianceReport struct {
 	Exceptions []reportException  `json:"exceptions"`
 	Forever    int                `json:"allows_without_expiry"`
 	Incidents  []reportIncident   `json:"incidents"`
+	// A list cut at its limit says so, because a report that looks complete but isn't misleads.
+	ExceptionsTruncated bool `json:"exceptions_truncated"`
+	IncidentsTruncated  bool `json:"incidents_truncated"`
 
 	AuditSigned bool   `json:"audit_log_signed"`
 	AuditEvents int    `json:"audit_log_events"`
@@ -191,17 +196,28 @@ func (s *Server) buildReport(ctx context.Context, days int) (*complianceReport, 
 	if err != nil {
 		return nil, err
 	}
+	if len(active) > maxActiveExceptions {
+		active, rep.ExceptionsTruncated = active[:maxActiveExceptions], true
+	}
 	for _, o := range active {
 		owner := o.Owner
 		if owner == "" {
 			owner = o.Actor
 		}
 		rep.Exceptions = append(rep.Exceptions, reportException{ecoLabel(o.Eco), o.Name, o.Version, titleCase(o.Action), o.Reason, owner, o.Actor, o.CreatedAt, o.ExpiresAt, o.Managed})
-		if o.Action == "allow" && o.ExpiresAt.IsZero() {
-			rep.Forever++
+	}
+	// Counted in full, not from the list, which may be cut.
+	if err := one(&rep.Forever, `SELECT count(*) FROM overrides WHERE action='allow' AND expires_at IS NULL`); err != nil {
+		return nil, err
+	}
+	if s.cfg.Managed != nil {
+		for _, m := range s.cfg.Managed.Exceptions {
+			if m.Action == "allow" && m.ExpiresAt.IsZero() {
+				rep.Forever++
+			}
 		}
 	}
-	rows, err = s.db.QueryContext(ctx, `SELECT kind, eco, name, version, ts, coalesce(resolved_at, 0) FROM incidents WHERE ts>? OR resolved_at IS NULL ORDER BY ts DESC LIMIT 1000`, from.Unix())
+	rows, err = s.db.QueryContext(ctx, `SELECT kind, eco, name, version, ts, coalesce(resolved_at, 0) FROM incidents WHERE ts>? OR resolved_at IS NULL ORDER BY ts DESC LIMIT ?`, from.Unix(), maxReportIncidents+1)
 	if err != nil {
 		return nil, err
 	}
@@ -216,6 +232,10 @@ func (s *Server) buildReport(ctx context.Context, days int) (*complianceReport, 
 		in.Title, in.Registry, in.Opened = incidentTitle(kind), ecoLabel(eco), time.Unix(opened, 0)
 		if resolved > 0 {
 			in.Resolved = time.Unix(resolved, 0)
+		}
+		if len(rep.Incidents) == maxReportIncidents {
+			rep.IncidentsTruncated = true
+			break
 		}
 		rep.Incidents = append(rep.Incidents, in)
 	}
