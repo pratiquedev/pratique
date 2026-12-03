@@ -23,8 +23,10 @@ import (
 const (
 	deviceCodeTTL     = 10 * time.Minute
 	devicePollSeconds = 5
-	deviceMaxPending  = 500
-	deviceTokenTTL    = 90 * 24 * time.Hour
+	// Anyone can start a sign-in, so pending codes are capped per address, with a global ceiling.
+	deviceMaxPending      = 5000
+	deviceMaxPendingPerIP = 20
+	deviceTokenTTL        = 90 * 24 * time.Hour
 	// Letters only, without vowels, so a code can't spell a word and is easy to read out.
 	userCodeAlphabet = "BCDFGHJKLMNPQRSTVWXZ"
 )
@@ -77,12 +79,13 @@ func (s *Server) deviceStart(w http.ResponseWriter, r *http.Request) {
 		s.unavailable(w, err)
 		return
 	}
-	var pending int
-	if err := s.db.QueryRowContext(ctx, `SELECT count(*) FROM device_codes`).Scan(&pending); err != nil {
+	ip := s.clientIP(r)
+	var pending, fromIP int
+	if err := s.db.QueryRowContext(ctx, `SELECT count(*), coalesce(sum(CASE WHEN ip=? THEN 1 ELSE 0 END), 0) FROM device_codes`, ip).Scan(&pending, &fromIP); err != nil {
 		s.unavailable(w, err)
 		return
 	}
-	if pending >= deviceMaxPending {
+	if pending >= deviceMaxPending || fromIP >= deviceMaxPendingPerIP {
 		writeJSON(w, http.StatusTooManyRequests, map[string]string{"error": "slow_down"})
 		return
 	}
@@ -93,7 +96,7 @@ func (s *Server) deviceStart(w http.ResponseWriter, r *http.Request) {
 	}
 	user := newUserCode()
 	_, err = s.db.ExecContext(ctx, `INSERT INTO device_codes (device_hash, user_code, name, owner, ip, created_at, expires_at) VALUES (?,?,?,?,?,?,?)`,
-		hashSecret(device), user, cleanDeviceName(r.PostFormValue("name")), "", s.clientIP(r), now, now+int64(deviceCodeTTL/time.Second))
+		hashSecret(device), user, cleanDeviceName(r.PostFormValue("name")), "", ip, now, now+int64(deviceCodeTTL/time.Second))
 	if err != nil {
 		s.unavailable(w, err)
 		return

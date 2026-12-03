@@ -91,6 +91,30 @@ jobs:
       - name: go test on Postgres and S3
         run: go test -count=1 -timeout 15m ./internal/...
 
+  connect-os:
+    name: pratique-connect on ${{ matrix.os }}
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [macos-15, windows-2025]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version-file: go.mod
+      - name: Tests
+        run: go test -count=1 ./internal/connect/
+      - name: The built tool runs
+        shell: bash
+        run: |
+          go build -o "$RUNNER_TEMP/pratique-connect$(go env GOEXE)" ./cmd/pratique-connect
+          "$RUNNER_TEMP/pratique-connect$(go env GOEXE)" version
+          "$RUNNER_TEMP/pratique-connect$(go env GOEXE)" help | grep -q "pratique-connect login"
+
   vulncheck:
     name: Known vulnerabilities
     runs-on: ubuntu-24.04
@@ -151,6 +175,30 @@ jobs:
           python3 -m venv "$RUNNER_TEMP/venv" && "$RUNNER_TEMP/venv/bin/pip" install --no-cache-dir six==1.17.0
           pratique-connect logout
           test -z "$(cat ~/.netrc)"
+      - name: Go over HTTPS, with the token from .netrc
+        env:
+          GOFLAGS: ""
+        run: |
+          # Go sends .netrc credentials only over HTTPS, so this runs a second server with a certificate
+          # for 127.0.0.1 that this job trusts.
+          tls="$RUNNER_TEMP/tls" && mkdir -p "$tls"
+          openssl req -x509 -newkey ec -pkeyopt ec_paramgen_curve:P-256 -nodes -days 1 -subj /CN=127.0.0.1 \
+            -addext subjectAltName=IP:127.0.0.1 -keyout "$tls/key.pem" -out "$tls/cert.pem" 2>/dev/null
+          chmod 644 "$tls"/*.pem
+          docker run -d --name pratique-tls -p 127.0.0.1:8443:8443 -v "$tls:/tls:ro" \
+            -e PRATIQUE_LISTEN=0.0.0.0:8443 -e PRATIQUE_PUBLIC_URL=https://127.0.0.1:8443 \
+            -e PRATIQUE_TLS_CERT=/tls/cert.pem -e PRATIQUE_TLS_KEY=/tls/key.pem \
+            -e PRATIQUE_ADMIN_TOKEN="$PRATIQUE_ADMIN_CI" -e PRATIQUE_CLIENT_TOKENS="ci:$PRATIQUE_TOKEN_CI" pratique:ci
+          export SSL_CERT_FILE="$tls/cert.pem" PATH="$RUNNER_TEMP/bin:$PATH"
+          for _ in $(seq 60); do curl -fsS --cacert "$tls/cert.pem" https://127.0.0.1:8443/readyz >/dev/null 2>&1 && break; sleep 1; done
+          echo "$PRATIQUE_TOKEN_CI" | pratique-connect login https://127.0.0.1:8443 --token-stdin
+          test "$(go env GOPROXY)" = "https://127.0.0.1:8443/go"
+          cd "$RUNNER_TEMP" && mkdir gomod && cd gomod && go mod init example.com/ci >/dev/null 2>&1
+          GONOSUMDB=golang.org go get golang.org/x/text@v0.14.0
+          curl -fsS --cacert "$tls/cert.pem" -H "Authorization: Bearer $PRATIQUE_ADMIN_CI" "https://127.0.0.1:8443/activity.csv?days=1" \
+            | grep -q '"\?bot:ci"\?,.*golang.org/x/text,v0.14.0,.*cleared'
+          pratique-connect logout
+
       - name: Downloads were recorded per client
         run: |
           curl -fsS -H "Authorization: Bearer $PRATIQUE_ADMIN_CI" "http://127.0.0.1:8484/activity.csv?days=1" > activity.csv
@@ -158,4 +206,6 @@ jobs:
           grep -q '"\?bot:ci"\?,.*six,1.17.0,.*cleared' activity.csv
       - name: Server logs
         if: failure()
-        run: docker logs pratique
+        run: |
+          docker logs pratique
+          docker logs pratique-tls 2>/dev/null || true

@@ -9,6 +9,7 @@ import (
 	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"testing"
 	"time"
@@ -52,6 +53,15 @@ func (f *fakeTools) run(name string, args ...string) (string, error) {
 	case cmd == "go env -u GOPROXY":
 		delete(f.settings, "goproxy")
 		return "", nil
+	case cmd == "yarn --version" && f.settings["yarn"] != "":
+		return f.settings["yarn"], nil
+	case cmd == "yarn config get npmRegistryServer":
+		return f.settings["yarn registry"], nil
+	case cmd == "composer config --global repositories":
+		if f.settings["composer repo.packagist"] == "false" {
+			return `{"packagist.org":false}`, nil
+		}
+		return `{"packagist.org":{"type":"composer","url":"https://repo.packagist.org"}}`, nil
 	case cmd == "composer config --global home":
 		return f.composer, nil
 	case strings.HasPrefix(cmd, "composer config --global --unset "):
@@ -148,7 +158,7 @@ func TestConfigureAndDisconnectRestore(t *testing.T) {
 	if auth := get(t, filepath.Join(tools.composer, "auth.json")); !strings.Contains(auth, `"github.com": "x"`) || !strings.Contains(auth, `"password": "prq_one"`) {
 		t.Fatalf("auth.json:\n%s", auth)
 	}
-	if fi, _ := os.Stat(e.netrcPath()); fi.Mode().Perm() != 0o600 {
+	if fi, _ := os.Stat(e.netrcPath()); runtime.GOOS != "windows" && fi.Mode().Perm() != 0o600 {
 		t.Fatalf("netrc mode %v", fi.Mode())
 	}
 
@@ -332,5 +342,42 @@ func TestUpdateReplacesTheProgramOnlyWithAProgram(t *testing.T) {
 	}
 	if err := e.Update(server, "linux", "riscv64", exe); err == nil {
 		t.Fatal("a missing build must fail")
+	}
+}
+
+// On a machine with no earlier settings, logout leaves nothing behind, and a Packagist that was
+// already off stays off. Yarn 2 and later get their own file.
+func TestLogoutRemovesWhatLoginCreated(t *testing.T) {
+	e, tools, _ := testEnv(t)
+	server, _ := ServerURL("http://127.0.0.1:8484")
+	tools.settings["yarn"] = "4.5.0"
+	tools.settings["composer repo.packagist"] = "false"
+	if err := e.Configure(server, "prq_x"); err != nil {
+		t.Fatal(err)
+	}
+	rc := get(t, e.yarnrcPath())
+	if !strings.Contains(rc, `npmRegistryServer: "http://127.0.0.1:8484/npm/"`) || !strings.Contains(rc, `npmAuthToken: "prq_x"`) || !strings.Contains(rc, `- "127.0.0.1"`) {
+		t.Fatalf(".yarnrc.yml:\n%s", rc)
+	}
+	if err := e.Disconnect(); err != nil {
+		t.Fatal(err)
+	}
+	for _, p := range []string{e.netrcPath(), e.npmrcPath(), e.uvConfigPath(), e.yarnrcPath(), filepath.Join(tools.composer, "auth.json")} {
+		if _, err := os.Stat(p); !os.IsNotExist(err) {
+			t.Errorf("%s should be gone: %q", p, get(t, p))
+		}
+	}
+	if tools.settings["composer repo.packagist"] != "false" {
+		t.Fatal("Packagist was off before login and must stay off")
+	}
+}
+
+func TestYarnSettingsOfYourOwnAreNotOverwritten(t *testing.T) {
+	e, tools, _ := testEnv(t)
+	server, _ := ServerURL("https://pratique.test")
+	tools.settings["yarn"] = "3.6.0"
+	put(t, e.yarnrcPath(), "npmRegistryServer: \"https://npm.acme.test\"\n")
+	if err := e.Configure(server, "prq_x"); err == nil || !strings.Contains(err.Error(), "npmRegistryServer") {
+		t.Fatalf("expected a refusal: %v", err)
 	}
 }

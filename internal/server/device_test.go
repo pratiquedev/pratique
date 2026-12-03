@@ -153,3 +153,13 @@ func TestDeviceDownloads(t *testing.T) {
 		t.Fatalf("install script: %d\n%s", code, body)
 	}
 }
+
+func TestDeviceStartIsCappedPerAddress(t *testing.T) {
+	w := newWorld(t)
+	for i := 0; i < deviceMaxPendingPerIP; i++ {
+		w.deviceStart()
+	}
+	if code, out := w.deviceCall("/connect/device/start", "", url.Values{"name": {"one too many"}}); code != 429 || out["error"] != "slow_down" {
+		t.Fatalf("over the cap: %d %v", code, out)
+	}
+}

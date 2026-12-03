@@ -220,3 +220,18 @@ func jsonObject(content string) (map[string]any, error) {
 	}
 	return doc, nil
 }
+
+// onlyEmptyObjects reports whether a JSON document holds nothing but empty objects, as Composer leaves
+// auth.json once the last credential is gone.
+func onlyEmptyObjects(content string) bool {
+	doc, err := jsonObject(content)
+	if err != nil {
+		return false
+	}
+	for _, v := range doc {
+		if m, ok := v.(map[string]any); !ok || len(m) > 0 {
+			return false
+		}
+	}
+	return true
+}

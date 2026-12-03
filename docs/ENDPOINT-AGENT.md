@@ -55,6 +55,7 @@ gives the same result when run twice. `pratique-connect logout` revokes the toke
 | uv | A marked `[[index]]` block in `~/.config/uv/uv.toml` | `~/.netrc` |
 | Go | `GOPROXY`, set with `go env -w` | `~/.netrc` (Go sends it over HTTPS only) |
 | Composer | The global `repositories.pratique` and `repo.packagist false`, set with `composer config --global` | `auth.json` in Composer's home |
+| Yarn 2+ | `npmRegistryServer` in `~/.yarnrc.yml` | `npmAuthToken` in the same file |
 
 Tools that aren't installed are skipped; run `login` again after installing one. `.netrc` gets one line per
 host, with and without the port, because Go matches the port and pip doesn't. An entry for the same host that
@@ -72,10 +73,15 @@ Plain HTTP is refused except on the machine itself, so a token never crosses a n
 the user setting shows up. It also checks that the server accepts the token. It exits non-zero when something
 needs fixing, so device management can run it on a schedule.
 
-Not set up automatically:
+Yarn 2 and later don't read `.npmrc`, so the tool writes a marked block in `~/.yarnrc.yml`
+(`npmRegistryServer`, `npmAuthToken`, and `unsafeHttpWhitelist` for a local `http://` server). It refuses if the
+file already sets those keys outside its block. A project's own `.yarnrc.yml` overrides it, which `doctor` reports.
 
-- **Yarn 2 and later** don't read `.npmrc`. Doctor says to set `npmRegistryServer` and `npmAuthToken` in `.yarnrc.yml`.
-- **Poetry** has no global package source. Doctor prints the `poetry source add` command for each project.
+**Poetry** has no global package source, so it is not set up. Doctor prints the `poetry source add` command for
+each project.
+
+`logout` deletes the files that login created once nothing else is left in them, and leaves Packagist off if it
+was off before login.
 
 ## Level 2: capture agent (design)
 
