@@ -69,6 +69,21 @@ URL and no trusted proxy. Otherwise every client needs a token. A local client w
 `anonymous`, and `access.require_tokens: true` rules that out. Only files clients actually received
 count, so resolving a dependency or sending a HEAD request doesn't.
 
+### Tokens from the command line
+
+Setup scripts can manage tokens on the server's shell, with the same rules as the **Tokens** page. Only the
+token goes to standard output:
+
+```sh
+pratique token create --name ci --bot --days 365 > ci-token
+pratique token create --name laptop --owner alice@example.com --days 90
+pratique token list
+pratique token revoke 12
+```
+
+Flags for `create`: `--bot` or `--owner EMAIL`, `--publish`, `--team NAME`, and `--days` (0 never expires; a
+personal token with publish access expires within 90 days).
+
 ### Set up developer machines
 
 `pratique-connect` gives each developer their own token and sets up their package managers in one step:
@@ -80,7 +95,8 @@ curl -fsSL https://pratique.example.com/connect/install.sh | sh
 It signs in through the browser with a short code, so it works over SSH too, then sets up npm, pnpm, Yarn 1, Bun,
 pip, uv, Go and Composer, whichever are installed. The token can't publish, lasts 90 days, and shows on the
 person's **Tokens** page as `connect: <hostname>`. `pratique-connect doctor` checks every tool, including
-settings that override it, and `pratique-connect logout` revokes the token and undoes the changes. The Docker
+settings that override it, `status` shows the connection, `update` installs the server's current build, and
+`pratique-connect logout` revokes the token and undoes the changes. The Docker
 image serves the builds for Linux, macOS and Windows; a server built from source serves them from
 `PRATIQUE_CLIENTS_DIR`. See [Developer machines](ENDPOINT-AGENT.md) for what it changes and what's planned.
 
@@ -918,6 +934,13 @@ files.
 PRATIQUE_DATA=/data pratique backup /backups/pratique
 ```
 
-To restore, stop the server, copy `pratique.db` and `blobs/` from the backup into the data
-directory, and start it again. Back up on a schedule, and test a restore. The database holds your
+To restore, stop the server, then:
+
+```sh
+PRATIQUE_DATA=/data pratique restore /backups/pratique          # into an empty data directory
+PRATIQUE_DATA=/data pratique restore --force /backups/pratique  # over an existing database
+```
+
+`restore` checks the backup's database first, refuses while something answers on `PRATIQUE_LISTEN`, and keeps
+a replaced database as `pratique.db.before-restore-TIME`. Back up on a schedule, and test a restore. The database holds your
 audit log and token hashes, and `blobs/` is the only copy of your private packages.

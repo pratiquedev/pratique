@@ -304,7 +304,33 @@ func TestDoctorWarnsBeforeTheTokenExpiresAndWhenOutdated(t *testing.T) {
 	defer func(v string) { Version = v }(Version)
 	Version = "1.0.0"
 	out.Reset()
-	if e.Doctor() || !strings.Contains(out.String(), "run pratique-connect login to renew it") || !strings.Contains(out.String(), "pratique-connect 1.0.0, server 1.1.0") {
+	if e.Doctor() || !strings.Contains(out.String(), "run pratique-connect login to renew it") || !strings.Contains(out.String(), "pratique-connect 1.0.0, server 1.1.0; run pratique-connect update") {
 		t.Fatalf("doctor:\n%s", out.String())
+	}
+}
+
+func TestUpdateReplacesTheProgramOnlyWithAProgram(t *testing.T) {
+	body := "\x7fELF new build"
+	srv := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path != "/connect/download/pratique-connect-linux-arm64" {
+			http.NotFound(w, r)
+			return
+		}
+		io.WriteString(w, body)
+	}))
+	defer srv.Close()
+	e := &Env{HTTP: toServer(srv)}
+	server, _ := ServerURL("https://pratique.test")
+	exe := filepath.Join(t.TempDir(), "pratique-connect")
+	put(t, exe, "old build")
+	if err := e.Update(server, "linux", "arm64", exe); err != nil || get(t, exe) != body {
+		t.Fatalf("update: %v %q", err, get(t, exe))
+	}
+	body = "<html>error</html>"
+	if err := e.Update(server, "linux", "arm64", exe); err == nil || get(t, exe) != "\x7fELF new build" {
+		t.Fatalf("an error page must not replace the program: %v", err)
+	}
+	if err := e.Update(server, "linux", "riscv64", exe); err == nil {
+		t.Fatal("a missing build must fail")
 	}
 }

@@ -7,6 +7,8 @@ import (
 	"errors"
 	"fmt"
 	"os"
+	"path/filepath"
+	"runtime"
 	"strings"
 
 	"github.com/justpolidor/pratique/internal/connect"
@@ -18,6 +20,8 @@ const usage = `Usage:
       --token-stdin                 read a token from standard input instead of signing in
   pratique-connect doctor           check that every installed tool really uses Pratique
   pratique-connect logout           revoke the token and undo the changes
+  pratique-connect status           show the server, the signed-in person and what was set up
+  pratique-connect update           replace this tool with the server's current build
   pratique-connect version          print this tool's version
 `
 
@@ -90,6 +94,28 @@ func run(args []string) error {
 		if !e.Doctor() {
 			os.Exit(1)
 		}
+	case "status":
+		return e.Status()
+	case "update":
+		saved := e.SavedServer()
+		if len(args) > 1 {
+			saved = args[1]
+		}
+		u, err := connect.ServerURL(saved)
+		if err != nil {
+			return errors.New("which server? run pratique-connect update https://pratique.example.com")
+		}
+		exe, err := os.Executable()
+		if err != nil {
+			return err
+		}
+		if exe, err = filepath.EvalSymlinks(exe); err != nil {
+			return err
+		}
+		if err := e.Update(u, runtime.GOOS, runtime.GOARCH, exe); err != nil {
+			return err
+		}
+		fmt.Println("Updated", exe)
 	case "version", "--version":
 		fmt.Println("pratique-connect", connect.Version)
 	case "help", "-h", "--help":

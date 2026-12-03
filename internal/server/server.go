@@ -490,7 +490,7 @@ func (s *Server) releaseLeases() {
 }
 
 // Main runs the pratique command: the server by default, or one of its subcommands.
-const usage = "usage: pratique [--config FILE] [serve | config check FILE | config export | lockcheck --registry URL [path...] | inventory --registry URL --project NAME [path...] | report [--days N] | build record --registry URL [path...] | backup DIR | gc | audit-keygen | verify-log | healthcheck | version]"
+const usage = "usage: pratique [--config FILE] [serve | config check FILE | config export | lockcheck --registry URL [path...] | inventory --registry URL --project NAME [path...] | report [--days N] | build record --registry URL [path...] | backup DIR | restore [--force] DIR | token create|list|revoke | gc | audit-keygen | verify-log | healthcheck | version]"
 
 func Main() {
 	var err error
@@ -517,6 +517,10 @@ func Main() {
 		err = runBuild(args)
 	case "backup":
 		err = runBackup(args)
+	case "restore":
+		err = runRestore(args)
+	case "token":
+		err = runToken(configPath, args)
 	case "healthcheck":
 		err = runHealthcheck(configPath)
 	case "gc":

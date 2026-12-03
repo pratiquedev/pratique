@@ -9,7 +9,6 @@ import (
 	"errors"
 	"fmt"
 	"io"
-	"io/fs"
 	"log/slog"
 	"net"
 	"net/http"
@@ -209,26 +208,8 @@ func runBackup(args []string) error {
 	if err := os.Rename(tmp, dbPath); err != nil {
 		return err
 	}
-	copied := 0
-	err = filepath.WalkDir(filepath.Join(src, "blobs"), func(p string, d fs.DirEntry, err error) error {
-		if err != nil || d.IsDir() || strings.HasPrefix(d.Name(), "incoming-") || strings.HasPrefix(d.Name(), "ready-") {
-			return err
-		}
-		rel, err := filepath.Rel(filepath.Join(src, "blobs"), p)
-		if err != nil {
-			return err
-		}
-		target := filepath.Join(dst, "blobs", rel)
-		if _, err := os.Stat(target); err == nil {
-			return nil
-		}
-		if err := copyFile(p, target); err != nil {
-			return err
-		}
-		copied++
-		return nil
-	})
-	if err != nil && !os.IsNotExist(err) {
+	copied, err := copyNewBlobs(filepath.Join(src, "blobs"), filepath.Join(dst, "blobs"))
+	if err != nil {
 		return fmt.Errorf("copying blobs: %w", err)
 	}
 	fmt.Printf("Backed up the database and %d new files to %s\n", copied, dst)

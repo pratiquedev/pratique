@@ -527,7 +527,7 @@ func (e *Env) Doctor() bool {
 		}
 		check(!soon, "token", msg)
 		if Version != "dev" && id.ServerVersion != "" && id.ServerVersion != "dev" && id.ServerVersion != Version {
-			check(false, "version", fmt.Sprintf("pratique-connect %s, server %s; update with: curl -fsSL %s/connect/install.sh | sh", Version, id.ServerVersion, st.Server))
+			check(false, "version", fmt.Sprintf("pratique-connect %s, server %s; run pratique-connect update", Version, id.ServerVersion))
 		}
 	}
 	base := st.Server
@@ -566,4 +566,78 @@ func (e *Env) Doctor() bool {
 		e.printf("note poetry    add Pratique per project: poetry source add --priority=primary pratique %s/pypi/simple/\n", base)
 	}
 	return ok
+}
+
+// Status prints which server this machine uses, who the token belongs to, and what was set up.
+func (e *Env) Status() error {
+	st, err := e.loadState()
+	if err != nil {
+		return err
+	}
+	if st == nil {
+		return errors.New("this machine isn't connected to a Pratique server; run pratique-connect login <server>")
+	}
+	server, err := ServerURL(st.Server)
+	if err != nil {
+		return err
+	}
+	netrc, _ := readFile(e.netrcPath())
+	e.printf("Server:   %s\n", st.Server)
+	if id, err := e.Whoami(server, netrcToken(netrc, netrcHosts(server)[0])); err != nil {
+		e.printf("Token:    %v\n", err)
+	} else {
+		e.printf("Signed in as: %s\n", id.Actor)
+		if id.ExpiresAt > 0 {
+			e.printf("Expires:  %s\n", time.Unix(id.ExpiresAt, 0).Format("2006-01-02"))
+		}
+		e.printf("Versions: pratique-connect %s, server %s\n", Version, id.ServerVersion)
+	}
+	tools := []string{"npm"}
+	for _, t := range []struct {
+		on   bool
+		name string
+	}{{st.PipCommand != "", "pip"}, {st.UV, "uv"}, {st.GoProxySet, "go"}, {st.Composer, "composer"}} {
+		if t.on {
+			tools = append(tools, t.name)
+		}
+	}
+	e.printf("Set up:   %s\n", strings.Join(tools, ", "))
+	return nil
+}
+
+// executableMagic is how each system's programs start, so an error page is never installed as the tool.
+var executableMagic = map[string][]byte{"linux": []byte("\x7fELF"), "darwin": {0xcf, 0xfa, 0xed, 0xfe}, "windows": []byte("MZ")}
+
+// Update replaces the program at exe with the server's build for this system.
+func (e *Env) Update(server *url.URL, goos, goarch, exe string) error {
+	name := "pratique-connect-" + goos + "-" + goarch
+	if goos == "windows" {
+		name += ".exe"
+	}
+	resp, err := e.HTTP.Get(server.String() + "/connect/download/" + name)
+	if err != nil {
+		return fmt.Errorf("can't reach the server: %w", err)
+	}
+	defer resp.Body.Close()
+	if resp.StatusCode != 200 {
+		return fmt.Errorf("the server has no build for %s/%s (HTTP %d)", goos, goarch, resp.StatusCode)
+	}
+	b, err := io.ReadAll(io.LimitReader(resp.Body, 200<<20))
+	if err != nil {
+		return err
+	}
+	if magic := executableMagic[goos]; magic == nil || !strings.HasPrefix(string(b), string(magic)) {
+		return errors.New("the download isn't a program for this system; nothing was changed")
+	}
+	if err := writeFile(exe+".new", b, 0o755); err != nil {
+		return err
+	}
+	if goos == "windows" {
+		// Windows can't replace a running program, but it can rename it.
+		os.Remove(exe + ".old")
+		if err := os.Rename(exe, exe+".old"); err != nil {
+			return err
+		}
+	}
+	return os.Rename(exe+".new", exe)
 }
