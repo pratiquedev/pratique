@@ -1,0 +1,161 @@
+name: CI
+
+on:
+  pull_request:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+# A newer push to the same branch or PR cancels the run it replaces.
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+
+env:
+  GOTOOLCHAIN: local
+  GOFLAGS: -mod=readonly
+
+jobs:
+  lint:
+    name: Format, vet and modules
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version-file: go.mod
+      - name: gofmt
+        run: |
+          unformatted=$(gofmt -l .)
+          if [ -n "$unformatted" ]; then echo "Run gofmt -w on:"; echo "$unformatted"; exit 1; fi
+      - name: go.mod and go.sum are tidy
+        run: go mod tidy -diff
+      - name: Modules match go.sum
+        run: go mod verify
+      - name: go vet
+        run: go vet ./...
+
+  test:
+    name: Tests (SQLite, race detector)
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version-file: go.mod
+      - name: go test -race
+        run: go test -race -count=1 -timeout 15m ./...
+
+  backends:
+    name: Tests (Postgres and S3)
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    services:
+      postgres:
+        image: postgres:17-alpine@sha256:f9cf3e1f0066f0eb0c48707d864f0ac5941e9ff454a072077d97a4d278d07d73
+        env:
+          POSTGRES_PASSWORD: test
+        ports: ["5432:5432"]
+        options: >-
+          --health-cmd "pg_isready -U postgres" --health-interval 2s --health-timeout 5s --health-retries 30
+    env:
+      PRATIQUE_TEST_DATABASE_URL: postgres://postgres:test@127.0.0.1:5432/postgres?sslmode=disable
+      PRATIQUE_TEST_S3_ENDPOINT: 127.0.0.1:9000
+      PRATIQUE_TEST_S3_BUCKET: packages
+      PRATIQUE_TEST_S3_ACCESS_KEY: testaccesskey
+      PRATIQUE_TEST_S3_SECRET_KEY: testsecretkey123
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version-file: go.mod
+      # Service containers can't take arguments, and MinIO needs "server /data".
+      - name: Start MinIO
+        run: |
+          docker run -d --name minio -p 9000:9000 \
+            -e MINIO_ROOT_USER="$PRATIQUE_TEST_S3_ACCESS_KEY" -e MINIO_ROOT_PASSWORD="$PRATIQUE_TEST_S3_SECRET_KEY" \
+            cgr.dev/chainguard/minio@sha256:482c1279e6609a7e874c2e95f9de0968b33573c26cd12cf966fd343be0b83589 server /data
+          for _ in $(seq 60); do curl -fsS http://127.0.0.1:9000/minio/health/live >/dev/null 2>&1 && exit 0; sleep 1; done
+          docker logs minio; exit 1
+      - name: go test on Postgres and S3
+        run: go test -count=1 -timeout 15m ./internal/...
+
+  vulncheck:
+    name: Known vulnerabilities
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version-file: go.mod
+      - name: govulncheck
+        run: go run golang.org/x/vuln/cmd/govulncheck@v1.10.0 ./...
+
+  image:
+    name: Docker image and real clients
+    runs-on: ubuntu-24.04
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4.4.1
+      - name: Build
+        uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7.4.0
+        with:
+          context: .
+          load: true
+          tags: pratique:ci
+          build-args: VERSION=ci-${{ github.sha }}
+          cache-from: type=gha
+          cache-to: type=gha,mode=max
+      - name: Start the server
+        run: |
+          echo "PRATIQUE_TOKEN_CI=$(openssl rand -hex 24)" >> "$GITHUB_ENV"
+          echo "PRATIQUE_ADMIN_CI=$(openssl rand -hex 24)" >> "$GITHUB_ENV"
+          . "$GITHUB_ENV"
+          docker run -d --name pratique -p 127.0.0.1:8484:8484 \
+            -e PRATIQUE_ADMIN_TOKEN="$PRATIQUE_ADMIN_CI" -e PRATIQUE_PUBLIC_URL=http://127.0.0.1:8484 \
+            -e PRATIQUE_CLIENT_TOKENS="ci:$PRATIQUE_TOKEN_CI" pratique:ci
+          for _ in $(seq 60); do curl -fsS http://127.0.0.1:8484/readyz >/dev/null 2>&1 && exit 0; sleep 1; done
+          docker logs pratique; exit 1
+      - name: Version and downloads
+        run: |
+          docker run --rm pratique:ci version | grep -qx "pratique ci-$GITHUB_SHA"
+          for f in linux-amd64 linux-arm64 darwin-amd64 darwin-arm64 windows-amd64.exe windows-arm64.exe; do
+            curl -fsS -o /dev/null "http://127.0.0.1:8484/connect/download/pratique-connect-$f"
+          done
+      - name: pratique-connect with real npm, pip and Go
+        run: |
+          export PRATIQUE_BIN="$RUNNER_TEMP/bin" PATH="$RUNNER_TEMP/bin:$PATH"
+          curl -fsSL http://127.0.0.1:8484/connect/install.sh | sed '$d' | sh
+          pratique-connect version | grep -qx "pratique-connect ci-$GITHUB_SHA"
+          echo "$PRATIQUE_TOKEN_CI" | pratique-connect login http://127.0.0.1:8484 --token-stdin
+          pratique-connect doctor
+          cd "$RUNNER_TEMP" && mkdir npm && cd npm && npm init -y >/dev/null
+          npm install --no-audit --no-fund is-number@7.0.0
+          python3 -m venv "$RUNNER_TEMP/venv" && "$RUNNER_TEMP/venv/bin/pip" install --no-cache-dir six==1.17.0
+          pratique-connect logout
+          test -z "$(cat ~/.netrc)"
+      - name: Downloads were recorded per client
+        run: |
+          curl -fsS -H "Authorization: Bearer $PRATIQUE_ADMIN_CI" "http://127.0.0.1:8484/activity.csv?days=1" > activity.csv
+          grep -q '"\?bot:ci"\?,.*is-number,7.0.0,.*cleared' activity.csv
+          grep -q '"\?bot:ci"\?,.*six,1.17.0,.*cleared' activity.csv
+      - name: Server logs
+        if: failure()
+        run: docker logs pratique
