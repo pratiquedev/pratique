@@ -419,18 +419,18 @@ func TestSignInRemovesPublishFromFormerAdmins(t *testing.T) {
 	w := newWorld(t)
 	w.s.cfg.Allowed = []string{"@example.com"}
 	for i, bot := range []int{0, 1} {
-		if _, err := w.s.db.Exec(`INSERT INTO tokens (hash, name, owner, publish, bot, created_at) VALUES (?,?,?,1,?,0)`, fmt.Sprint("h", i), fmt.Sprint("t", i), "bob@example.com", bot); err != nil {
+		if _, err := w.s.db.Exec(`INSERT INTO tokens (hash, name, owner, publish, bot, created_at) VALUES (?,?,?,?,?,0)`, fmt.Sprint("h", i), fmt.Sprint("t", i), "bob@example.com", true, bot); err != nil {
 			t.Fatal(err)
 		}
 	}
 	if err := w.s.startSessionAs(t.Context(), httptest.NewRecorder(), "bob@example.com", false); err != nil {
 		t.Fatal(err)
 	}
-	var personal, bot int
+	var personal, bot bool
 	w.s.db.QueryRow(`SELECT publish FROM tokens WHERE bot=0`).Scan(&personal)
 	w.s.db.QueryRow(`SELECT publish FROM tokens WHERE bot=1`).Scan(&bot)
-	if personal != 0 || bot != 1 {
-		t.Fatalf("personal %d, bot %d", personal, bot)
+	if personal || !bot {
+		t.Fatalf("personal can publish %t, bot can publish %t", personal, bot)
 	}
 }
 

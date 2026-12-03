@@ -222,7 +222,8 @@ func (s *Server) startSessionAs(ctx context.Context, w http.ResponseWriter, emai
 	// Only admins may publish. Group-based admin status is only known at sign-in, so this is where a
 	// former admin's personal tokens lose publish access. Bot tokens serve CI and keep theirs.
 	if p, ok := s.userFor(ctx, email, admin); ok && !p.Admin {
-		res, err := s.db.ExecContext(ctx, `UPDATE tokens SET publish=0 WHERE owner=? AND bot=0 AND publish=1`, email)
+		// publish is a boolean on Postgres, so it's compared with bound values rather than 0 and 1.
+		res, err := s.db.ExecContext(ctx, `UPDATE tokens SET publish=? WHERE owner=? AND bot=0 AND publish=?`, false, email, true)
 		if err != nil {
 			return err
 		}
