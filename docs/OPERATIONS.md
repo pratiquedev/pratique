@@ -69,6 +69,21 @@ URL and no trusted proxy. Otherwise every client needs a token. A local client w
 `anonymous`, and `access.require_tokens: true` rules that out. Only files clients actually received
 count, so resolving a dependency or sending a HEAD request doesn't.
 
+### Set up developer machines
+
+`pratique-connect` gives each developer their own token and sets up their package managers in one step:
+
+```sh
+curl -fsSL https://pratique.example.com/connect/install.sh | sh
+```
+
+It signs in through the browser with a short code, so it works over SSH too, then sets up npm, pnpm, Yarn 1, Bun,
+pip, uv, Go and Composer, whichever are installed. The token can't publish, lasts 90 days, and shows on the
+person's **Tokens** page as `connect: <hostname>`. `pratique-connect doctor` checks every tool, including
+settings that override it, and `pratique-connect logout` revokes the token and undoes the changes. The Docker
+image serves the builds for Linux, macOS and Windows; a server built from source serves them from
+`PRATIQUE_CLIENTS_DIR`. See [Developer machines](ENDPOINT-AGENT.md) for what it changes and what's planned.
+
 ## Threat feeds
 
 **Threat feeds** shows every source and whether it's working. Pratique uses OSV by default, checked per

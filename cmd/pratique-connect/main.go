@@ -1,0 +1,89 @@
+// Command pratique-connect signs a developer in to Pratique and sets up their package managers to use it.
+// It has no dependencies outside the standard library, so it stays small enough to download from the server.
+package main
+
+import (
+	"bufio"
+	"errors"
+	"fmt"
+	"os"
+	"strings"
+
+	"github.com/justpolidor/pratique/internal/connect"
+)
+
+const usage = `Usage:
+  pratique-connect login <server>   sign in through the browser and set up npm, pip, uv, Go and Composer
+      --token-stdin                 read a token from standard input instead of signing in
+  pratique-connect doctor           check that every installed tool really uses Pratique
+  pratique-connect logout           revoke the token and undo the changes
+`
+
+func main() {
+	if err := run(os.Args[1:]); err != nil {
+		fmt.Fprintln(os.Stderr, "pratique-connect:", err)
+		os.Exit(1)
+	}
+}
+
+func run(args []string) error {
+	if len(args) == 0 {
+		fmt.Print(usage)
+		return nil
+	}
+	e, err := connect.System()
+	if err != nil {
+		return err
+	}
+	switch args[0] {
+	case "login":
+		var server string
+		stdin := false
+		for _, a := range args[1:] {
+			if a == "--token-stdin" {
+				stdin = true
+			} else {
+				server = a
+			}
+		}
+		u, err := connect.ServerURL(server)
+		if err != nil {
+			return err
+		}
+		var token string
+		if stdin {
+			line, err := bufio.NewReader(os.Stdin).ReadString('\n')
+			if err != nil && line == "" {
+				return errors.New("no token on standard input")
+			}
+			token = strings.TrimSpace(line)
+		} else {
+			host, _ := os.Hostname()
+			if token, err = e.SignIn(u, host); err != nil {
+				return err
+			}
+		}
+		who, err := e.Whoami(u, token)
+		if err != nil {
+			return err
+		}
+		fmt.Printf("Signed in as %s. Setting up:\n", who)
+		if err := e.Configure(u, token); err != nil {
+			return err
+		}
+		fmt.Println("Done. Run pratique-connect doctor to check every tool.")
+	case "doctor":
+		if !e.Doctor() {
+			os.Exit(1)
+		}
+	case "logout":
+		if err := e.Disconnect(); err != nil {
+			return err
+		}
+		fmt.Println("Token revoked and settings restored.")
+	default:
+		fmt.Print(usage)
+		return fmt.Errorf("unknown command %q", args[0])
+	}
+	return nil
+}

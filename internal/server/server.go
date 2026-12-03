@@ -37,6 +37,7 @@ type Config struct {
 	TLSCert, TLSKey string
 	Firewall        bool // decide and deliver, but keep no package files
 	DataDir         string
+	ClientsDir      string        // pratique-connect builds served at /connect/download
 	Quarantine      time.Duration // default; registry and package rules live in the database
 	Reserved        []string
 	ClientTokens    map[string]string // CI identities from the environment: name -> token
@@ -128,6 +129,7 @@ func configFromEnv() (Config, error) {
 	c := Config{
 		Listen:            env("PRATIQUE_LISTEN", "127.0.0.1:8484"),
 		DataDir:           env("PRATIQUE_DATA", "./data"),
+		ClientsDir:        env("PRATIQUE_CLIENTS_DIR", ""),
 		AdminToken:        os.Getenv("PRATIQUE_ADMIN_TOKEN"),
 		ClaimNeedsTeam:    os.Getenv("PRATIQUE_CLAIM_NEEDS_TEAM") == "true",
 		ClientTokens:      map[string]string{},

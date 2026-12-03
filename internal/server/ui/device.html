@@ -1,0 +1,27 @@
+{{define "content"}}{{with .Data}}
+<header class="page-head">
+  <div><h1>Sign in a device</h1><p class="page-sub">Give pratique-connect a personal token, so it can set up your package managers.</p></div>
+</header>
+{{if .Code}}
+<section class="panel">
+  <h2>Approve {{.Name}}?</h2>
+  <p>A device called <strong>{{.Name}}</strong> asked to sign in as you from <code>{{.IP}}</code>, <span title="{{absolute .Created}}">{{ago .Created}}</span>, with the code <code>{{.Code}}</code>.</p>
+  <p class="callout callout-warn">Approve only if you just ran <code>pratique-connect login</code> yourself and your terminal shows this code. Someone who sends you a code is asking for a token in your name.</p>
+  <form action="/connect/device/decide" method="post" class="inline-form">
+    <input type="hidden" name="code" value="{{.Code}}">
+    <button type="submit" name="decision" value="approve" class="button button-primary">Approve</button>
+    <button type="submit" name="decision" value="deny" class="button">Refuse</button>
+  </form>
+  <p class="muted small">The token lasts 90 days, can't publish packages, and shows on your <a href="/tokens">tokens</a> page, where you can revoke it.</p>
+</section>
+{{else}}
+{{if .Error}}<p class="callout callout-warn">{{.Error}}</p>{{end}}
+<section class="panel">
+  <form action="/connect/device" method="post" class="inline-form">
+    <div class="field field-grow"><label for="code">Code shown in your terminal</label><input id="code" name="code" required maxlength="12" autocomplete="off" autocapitalize="characters" spellcheck="false" placeholder="BCDF-GHJK"></div>
+    <button type="submit" class="button button-primary">Continue</button>
+  </form>
+  <p class="muted small">Don't have the tool yet? Run <code>curl -fsSL {{.URL}}/connect/install.sh | sh</code>, or see <a href="/connect">Connect</a>.</p>
+</section>
+{{end}}
+{{end}}{{end}}

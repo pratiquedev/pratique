@@ -124,7 +124,8 @@ PRATIQUE_ADMIN_TOKEN=choose-a-token-of-16-plus-characters ./pratique
 ```
 
 Open <http://127.0.0.1:8484> and sign in with the token. The **Connect** page has the setup for npm,
-pip, uv, Composer and Go. On a local address, clients can connect without a token.
+pip, uv, Composer and Go, and the one-line installer for `pratique-connect`, which does it for each developer.
+On a local address, clients can connect without a token.
 
 To manage settings as code, copy [`pratique.example.yaml`](pratique.example.yaml), then start with
 `./pratique --config pratique.yaml`. Anything set in the file is read-only in the UI.
@@ -169,6 +170,7 @@ These environment variables override the same setting in `pratique.yaml`.
 | `PRATIQUE_CONFIG` | None | Path to `pratique.yaml`, the same as `--config` |
 | `PRATIQUE_REQUIRE_TOKENS` | `false` | Require a client token on a local address too |
 | `PRATIQUE_METRICS_TOKEN` | None | Turns on `/metrics` |
+| `PRATIQUE_CLIENTS_DIR` | `/clients` in the image | Folder of `pratique-connect` builds served at `/connect/download` |
 | `PRATIQUE_AUDIT_KEY` | None | Signs the audit log. Create one with `pratique audit-keygen` |
 | `PRATIQUE_DATABASE_URL` | SQLite in `PRATIQUE_DATA` | A `postgres://` URL, needed for more than one instance |
 | `PRATIQUE_S3_BUCKET` | Local disk | Stores package files in S3, needed for more than one instance |
