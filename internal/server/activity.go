@@ -485,6 +485,7 @@ type Event = event
 type eventDetail struct {
 	Event
 	Hash, Prev, Signature string
+	HashHidden            bool
 	SameClient            string
 }
 
@@ -495,6 +496,10 @@ func (s *Server) eventDetail(ctx context.Context, id int64) (*eventDetail, error
 	}
 	d := &eventDetail{Event: evs[0]}
 	err = s.db.QueryRowContext(ctx, `SELECT coalesce(hash,''), coalesce(prev,''), coalesce(sig,'') FROM events WHERE id=?`, id).Scan(&d.Hash, &d.Prev, &d.Signature)
+	// The hash covers the address and every other field is shown, so the hash would give the address away.
+	if !seesAddressOf(ctx, d.Actor) {
+		d.Hash, d.Prev, d.HashHidden = "", "", true
+	}
 	return d, err
 }
 

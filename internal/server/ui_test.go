@@ -657,3 +657,64 @@ func TestInstalledTodayAndColumns(t *testing.T) {
 		t.Fatalf("columns: %+v", c)
 	}
 }
+
+// Client addresses are for admins. Everyone else sees only their own.
+func TestClientAddressesAreForAdmins(t *testing.T) {
+	w := newWorld(t)
+	w.s.cfg.Allowed = []string{"@example.com"}
+	w.addNPM("left-pad", "1.0.0", map[string]string{"1.0.0": oldTime})
+	ctx := t.Context()
+	w.s.logEvent(ctx, event{Actor: "bob@example.com", IP: "203.0.113.7", Eco: "npm", Name: "left-pad", Version: "1.0.0", Action: "cleared", Rule: "", Detail: "ok"})
+	w.s.logEvent(ctx, event{Actor: "ann@example.com", IP: "198.51.100.9", Eco: "npm", Name: "left-pad", Version: "1.0.0", Action: "cleared", Rule: "", Detail: "ok"})
+	w.s.openIncident(ctx, "malware-after-pull", "npm", "left-pad", "1.0.0", "MAL-1")
+	var bobEvent int64
+	w.s.db.QueryRow(`SELECT id FROM events WHERE actor='bob@example.com'`).Scan(&bobEvent)
+	pages := []string{"/activity", "/activity.csv", fmt.Sprintf("/activity/event.json?id=%d", bobEvent), fmt.Sprintf("/activity?event=%d", bobEvent), "/packages/npm/left-pad?tab=audit", "/incidents"}
+
+	viewer := w.sessionFor("ann@example.com")
+	if code, _ := w.page(viewer, "/people"); code != http.StatusForbidden {
+		t.Fatalf("ann must not be an admin: %d", code)
+	}
+	for _, p := range pages {
+		code, body := w.page(viewer, p)
+		if code != 200 || strings.Contains(body, "203.0.113.7") {
+			t.Fatalf("%s showed someone else's address to a viewer: %d", p, code)
+		}
+	}
+	if _, body := w.page(viewer, fmt.Sprintf("/activity/event.json?id=%d", bobEvent)); !strings.Contains(body, `"hash": ""`) {
+		t.Fatalf("the hash, which covers the address, was shown: %s", body)
+	}
+	if _, body := w.page(viewer, "/activity"); !strings.Contains(body, "198.51.100.9") {
+		t.Fatal("a viewer should still see their own address")
+	}
+	admin := w.adminBrowser()
+	for _, p := range pages {
+		if code, body := w.page(admin, p); code != 200 || !strings.Contains(body, "203.0.113.7") {
+			t.Fatalf("%s hid the address from an admin: %d", p, code)
+		}
+	}
+}
+
+// The incidents page reads every incident's downloads in one query, so each must keep its own.
+func TestIncidentPullersStayWithTheirIncident(t *testing.T) {
+	w := newWorld(t)
+	ctx := t.Context()
+	w.s.logEvent(ctx, event{Actor: "one@example.com", Eco: "npm", Name: "twin", Version: "1.0.0", Action: "cleared"})
+	w.s.logEvent(ctx, event{Actor: "two@example.com", Eco: "npm", Name: "twin", Version: "2.0.0", Action: "cleared"})
+	w.s.logEvent(ctx, event{Actor: "three@example.com", Eco: "pypi", Name: "twin", Version: "1.0.0", Action: "cleared"})
+	for _, in := range []struct{ eco, version string }{{"npm", "1.0.0"}, {"npm", "2.0.0"}, {"pypi", "1.0.0"}} {
+		w.s.openIncident(ctx, "malware-after-pull", in.eco, "twin", in.version, "MAL-1")
+	}
+	list := []incident{{Eco: "npm", Name: "twin", Version: "1.0.0"}, {Eco: "npm", Name: "twin", Version: "2.0.0"}, {Eco: "pypi", Name: "twin", Version: "1.0.0"}}
+	if err := w.s.incidentPullers(ctx, list); err != nil {
+		t.Fatal(err)
+	}
+	for i, want := range []string{"one@example.com", "two@example.com", "three@example.com"} {
+		if len(list[i].Pulled) != 1 || list[i].Pulled[0].Actor != want || list[i].Pulled[0].Count != 1 {
+			t.Fatalf("incident %d: %+v", i, list[i].Pulled)
+		}
+	}
+	if code, _ := w.page(w.adminBrowser(), "/incidents"); code != 200 {
+		t.Fatalf("incidents page: %d", code)
+	}
+}
