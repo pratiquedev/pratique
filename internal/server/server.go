@@ -18,6 +18,7 @@ import (
 	"os/signal"
 	"path"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -63,8 +64,9 @@ type Config struct {
 	WebhookURL   string
 	MetricsToken string
 
-	AuditKey ed25519.PrivateKey
-	Managed  *managedSettings // policy from the config file, if there is one
+	AuditKey   ed25519.PrivateKey
+	EventsDays int              // audit events older than this are removed; 0 keeps them forever
+	Managed    *managedSettings // policy from the config file, if there is one
 
 	DatabaseURL string // Postgres, for running more than one instance
 	S3Bucket    string
@@ -184,6 +186,9 @@ func configFromEnv() (Config, error) {
 	}
 	if c.DatabaseURL != "" && !strings.HasPrefix(c.DatabaseURL, "postgres://") && !strings.HasPrefix(c.DatabaseURL, "postgresql://") {
 		return c, errors.New("PRATIQUE_DATABASE_URL must be a postgres:// URL")
+	}
+	if c.EventsDays, err = strconv.Atoi(env("PRATIQUE_EVENTS_DAYS", "0")); err != nil || c.EventsDays < 0 {
+		return c, errors.New("PRATIQUE_EVENTS_DAYS must be a number of days, or 0 to keep events forever")
 	}
 	if c.Quarantine, err = time.ParseDuration(env("PRATIQUE_QUARANTINE", "168h")); err != nil || c.Quarantine < 0 || c.Quarantine > maxQuarantine {
 		return c, fmt.Errorf("PRATIQUE_QUARANTINE must be a duration from 0h to %s", maxQuarantine)
@@ -595,7 +600,7 @@ func run(configPath string) error {
 	go s.runJob(ctx, "provenance-checks", provenanceEvery, s.runProvenanceChecks)
 	go s.runJob(ctx, "daily", 24*time.Hour, func(ctx context.Context) error {
 		_, err := s.gc(ctx)
-		return errors.Join(err, s.publishAnchor(ctx))
+		return errors.Join(err, s.pruneEvents(ctx), s.publishAnchor(ctx))
 	})
 
 	srv := &http.Server{

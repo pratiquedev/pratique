@@ -2,6 +2,7 @@ package server
 
 import (
 	"context"
+	"crypto/ed25519"
 	"encoding/base64"
 	"fmt"
 	"io"
@@ -217,4 +218,60 @@ func TestVerifyLogRefusesUnchainedEvents(t *testing.T) {
 	if err := runVerifyLog([]string{"--allow-legacy"}); err != nil {
 		t.Fatal(err)
 	}
+}
+
+// Retention removes old events, and the log still verifies, because a signed event records where the
+// chain now starts. Cutting old events by hand, or past that record, still fails.
+func TestEventRetentionKeepsTheChainCheckable(t *testing.T) {
+	ctx := context.Background()
+	setup := func(t *testing.T) (*world, ed25519.PublicKey) {
+		w := newWorld(t)
+		pub, priv := auditKeypair(t)
+		w.s.cfg.AuditKey = priv
+		seedEvents(t, w, 3)
+		w.advance(40 * 24 * time.Hour)
+		seedEvents(t, w, 2)
+		return w, pub
+	}
+	count := func(w *world) (n int) {
+		w.s.db.QueryRow(`SELECT count(*) FROM events`).Scan(&n)
+		return n
+	}
+
+	t.Run("off by default", func(t *testing.T) {
+		w, _ := setup(t)
+		before := count(w)
+		if err := w.s.pruneEvents(ctx); err != nil || count(w) != before {
+			t.Fatalf("retention ran while off: %v", err)
+		}
+	})
+	t.Run("pruned log verifies", func(t *testing.T) {
+		w, pub := setup(t)
+		w.s.cfg.EventsDays = 30
+		if err := w.s.pruneEvents(ctx); err != nil {
+			t.Fatal(err)
+		}
+		if n := count(w); n != 3 {
+			t.Fatalf("want the 2 recent events and the retention record, got %d", n)
+		}
+		r, err := verifyChain(ctx, w.s.db, pub, "")
+		if err != nil || r.Base == "" || r.Chained != 3 {
+			t.Fatalf("a pruned log must verify: %+v %v", r, err)
+		}
+		if err := w.s.pruneEvents(ctx); err != nil || count(w) != 3 {
+			t.Fatalf("a second run with nothing old must do nothing: %v", err)
+		}
+		// Cutting one more event by hand goes past what the record names.
+		w.s.db.Exec(`DELETE FROM events WHERE id=(SELECT min(id) FROM events)`)
+		if _, err := verifyChain(ctx, w.s.db, pub, ""); err == nil {
+			t.Fatal("a cut past the retention record verified")
+		}
+	})
+	t.Run("hand-deleted old events fail", func(t *testing.T) {
+		w, pub := setup(t)
+		w.s.db.Exec(`DELETE FROM events WHERE id IN (SELECT id FROM events ORDER BY id LIMIT 2)`)
+		if _, err := verifyChain(ctx, w.s.db, pub, ""); err == nil || !strings.Contains(err.Error(), "without a retention record") {
+			t.Fatalf("got %v", err)
+		}
+	})
 }

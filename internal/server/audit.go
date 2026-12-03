@@ -15,6 +15,7 @@ import (
 	"log/slog"
 	"os"
 	"path/filepath"
+	"strings"
 	"time"
 
 	"github.com/justpolidor/pratique/internal/database"
@@ -71,6 +72,13 @@ func (s *Server) appendEvent(ctx context.Context, e event) error {
 		return err
 	}
 	defer tx.Rollback()
+	if err := s.appendEventTx(ctx, tx, e); err != nil {
+		return err
+	}
+	return tx.Commit()
+}
+
+func (s *Server) appendEventTx(ctx context.Context, tx *database.Tx, e event) error {
 	if _, err := tx.ExecContext(ctx, `UPDATE chain_head SET hash=hash WHERE id=1`); err != nil {
 		return err
 	}
@@ -84,16 +92,65 @@ func (s *Server) appendEvent(ctx context.Context, e event) error {
 	if s.cfg.AuditKey != nil {
 		sig = base64.StdEncoding.EncodeToString(ed25519.Sign(s.cfg.AuditKey, []byte(hash)))
 	}
-	_, err = tx.ExecContext(ctx,
+	_, err := tx.ExecContext(ctx,
 		`INSERT INTO events (ts, actor, ip, eco, name, version, file, action, rule, detail, prev, hash, sig) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?)`,
 		ts, e.Actor, e.IP, e.Eco, e.Name, e.Version, e.File, e.Action, e.Rule, e.Detail, prev, hash, sig)
 	if err != nil {
 		return err
 	}
-	if _, err := tx.ExecContext(ctx, `UPDATE chain_head SET hash=? WHERE id=1`, hash); err != nil {
+	_, err = tx.ExecContext(ctx, `UPDATE chain_head SET hash=? WHERE id=1`, hash)
+	return err
+}
+
+// retentionMarker ends the detail of the event that records a prune. It names the hash of the last
+// removed event, which is the prev of the oldest one kept, so verify-log can start the chain there.
+const retentionMarker = "through hash "
+
+// pruneEvents removes events older than PRATIQUE_EVENTS_DAYS. The chain stays checkable: in the same
+// transaction it appends a chained, signed event naming the hash of the last removed event, and
+// verify-log accepts a log that starts mid-chain only when such an event names where it starts.
+func (s *Server) pruneEvents(ctx context.Context) error {
+	if s.cfg.EventsDays <= 0 {
+		return nil
+	}
+	tx, err := s.db.BeginTx(ctx, nil)
+	if err != nil {
 		return err
 	}
-	return tx.Commit()
+	defer tx.Rollback()
+	// The head lock keeps appends out until this commits, so ids below the cut stay a prefix.
+	if _, err := tx.ExecContext(ctx, `UPDATE chain_head SET hash=hash WHERE id=1`); err != nil {
+		return err
+	}
+	cutoff := s.now().AddDate(0, 0, -s.cfg.EventsDays).Unix()
+	var keepFrom sql.NullInt64
+	if err := tx.QueryRowContext(ctx, `SELECT min(id) FROM events WHERE ts>=?`, cutoff).Scan(&keepFrom); err != nil {
+		return err
+	}
+	if !keepFrom.Valid {
+		if err := tx.QueryRowContext(ctx, `SELECT coalesce(max(id),0)+1 FROM events`).Scan(&keepFrom); err != nil {
+			return err
+		}
+	}
+	var n int64
+	var last string
+	err = tx.QueryRowContext(ctx, `SELECT count(*), coalesce((SELECT hash FROM events WHERE id<? ORDER BY id DESC LIMIT 1),'') FROM events WHERE id<?`,
+		keepFrom.Int64, keepFrom.Int64).Scan(&n, &last)
+	if err != nil || n == 0 {
+		return err
+	}
+	detail := fmt.Sprintf("removed %d events older than %d days, %s%s", n, s.cfg.EventsDays, retentionMarker, last)
+	if err := s.appendEventTx(ctx, tx, event{Actor: "pratique", Action: "setting", Rule: "retention", Detail: detail}); err != nil {
+		return err
+	}
+	if _, err := tx.ExecContext(ctx, `DELETE FROM events WHERE id<?`, keepFrom.Int64); err != nil {
+		return err
+	}
+	if err := tx.Commit(); err != nil {
+		return err
+	}
+	slog.Info("removed old audit events", "events", n, "days", s.cfg.EventsDays)
+	return nil
 }
 
 type chainReport struct {
@@ -102,6 +159,7 @@ type chainReport struct {
 	Signed  int
 	Head    string
 	Anchor  bool
+	Base    string // where the chain starts after retention removed older events, or empty
 }
 
 // verifyChain walks the log in order and returns an error at the first problem. A public key
@@ -115,6 +173,7 @@ func verifyChain(ctx context.Context, db *database.DB, pub ed25519.PublicKey, an
 	}
 	defer rows.Close()
 	last := ""
+	baseRecorded := false
 	for rows.Next() {
 		var id, ts int64
 		var e event
@@ -128,6 +187,11 @@ func verifyChain(ctx context.Context, db *database.DB, pub ed25519.PublicKey, an
 			}
 			r.Legacy++
 			continue
+		}
+		// After retention, the oldest kept event follows one that's gone. That's accepted here, and
+		// only stands if a chained retention event below names that hash.
+		if r.Chained == 0 && r.Legacy == 0 && last == "" && prev.String != "" {
+			r.Base, last = prev.String, prev.String
 		}
 		if prev.String != last {
 			return r, fmt.Errorf("event %d doesn't follow the event before it, so an event was removed, inserted or changed", id)
@@ -147,11 +211,17 @@ func verifyChain(ctx context.Context, db *database.DB, pub ed25519.PublicKey, an
 		if anchor != "" && hash.String == anchor {
 			r.Anchor = true
 		}
+		if r.Base != "" && e.Action == "setting" && e.Rule == "retention" && strings.HasSuffix(e.Detail, retentionMarker+r.Base) {
+			baseRecorded = true
+		}
 		last = hash.String
 		r.Chained++
 	}
 	if err := rows.Err(); err != nil {
 		return r, err
+	}
+	if r.Base != "" && !baseRecorded {
+		return r, errors.New("the oldest events were removed without a retention record, so the log was cut")
 	}
 	r.Head = last
 	var head string
@@ -226,6 +296,9 @@ func runVerifyLog(args []string) error {
 	}
 	if *anchor == "" {
 		fmt.Println("Removal of the newest events wasn't checked. Pass --anchor with a published head.")
+	}
+	if r.Base != "" {
+		fmt.Printf("Older events were removed by PRATIQUE_EVENTS_DAYS, as a signed retention event records. The chain is checked from %s.\n", r.Base)
 	}
 	return nil
 }

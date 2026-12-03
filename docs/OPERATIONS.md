@@ -116,8 +116,14 @@ threat_feeds:
 A `blocklist` has lines of `registry name version reason`, where the version can be `*`. The `osv`
 format reads OSV records. Everything listed in a custom feed is refused, so only add sources you trust.
 Feeds refresh every 15 minutes. If a refresh fails or the file is malformed, Pratique keeps the last
-good copy and shows the feed as failing. A package newly listed after someone pulled it opens an
-incident. You can turn OSV off with `threat_feeds.osv.enabled: false`, but Pratique then won't refuse
+good copy and shows the feed as failing. A feed that listed packages and then returns none counts as
+failing too, so a broken export can't unblock everything. To retire a feed, remove it from the config
+file. One unreadable record in an OSV feed is skipped and logged, and the rest are used. Feed URLs
+must use `https://`. Plain `http://` is accepted only for `localhost`. A package newly listed after
+someone pulled it opens an incident.
+
+If OSV can't be reached, Pratique uses its cached threat data for a package for up to 7 days. After
+that, it can't evaluate the package and doesn't serve it (HTTP 503) until OSV answers again. You can turn OSV off with `threat_feeds.osv.enabled: false`, but Pratique then won't refuse
 reported malware unless a custom feed lists it.
 
 ## Keep exceptions honest
@@ -311,7 +317,9 @@ sso:
 ```
 
 It reads an email from the usual attributes, then from the name ID. A login must start at Pratique, because
-accepting one started at the provider would let a stolen response be replayed. Each response works once. Pratique
+accepting one started at the provider would let a stolen response be replayed. Each response works once, and
+only in the browser that started that login, which a short-lived cookie checks. The provider posts the response
+from its own site, so with an `https://` `PRATIQUE_PUBLIC_URL` that cookie is `SameSite=None; Secure`. Pratique
 doesn't sign its requests or accept encrypted assertions yet, so turn those requirements off in your provider.
 
 **LDAP.** People type their directory username and password on the sign-in page:
@@ -562,6 +570,16 @@ latest anchor can be removed without being detected, so that's up to a day of ev
 the record of an intrusion. If that matters, ship the log to another system as it's written. On a
 server that never ran an older version, events "not protected by the chain" mean the log was probably
 tampered with.
+
+Events are kept forever by default. `PRATIQUE_EVENTS_DAYS` removes older ones once a day. Each
+removal appends a signed event that names the hash of the last removed event, and `verify-log`
+checks the chain from there. A log that was cut without that record still fails. Two things change
+when you turn it on:
+
+- An `--anchor` older than the cut can't be found anymore, so use one newer than the retention period.
+- Who-pulled, incidents and "malware after pull" use the downloads in this log. A package reported
+  after its download events were removed won't show who pulled it or open that incident. Keep the
+  period longer than you'd want to look back, and export the log first if you need it longer.
 
 Someone who has the signing key, such as a person with access to the running server, can forge
 events going forward. So this protects past records from database access, and doesn't protect
