@@ -118,6 +118,17 @@ See [PLAN.md](PLAN.md) for the roadmap and known limits.
 
 ## Run it
 
+With Docker, from the published image (linux/amd64 and linux/arm64):
+
+```sh
+export PRATIQUE_ADMIN_TOKEN="$(openssl rand -hex 24)"
+docker run -d -p 127.0.0.1:8484:8484 -v pratique:/data \
+  -e PRATIQUE_ADMIN_TOKEN -e PRATIQUE_PUBLIC_URL=http://127.0.0.1:8484 \
+  ghcr.io/justpolidor/pratique:latest
+```
+
+Or from source:
+
 ```sh
 go build -o pratique ./cmd/pratique
 PRATIQUE_ADMIN_TOKEN=choose-a-token-of-16-plus-characters ./pratique
@@ -216,3 +227,25 @@ scripts/e2e-cluster.sh   # two replicas from the Docker image on Postgres and Mi
 To run the unit tests on real backends, set `PRATIQUE_TEST_DATABASE_URL`, or
 `PRATIQUE_TEST_S3_ENDPOINT` with `PRATIQUE_TEST_S3_BUCKET`, `PRATIQUE_TEST_S3_ACCESS_KEY` and
 `PRATIQUE_TEST_S3_SECRET_KEY`.
+
+## Releases
+
+Push a tag such as `v0.2.0` from `main`. The release workflow runs every CI check on it, then:
+
+- pushes `ghcr.io/justpolidor/pratique` as `0.2.0`, `0.2` and `latest`, for linux/amd64 and linux/arm64, with an
+  SBOM and build provenance, signed with cosign (keyless, through GitHub Actions)
+- creates a GitHub Release with the server and `pratique-connect` binaries, `SHA256SUMS`, and notes generated
+  from the merged pull requests
+
+Verify an image before you run it:
+
+```sh
+cosign verify ghcr.io/justpolidor/pratique:0.2.0 \
+  --certificate-identity https://github.com/justpolidor/pratique/.github/workflows/release.yml@refs/tags/v0.2.0 \
+  --certificate-oidc-issuer https://token.actions.githubusercontent.com
+```
+
+## License
+
+[FSL-1.1-ALv2](LICENSE.md): you can use, change and self-host Pratique, but not offer it to others as a competing
+product or service. Each release becomes Apache-2.0 two years after it is published.

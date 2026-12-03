@@ -5,6 +5,8 @@ on:
   push:
     branches: [main]
   workflow_dispatch:
+  # The release workflow runs every check on the tagged commit before it publishes anything.
+  workflow_call:
 
 # A newer push to the same branch or PR cancels the run it replaces.
 concurrency:

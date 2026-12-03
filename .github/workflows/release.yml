@@ -1,0 +1,137 @@
+name: Release
+
+# Push a tag such as v0.1.0. Every CI check runs on it first; then the image goes to GHCR, signed and
+# with an SBOM and build provenance, and a GitHub Release gets the binaries and their checksums.
+on:
+  push:
+    tags: ["v[0-9]+.[0-9]+.[0-9]+"]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: release-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  ci:
+    uses: ./.github/workflows/ci.yml
+
+  image:
+    name: Image to GHCR, signed
+    needs: ci
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    permissions:
+      contents: read
+      packages: write
+      id-token: write # keyless signing with cosign
+    outputs:
+      digest: ${{ steps.build.outputs.digest }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Version from the tag
+        run: |
+          v="${GITHUB_REF_NAME#v}"
+          echo "VERSION=$v" >> "$GITHUB_ENV"
+          echo "MINOR=${v%.*}" >> "$GITHUB_ENV"
+      - uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4.4.1
+      - uses: docker/login-action@8aa5831fb8d48d8f76594c7ddde61ae58019f550 # v4.8.0
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+      - name: Build and push
+        id: build
+        uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7.4.0
+        with:
+          context: .
+          platforms: linux/amd64,linux/arm64
+          push: true
+          build-args: VERSION=${{ env.VERSION }}
+          tags: |
+            ghcr.io/justpolidor/pratique:${{ env.VERSION }}
+            ghcr.io/justpolidor/pratique:${{ env.MINOR }}
+            ghcr.io/justpolidor/pratique:latest
+          sbom: true
+          provenance: mode=max
+          cache-from: type=gha
+          cache-to: type=gha,mode=max
+      - uses: sigstore/cosign-installer@881c63bd87e38389154debd8331404ce7ca8a3ab # v4.1.4
+      - name: Sign the image
+        env:
+          DIGEST: ${{ steps.build.outputs.digest }}
+        run: cosign sign --yes "ghcr.io/justpolidor/pratique@$DIGEST"
+      # Only to run the arm64 image once below; the build itself cross-compiles.
+      - uses: docker/setup-qemu-action@99012661954931238ded8c8b007157a8430204e1 # v4.4.0
+      - name: Check the published image
+        env:
+          DIGEST: ${{ steps.build.outputs.digest }}
+        run: |
+          cosign verify "ghcr.io/justpolidor/pratique@$DIGEST" \
+            --certificate-identity "https://github.com/justpolidor/pratique/.github/workflows/release.yml@$GITHUB_REF" \
+            --certificate-oidc-issuer https://token.actions.githubusercontent.com > /dev/null
+          for p in linux/amd64 linux/arm64; do
+            docker run --rm --platform "$p" "ghcr.io/justpolidor/pratique:$VERSION" version | grep -qx "pratique $VERSION"
+          done
+
+  binaries:
+    name: GitHub Release
+    needs: image
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version-file: go.mod
+          cache: false
+      - name: Build
+        env:
+          GOTOOLCHAIN: local
+          CGO_ENABLED: "0"
+        run: |
+          v="${GITHUB_REF_NAME#v}"
+          flags="-s -w -X github.com/justpolidor/pratique/internal/version.Version=$v"
+          mkdir dist
+          for t in linux/amd64 linux/arm64; do
+            GOOS=${t%/*} GOARCH=${t#*/} go build -trimpath -ldflags="$flags" -o "dist/pratique-$v-${t%/*}-${t#*/}" ./cmd/pratique
+          done
+          for t in linux/amd64 linux/arm64 darwin/amd64 darwin/arm64 windows/amd64 windows/arm64; do
+            ext=; [ "${t%/*}" = windows ] && ext=.exe
+            GOOS=${t%/*} GOARCH=${t#*/} go build -trimpath -ldflags="$flags" -o "dist/pratique-connect-$v-${t%/*}-${t#*/}$ext" ./cmd/pratique-connect
+          done
+          cd dist && sha256sum * > SHA256SUMS
+      - name: Publish the release
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          DIGEST: ${{ needs.image.outputs.digest }}
+        run: |
+          v="${GITHUB_REF_NAME#v}"
+          cat > notes.md <<NOTES
+          ## Run it
+
+          \`\`\`
+          docker pull ghcr.io/justpolidor/pratique:$v
+          \`\`\`
+
+          Image digest: \`$DIGEST\` (linux/amd64 and linux/arm64), signed with cosign. Verify it with:
+
+          \`\`\`
+          cosign verify ghcr.io/justpolidor/pratique:$v \\
+            --certificate-identity https://github.com/justpolidor/pratique/.github/workflows/release.yml@refs/tags/$GITHUB_REF_NAME \\
+            --certificate-oidc-issuer https://token.actions.githubusercontent.com
+          \`\`\`
+
+          The binaries below are listed with their SHA-256 in \`SHA256SUMS\`. Developer machines can also get
+          pratique-connect from their own server: \`curl -fsSL https://YOUR-SERVER/connect/install.sh | sh\`.
+          NOTES
+          sed -i 's/^          //' notes.md
+          gh release create "$GITHUB_REF_NAME" dist/* --repo "$GITHUB_REPOSITORY" --verify-tag \
+            --title "Pratique $v" --notes-file notes.md --generate-notes
