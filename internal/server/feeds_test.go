@@ -71,6 +71,37 @@ func TestThreatFeed(t *testing.T) {
 	}
 }
 
+func TestUnreadableOSVRecordIsSkipped(t *testing.T) {
+	got, err := parseOSVFeed("vendor", []byte(`[{"id":"BAD","affected":"not a list"},
+		{"id":"GOOD","affected":[{"package":{"name":"evil","ecosystem":"npm"},"versions":["1.0.0"]}]}]`))
+	if err != nil || len(got[feedKey{"npm", "evil"}]) != 1 {
+		t.Fatalf("custom feed with one bad record: %v %v", got, err)
+	}
+
+	w := newWorld(t)
+	w.addNPM("sleeper", "1.0.0", map[string]string{"1.0.0": oldTime})
+	if code, _ := w.get("/npm/sleeper/-/sleeper-1.0.0.tgz"); code != 200 {
+		t.Fatalf("pull: %d", code)
+	}
+	for _, eco := range []string{"npm", "PyPI", "Packagist", "Go"} {
+		w.docs["/"+eco+"/modified_id.csv"] = "2026-05-31T10:00:00Z,OLD-1\n"
+	}
+	if err := w.s.syncFeed(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	const record = `{"id":"MAL-NEW","summary":"Malicious code","affected":[{"package":{"name":"sleeper","ecosystem":"npm"},"versions":["1.0.0"]}]}`
+	w.osv["sleeper"] = `{"vulns":[` + record + `]}`
+	w.docs["/npm/modified_id.csv"] = "2026-05-31T12:30:00Z,BAD-1\n2026-05-31T12:00:00Z,MAL-NEW\n2026-05-31T10:00:00Z,OLD-1\n"
+	w.docs["/npm/BAD-1.json"] = `{"id":"BAD-1","affected":"not a list"}`
+	w.docs["/npm/MAL-NEW.json"] = record
+	if err := w.s.syncFeed(t.Context()); err != nil {
+		t.Fatalf("one unreadable record stopped the feed: %v", err)
+	}
+	if n := w.incidents("malware-after-pull"); n != 1 {
+		t.Fatalf("the readable record wasn't handled: %d incidents", n)
+	}
+}
+
 func TestOldThreatDataShapeIsRefreshed(t *testing.T) {
 	w := newWorld(t)
 	w.addNPM("demo", "1.0.0", map[string]string{"1.0.0": oldTime})
@@ -151,8 +182,17 @@ func TestCustomFeeds(t *testing.T) {
 	if code, _ := w.get("/npm/listed/-/listed-1.0.0.tgz"); code != 403 {
 		t.Fatalf("a malformed feed unblocked a package: %d", code)
 	}
-	// A package removed from a healthy list is no longer refused.
+	// A list that suddenly empties keeps the last good copy, like any other failure.
 	list = "# nothing\n"
+	w.s.syncCustomFeeds(t.Context())
+	if code, _ := w.get("/npm/listed/-/listed-1.0.0.tgz"); code != 403 {
+		t.Fatalf("an emptied feed unblocked a package: %d", code)
+	}
+	if _, page = w.page(admin, "/feeds"); !strings.Contains(page, "no entries now") {
+		t.Fatal("an emptied feed wasn't reported")
+	}
+	// A package removed from a healthy list is no longer refused.
+	list = "npm listed * Typosquat from incident 142\n"
 	w.s.syncCustomFeeds(t.Context())
 	if code, _ := w.get("/npm/bad-one-version/-/bad-one-version-1.1.0.tgz"); code != 200 {
 		t.Fatalf("removed from the list: %d", code)

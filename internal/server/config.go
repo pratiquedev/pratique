@@ -405,8 +405,8 @@ func parseConfigFile(path string) (*fileConfig, *managedSettings, error) {
 		if c.Format != "blocklist" && c.Format != "osv" {
 			return nil, nil, fmt.Errorf("threat_feeds.custom[%d]: format must be blocklist or osv", i)
 		}
-		if !strings.HasPrefix(c.URL, "https://") && !strings.HasPrefix(c.URL, "http://") {
-			return nil, nil, fmt.Errorf("threat_feeds.custom[%d]: url must be http or https", i)
+		if !feedURLAllowed(c.URL) {
+			return nil, nil, fmt.Errorf("threat_feeds.custom[%d]: url must be https (http only for localhost)", i)
 		}
 		m.Feeds = append(m.Feeds, c)
 	}

@@ -9,7 +9,9 @@ import (
 	"fmt"
 	"io"
 	"log/slog"
+	"net"
 	"net/http"
+	"net/url"
 	"regexp"
 	"sort"
 	"strings"
@@ -65,18 +67,24 @@ func parseBlocklist(feed string, r io.Reader) (map[feedKey][]policy.Advisory, er
 // parseOSVFeed reads OSV records as an array or {"vulns": [...]}. Everything in a custom OSV feed
 // counts as a reason to refuse, because adding the feed is the decision to trust it.
 func parseOSVFeed(feed string, data []byte) (map[feedKey][]policy.Advisory, error) {
-	var list []policy.OSVRecord
-	if err := json.Unmarshal(data, &list); err != nil {
+	// Records are read one by one, so a single bad record is skipped instead of failing the feed.
+	var raw []json.RawMessage
+	if err := json.Unmarshal(data, &raw); err != nil {
 		var wrapped struct {
-			Vulns []policy.OSVRecord `json:"vulns"`
+			Vulns []json.RawMessage `json:"vulns"`
 		}
 		if err2 := json.Unmarshal(data, &wrapped); err2 != nil {
 			return nil, errors.New("not OSV JSON")
 		}
-		list = wrapped.Vulns
+		raw = wrapped.Vulns
 	}
 	out := map[feedKey][]policy.Advisory{}
-	for _, v := range list {
+	for i, r := range raw {
+		var v policy.OSVRecord
+		if err := json.Unmarshal(r, &v); err != nil {
+			slog.Warn("skipping an unreadable record in a custom OSV feed", "feed", feed, "index", i, "err", err)
+			continue
+		}
 		if v.Withdrawn != "" {
 			continue
 		}
@@ -132,7 +140,28 @@ func (s *Server) syncCustomFeeds(ctx context.Context) error {
 	return nil
 }
 
+// feedURLAllowed requires HTTPS, so nobody on the path can rewrite the list. Plain HTTP is only for a
+// feed on this machine.
+func feedURLAllowed(raw string) bool {
+	u, err := url.Parse(raw)
+	if err != nil || u.Host == "" {
+		return false
+	}
+	if u.Scheme == "https" {
+		return true
+	}
+	if u.Scheme != "http" {
+		return false
+	}
+	host := u.Hostname()
+	ip := net.ParseIP(host)
+	return host == "localhost" || (ip != nil && ip.IsLoopback())
+}
+
 func (s *Server) syncCustomFeed(ctx context.Context, feed customFeed) (int, error) {
+	if !feedURLAllowed(feed.URL) {
+		return 0, errors.New("the feed URL must use https")
+	}
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet, feed.URL, nil)
 	if err != nil {
 		return 0, errors.New("invalid URL")
@@ -143,6 +172,9 @@ func (s *Server) syncCustomFeed(ctx context.Context, feed customFeed) (int, erro
 	client.CheckRedirect = func(next *http.Request, via []*http.Request) error {
 		if len(via) >= 5 || next.URL.Host != via[0].URL.Host {
 			return errors.New("the feed redirects to another host")
+		}
+		if next.URL.Scheme != via[0].URL.Scheme {
+			return errors.New("the feed redirects to another scheme")
 		}
 		return nil
 	}
@@ -190,6 +222,10 @@ func (s *Server) syncCustomFeed(ctx context.Context, feed customFeed) (int, erro
 	rows.Close()
 	if err := rows.Err(); err != nil {
 		return 0, err
+	}
+	// A list that suddenly empties is more likely a broken export than a real all-clear.
+	if len(entries) == 0 && len(known) > 0 {
+		return 0, errors.New("the feed has no entries now. To retire it, remove it from the config file")
 	}
 
 	tx, err := s.db.BeginTx(ctx, nil)

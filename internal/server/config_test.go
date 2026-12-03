@@ -155,6 +155,7 @@ func TestConfigRejectsMistakes(t *testing.T) {
 		"bad package":       "quarantine:\n  packages:\n    - { registry: composer, name: NoSlash, hold: 1d }\n",
 		"bad feed format":   "threat_feeds:\n  custom:\n    - { name: a, url: 'https://x', format: xml }\n",
 		"bad feed url":      "threat_feeds:\n  custom:\n    - { name: a, url: 'ftp://x', format: osv }\n",
+		"plain http feed":   "threat_feeds:\n  custom:\n    - { name: a, url: 'http://feeds.example/x', format: osv }\n",
 		"duplicate feed":    "threat_feeds:\n  custom:\n    - { name: a, url: 'https://x', format: osv }\n    - { name: a, url: 'https://y', format: osv }\n",
 		"not yaml":          "{{{",
 	}
