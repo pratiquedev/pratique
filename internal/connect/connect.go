@@ -72,6 +72,11 @@ type State struct {
 	UV               bool   `json:"uv,omitempty"`
 	Composer         bool   `json:"composer,omitempty"`
 	ComposerAuthFile string `json:"composer_auth_file,omitempty"`
+	// PackagistWasOff means Packagist was already turned off, so logout leaves it off.
+	PackagistWasOff bool `json:"packagist_was_off,omitempty"`
+	Yarn            bool `json:"yarn,omitempty"`
+	// Created lists files login created, which logout deletes again once they are empty.
+	Created []string `json:"created,omitempty"`
 }
 
 func (e *Env) statePath() string { return filepath.Join(e.ConfigDir, "pratique", "connect.json") }
@@ -118,6 +123,32 @@ func (e *Env) uvConfigPath() string {
 		return filepath.Join(x, "uv", "uv.toml")
 	}
 	return filepath.Join(e.Home, ".config", "uv", "uv.toml")
+}
+
+func (e *Env) yarnrcPath() string { return filepath.Join(e.Home, ".yarnrc.yml") }
+
+// yarnBerry reports whether Yarn 2 or later is installed. Yarn 1 reads .npmrc instead.
+func (e *Env) yarnBerry() bool {
+	v, err := e.Run("yarn", "--version")
+	return err == nil && v != "" && !strings.HasPrefix(v, "1.") && v[0] >= '2' && v[0] <= '9'
+}
+
+// noteCreated remembers that path didn't exist before the first login.
+func (st *State) noteCreated(path string) {
+	if _, err := os.Stat(path); os.IsNotExist(err) && !contains(st.Created, path) {
+		st.Created = append(st.Created, path)
+	}
+}
+
+// putBack writes what logout leaves in a file, and deletes the file if login created it and nothing is left.
+func (e *Env) putBack(st *State, path, content string, perm os.FileMode) error {
+	if strings.TrimSpace(content) == "" && contains(st.Created, path) {
+		if err := os.Remove(path); err != nil && !os.IsNotExist(err) {
+			return err
+		}
+		return nil
+	}
+	return writeFile(path, []byte(content), perm)
 }
 
 func (e *Env) printf(format string, a ...any) { fmt.Fprintf(e.Out, format, a...) }
@@ -256,6 +287,10 @@ func (e *Env) prepare(server *url.URL) (*State, error) {
 	if fresh {
 		st = &State{Server: server.String()}
 	}
+	if fresh {
+		st.noteCreated(e.netrcPath())
+		st.noteCreated(e.npmrcPath())
+	}
 	netrc, err := readFile(e.netrcPath())
 	if err != nil {
 		return nil, err
@@ -280,6 +315,22 @@ func (e *Env) prepare(server *url.URL) (*State, error) {
 	}
 	if _, err := e.Run("uv", "--version"); err == nil {
 		st.UV = true
+		if fresh {
+			st.noteCreated(e.uvConfigPath())
+		}
+	}
+	if e.yarnBerry() {
+		rc, err := readFile(e.yarnrcPath())
+		if err != nil {
+			return nil, err
+		}
+		if outside := removeBlock(rc); strings.Contains(outside, "npmRegistryServer:") || strings.Contains(outside, "npmAuthToken:") {
+			return nil, fmt.Errorf("%s already sets npmRegistryServer or npmAuthToken; remove them and run this again", e.yarnrcPath())
+		}
+		st.Yarn = true
+		if fresh {
+			st.noteCreated(e.yarnrcPath())
+		}
 	}
 	if was, err := e.Run("go", "env", "GOPROXY"); err == nil {
 		if fresh {
@@ -295,6 +346,11 @@ func (e *Env) prepare(server *url.URL) (*State, error) {
 		}
 		if _, err := jsonObject(auth); err != nil {
 			return nil, err
+		}
+		if fresh {
+			st.noteCreated(st.ComposerAuthFile)
+			repos, _ := e.Run("composer", "config", "--global", "repositories")
+			st.PackagistWasOff = strings.Contains(strings.ReplaceAll(repos, " ", ""), `"packagist.org":false`)
 		}
 		st.Composer = true
 	}
@@ -360,6 +416,21 @@ func (e *Env) Configure(server *url.URL, token string) error {
 			return err
 		}
 		e.printf("  uv         %s\n", e.uvConfigPath())
+	}
+
+	if st.Yarn {
+		rc, err := readFile(e.yarnrcPath())
+		if err != nil {
+			return err
+		}
+		block := fmt.Sprintf("npmRegistryServer: %q\nnpmAuthToken: %q\n", base+"/npm/", token)
+		if server.Scheme == "http" {
+			block += fmt.Sprintf("unsafeHttpWhitelist:\n  - %q\n", server.Hostname())
+		}
+		if err := writeFile(e.yarnrcPath(), []byte(setBlock(rc, block)), 0o600); err != nil {
+			return err
+		}
+		e.printf("  yarn       %s (Yarn 2 and later)\n", e.yarnrcPath())
 	}
 
 	if st.GoProxySet {
@@ -433,7 +504,7 @@ func (e *Env) Disconnect() error {
 	if netrc, err = removeNetrc(netrc, netrcHosts(server)); err != nil {
 		return err
 	}
-	if err := writeFile(e.netrcPath(), []byte(netrc), 0o600); err != nil {
+	if err := e.putBack(st, e.netrcPath(), netrc, 0o600); err != nil {
 		return err
 	}
 
@@ -448,7 +519,7 @@ func (e *Env) Disconnect() error {
 			l = append(l, "registry="+st.NPMRegistryWas)
 		}
 	}
-	if err := writeFile(e.npmrcPath(), []byte(joinLines(l)), 0o600); err != nil {
+	if err := e.putBack(st, e.npmrcPath(), joinLines(l), 0o600); err != nil {
 		return err
 	}
 
@@ -465,7 +536,16 @@ func (e *Env) Disconnect() error {
 		if err != nil {
 			return err
 		}
-		if err := writeFile(e.uvConfigPath(), []byte(removeBlock(toml)), 0o644); err != nil {
+		if err := e.putBack(st, e.uvConfigPath(), removeBlock(toml), 0o644); err != nil {
+			return err
+		}
+	}
+	if st.Yarn {
+		rc, err := readFile(e.yarnrcPath())
+		if err != nil {
+			return err
+		}
+		if err := e.putBack(st, e.yarnrcPath(), removeBlock(rc), 0o600); err != nil {
 			return err
 		}
 	}
@@ -478,7 +558,9 @@ func (e *Env) Disconnect() error {
 	}
 	if st.Composer {
 		e.Run("composer", "config", "--global", "--unset", "repositories.pratique")
-		e.Run("composer", "config", "--global", "--unset", "repo.packagist")
+		if !st.PackagistWasOff {
+			e.Run("composer", "config", "--global", "--unset", "repo.packagist")
+		}
 		auth, err := readFile(st.ComposerAuthFile)
 		if err != nil {
 			return err
@@ -486,7 +568,10 @@ func (e *Env) Disconnect() error {
 		if auth, err = setComposerAuth(auth, server.Host, ""); err != nil {
 			return err
 		}
-		if err := writeFile(st.ComposerAuthFile, []byte(auth), 0o600); err != nil {
+		if onlyEmptyObjects(auth) {
+			auth = ""
+		}
+		if err := e.putBack(st, st.ComposerAuthFile, auth, 0o600); err != nil {
 			return err
 		}
 	}
@@ -559,8 +644,9 @@ func (e *Env) Doctor() bool {
 		check(strings.Contains(repos, `"url":"`+base+`/composer"`) && !strings.Contains(repos, "repo.packagist.org"),
 			"composer", "global repositories are "+repos)
 	}
-	if v, err := e.Run("yarn", "--version"); err == nil && !strings.HasPrefix(v, "1.") {
-		check(false, "yarn", "Yarn "+v+" doesn't read .npmrc; set npmRegistryServer and npmAuthToken in .yarnrc.yml")
+	if e.yarnBerry() {
+		reg, _ := e.Run("yarn", "config", "get", "npmRegistryServer")
+		check(reg == base+"/npm/", "yarn", "npmRegistryServer is "+reg)
 	}
 	if _, err := e.Run("poetry", "--version"); err == nil {
 		e.printf("note poetry    add Pratique per project: poetry source add --priority=primary pratique %s/pypi/simple/\n", base)

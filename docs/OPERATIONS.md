@@ -92,7 +92,7 @@ personal token with publish access expires within 90 days).
 curl -fsSL https://pratique.example.com/connect/install.sh | sh
 ```
 
-It signs in through the browser with a short code, so it works over SSH too, then sets up npm, pnpm, Yarn 1, Bun,
+It signs in through the browser with a short code, so it works over SSH too, then sets up npm, pnpm, Yarn, Bun,
 pip, uv, Go and Composer, whichever are installed. The token can't publish, lasts 90 days, and shows on the
 person's **Tokens** page as `connect: <hostname>`. `pratique-connect doctor` checks every tool, including
 settings that override it, `status` shows the connection, `update` installs the server's current build, and
