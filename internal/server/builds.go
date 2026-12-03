@@ -270,6 +270,34 @@ func (s *Server) storedHashes(ctx context.Context, eco, name, version string) ([
 	return out, rows.Err()
 }
 
+// buildStoredHashes is storedHashes for everything a build produced, in one query, keyed by
+// eco, name and version joined with NUL.
+func (s *Server) buildStoredHashes(ctx context.Context, id int64) (map[string][]string, error) {
+	ref := ""
+	if s.cfg.Firewall {
+		ref = ` AND f.declared NOT LIKE 'ref-%'` // as in storedHashes
+	}
+	rows, err := s.db.QueryContext(ctx, `SELECT f.eco, f.name, f.version, f.sha256 FROM build_items i
+		JOIN private_files f ON f.eco=i.eco AND f.name=i.name AND f.version=i.version WHERE i.build_id=? AND i.role=?
+		UNION SELECT f.eco, f.name, f.version, f.sha256 FROM build_items i
+		JOIN artifacts f ON f.eco=i.eco AND f.name=i.name AND f.version=i.version WHERE i.build_id=? AND i.role=?`+ref,
+		id, buildRoleMade, id, buildRoleMade)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	out := map[string][]string{}
+	for rows.Next() {
+		var eco, name, version, sum string
+		if err := rows.Scan(&eco, &name, &version, &sum); err != nil {
+			return nil, err
+		}
+		k := eco + "\x00" + name + "\x00" + version
+		out[k] = append(out[k], sum)
+	}
+	return out, rows.Err()
+}
+
 // handleBuildReport is where CI records a build.
 func (s *Server) handleBuildReport(w http.ResponseWriter, r *http.Request) {
 	if r.Method != http.MethodPost {
@@ -447,15 +475,16 @@ func (s *Server) uiBuild(w http.ResponseWriter, r *http.Request) {
 		s.serverError(w, r, err)
 		return
 	}
+	hashes, err := s.buildStoredHashes(ctx, id)
+	if err != nil {
+		s.serverError(w, r, err)
+		return
+	}
 	for i := range produced {
 		if produced[i].SHA256 == "" {
 			continue
 		}
-		stored, err := s.storedHashes(ctx, produced[i].Eco, produced[i].Name, produced[i].Version)
-		if err != nil {
-			s.serverError(w, r, err)
-			return
-		}
+		stored := hashes[produced[i].Eco+"\x00"+produced[i].Name+"\x00"+produced[i].Version]
 		switch {
 		case slices.Contains(stored, produced[i].SHA256):
 			produced[i].Match = "same"

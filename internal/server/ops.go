@@ -42,13 +42,29 @@ func (s *Server) npmAudit(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "pratique: invalid audit request", http.StatusBadRequest)
 		return
 	}
-	for name := range pkgs {
-		private, err := s.isPrivate(ctx, "npm", name)
-		if err != nil {
+	// One query for every published name, rather than one per package in the lockfile.
+	published := map[string]bool{}
+	rows, err := s.db.QueryContext(ctx, `SELECT DISTINCT name FROM private_files WHERE eco='npm'`)
+	if err != nil {
+		s.unavailable(w, err)
+		return
+	}
+	for rows.Next() {
+		var name string
+		if err := rows.Scan(&name); err != nil {
+			rows.Close()
 			s.unavailable(w, err)
 			return
 		}
-		if private {
+		published[name] = true
+	}
+	rows.Close()
+	if err := rows.Err(); err != nil {
+		s.unavailable(w, err)
+		return
+	}
+	for name := range pkgs {
+		if published[name] || s.reserved(name) {
 			delete(pkgs, name)
 		}
 	}
