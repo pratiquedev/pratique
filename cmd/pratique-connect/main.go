@@ -50,6 +50,9 @@ func run(args []string) error {
 		if err != nil {
 			return err
 		}
+		if err := e.Preflight(u); err != nil {
+			return err
+		}
 		var token string
 		if stdin {
 			line, err := bufio.NewReader(os.Stdin).ReadString('\n')
@@ -69,7 +72,10 @@ func run(args []string) error {
 		}
 		fmt.Printf("Signed in as %s. Setting up:\n", who)
 		if err := e.Configure(u, token); err != nil {
-			return err
+			if !stdin {
+				e.Revoke(u, token) // a token stored nowhere would stay valid for 90 days
+			}
+			return fmt.Errorf("%w\nRun pratique-connect logout to undo what was changed", err)
 		}
 		fmt.Println("Done. Run pratique-connect doctor to check every tool.")
 	case "doctor":

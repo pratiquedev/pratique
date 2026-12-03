@@ -43,6 +43,8 @@ func (f *fakeTools) run(name string, args ...string) (string, error) {
 			return v, nil
 		}
 		return "https://proxy.golang.org,direct", nil
+	case strings.HasPrefix(cmd, "go env -w GOPROXY=") && f.settings["fail go"] != "":
+		return "go: cannot write go.env", os.ErrPermission
 	case strings.HasPrefix(cmd, "go env -w GOPROXY="):
 		f.settings["goproxy"] = strings.TrimPrefix(args[2], "GOPROXY=")
 		return "", nil
@@ -242,5 +244,42 @@ func TestSignInFollowsTheDeviceFlow(t *testing.T) {
 	tok, err := e.SignIn(server, "laptop")
 	if err != nil || tok != "prq_ok" || polls != 3 || !strings.Contains(out.String(), "BCDF-GHJK") {
 		t.Fatalf("token %q, err %v, polls %d\n%s", tok, err, polls, out.String())
+	}
+}
+
+// A login that fails part-way must not lose the settings logout restores, and must write nothing
+// when it can tell in advance that it would fail.
+func TestFailedLoginKeepsWhatLogoutRestores(t *testing.T) {
+	e, tools, _ := testEnv(t)
+	server, _ := ServerURL("https://pratique.test")
+	put(t, e.npmrcPath(), "registry=https://npm.acme.test/\n")
+	auth := filepath.Join(tools.composer, "auth.json")
+	put(t, auth, "{not json")
+	tools.settings["goproxy"] = "https://goproxy.acme.test"
+
+	if err := e.Preflight(server); err == nil || !strings.Contains(err.Error(), "auth.json") {
+		t.Fatalf("preflight: %v", err)
+	}
+	if err := e.Configure(server, "prq_one"); err == nil {
+		t.Fatal("broken auth.json should stop login")
+	}
+	if get(t, e.npmrcPath()) != "registry=https://npm.acme.test/\n" || tools.settings["goproxy"] != "https://goproxy.acme.test" {
+		t.Fatal("a login refused up front must change nothing")
+	}
+
+	put(t, auth, "{}")
+	tools.settings["fail go"] = "1"
+	if err := e.Configure(server, "prq_one"); err == nil {
+		t.Fatal("go env failure should fail login")
+	}
+	delete(tools.settings, "fail go")
+	if err := e.Configure(server, "prq_two"); err != nil {
+		t.Fatal(err)
+	}
+	if err := e.Disconnect(); err != nil {
+		t.Fatal(err)
+	}
+	if got := get(t, e.npmrcPath()); got != "registry=https://npm.acme.test/\n" || tools.settings["goproxy"] != "https://goproxy.acme.test" {
+		t.Fatalf("after logout: npmrc %q, GOPROXY %q", got, tools.settings["goproxy"])
 	}
 }

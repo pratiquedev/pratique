@@ -47,7 +47,11 @@ func System() (*Env, error) {
 			if _, err := exec.LookPath(name); err != nil {
 				return "", ErrMissing
 			}
-			out, err := exec.Command(name, args...).CombinedOutput()
+			// Only standard output is a value; a warning on standard error would otherwise end up in a setting.
+			out, err := exec.Command(name, args...).Output()
+			if ee, ok := err.(*exec.ExitError); ok {
+				out = append(out, ee.Stderr...)
+			}
 			return strings.TrimSpace(string(out)), err
 		},
 	}, nil
@@ -217,19 +221,81 @@ func (e *Env) Whoami(server *url.URL, token string) (string, error) {
 
 // --- Configuring the tools
 
-// Configure points every installed package manager at the server and stores the token where each
-// one reads it. An earlier token for the same server is replaced and revoked.
-func (e *Env) Configure(server *url.URL, token string) error {
+// prepare reads everything Configure will change and refuses what it can't edit safely, before anything
+// is written. On the first login it records the earlier settings, so logout can put them back even if a
+// later step fails.
+func (e *Env) prepare(server *url.URL) (*State, error) {
 	st, err := e.loadState()
 	if err != nil {
-		return err
+		return nil, err
 	}
 	if st != nil && st.Server != server.String() {
-		return fmt.Errorf("this machine is connected to %s; run pratique-connect logout first", st.Server)
+		return nil, fmt.Errorf("this machine is connected to %s; run pratique-connect logout first", st.Server)
 	}
 	fresh := st == nil
 	if fresh {
 		st = &State{Server: server.String()}
+	}
+	netrc, err := readFile(e.netrcPath())
+	if err != nil {
+		return nil, err
+	}
+	if _, err := removeNetrc(netrc, netrcHosts(server)); err != nil {
+		return nil, err
+	}
+	npmrc, err := readFile(e.npmrcPath())
+	if err != nil {
+		return nil, err
+	}
+	if fresh {
+		st.NPMRegistryWas = npmValue(npmrc, "registry")
+	}
+	if pip := e.pipCommand(); pip != nil {
+		if fresh {
+			if was, err := e.Run(pip[0], append(pip[1:], "config", "--user", "get", "global.index-url")...); err == nil {
+				st.PipIndexWas = was
+			}
+		}
+		st.PipCommand = strings.Join(pip, " ")
+	}
+	if _, err := e.Run("uv", "--version"); err == nil {
+		st.UV = true
+	}
+	if was, err := e.Run("go", "env", "GOPROXY"); err == nil {
+		if fresh {
+			st.GoProxyWas = was
+		}
+		st.GoProxySet = true
+	}
+	if home, err := e.Run("composer", "config", "--global", "home"); err == nil {
+		st.ComposerAuthFile = filepath.Join(home, "auth.json")
+		auth, err := readFile(st.ComposerAuthFile)
+		if err != nil {
+			return nil, err
+		}
+		if _, err := jsonObject(auth); err != nil {
+			return nil, err
+		}
+		st.Composer = true
+	}
+	return st, nil
+}
+
+// Preflight reports what would stop Configure, so login can refuse before it creates a token.
+func (e *Env) Preflight(server *url.URL) error {
+	_, err := e.prepare(server)
+	return err
+}
+
+// Configure points every installed package manager at the server and stores the token where each
+// one reads it. An earlier token for the same server is replaced and revoked.
+func (e *Env) Configure(server *url.URL, token string) error {
+	st, err := e.prepare(server)
+	if err != nil {
+		return err
+	}
+	if err := e.saveState(st); err != nil {
+		return err
 	}
 	base := server.String()
 
@@ -250,30 +316,21 @@ func (e *Env) Configure(server *url.URL, token string) error {
 	if err != nil {
 		return err
 	}
-	if fresh {
-		st.NPMRegistryWas = npmValue(npmrc, "registry")
-	}
 	npmrc = setNPMRC(npmrc, [][2]string{{"registry", base + "/npm/"}, {"//" + server.Host + "/npm/:_authToken", token}})
 	if err := writeFile(e.npmrcPath(), []byte(npmrc), 0o600); err != nil {
 		return err
 	}
 	e.printf("  npm        %s (also used by pnpm, Yarn 1 and Bun)\n", e.npmrcPath())
 
-	if pip := e.pipCommand(); pip != nil {
-		if fresh {
-			st.PipIndexWas, _ = e.Run(pip[0], append(pip[1:], "config", "--user", "get", "global.index-url")...)
-			if strings.Contains(st.PipIndexWas, "No such key") || strings.Contains(st.PipIndexWas, "ERROR") {
-				st.PipIndexWas = ""
-			}
-		}
-		st.PipCommand = strings.Join(pip, " ")
+	if st.PipCommand != "" {
+		pip := strings.Fields(st.PipCommand)
 		if out, err := e.Run(pip[0], append(pip[1:], "config", "--user", "set", "global.index-url", base+"/pypi/simple/")...); err != nil {
 			return fmt.Errorf("pip config: %s", out)
 		}
 		e.printf("  pip        index set with pip config\n")
 	}
 
-	if _, err := e.Run("uv", "--version"); err == nil {
+	if st.UV {
 		toml, err := readFile(e.uvConfigPath())
 		if err != nil {
 			return err
@@ -282,28 +339,22 @@ func (e *Env) Configure(server *url.URL, token string) error {
 		if err := writeFile(e.uvConfigPath(), []byte(toml), 0o644); err != nil {
 			return err
 		}
-		st.UV = true
 		e.printf("  uv         %s\n", e.uvConfigPath())
 	}
 
-	if was, err := e.Run("go", "env", "GOPROXY"); err == nil {
-		if fresh {
-			st.GoProxyWas = was
-		}
+	if st.GoProxySet {
 		if out, err := e.Run("go", "env", "-w", "GOPROXY="+base+"/go"); err != nil {
 			return fmt.Errorf("go env: %s", out)
 		}
-		st.GoProxySet = true
 		e.printf("  go         GOPROXY=%s/go\n", base)
 	}
 
-	if home, err := e.Run("composer", "config", "--global", "home"); err == nil {
+	if st.Composer {
 		for _, args := range [][]string{{"repositories.pratique", "composer", base + "/composer"}, {"repo.packagist", "false"}} {
 			if out, err := e.Run("composer", append([]string{"config", "--global"}, args...)...); err != nil {
 				return fmt.Errorf("composer config: %s", out)
 			}
 		}
-		st.ComposerAuthFile = filepath.Join(home, "auth.json")
 		auth, err := readFile(st.ComposerAuthFile)
 		if err != nil {
 			return err
@@ -314,17 +365,18 @@ func (e *Env) Configure(server *url.URL, token string) error {
 		if err := writeFile(st.ComposerAuthFile, []byte(auth), 0o600); err != nil {
 			return err
 		}
-		st.Composer = true
 		e.printf("  composer   global config and %s\n", st.ComposerAuthFile)
 	}
 
-	if err := e.saveState(st); err != nil {
-		return err
-	}
 	if old != "" && old != token {
-		e.post(base+"/connect/device/revoke", old, nil, nil) // best effort: the old token expires anyway
+		e.Revoke(server, old) // best effort: the old token expires anyway
 	}
 	return nil
+}
+
+// Revoke deletes a token on the server.
+func (e *Env) Revoke(server *url.URL, token string) error {
+	return e.post(server.String()+"/connect/device/revoke", token, nil, nil)
 }
 
 func (e *Env) pipCommand() []string {
@@ -354,7 +406,7 @@ func (e *Env) Disconnect() error {
 		return err
 	}
 	if tok := netrcToken(netrc, netrcHosts(server)[0]); tok != "" {
-		if err := e.post(st.Server+"/connect/device/revoke", tok, nil, nil); err != nil {
+		if err := e.Revoke(server, tok); err != nil {
 			e.printf("Couldn't revoke the token (%v); revoke it on the server's Tokens page.\n", err)
 		}
 	}
@@ -470,8 +522,10 @@ func (e *Env) Doctor() bool {
 		check(px == base+"/go", "go", "GOPROXY is "+px)
 	}
 	if st.Composer {
-		repo, _ := e.Run("composer", "config", "--global", "repositories.pratique.url")
-		check(repo == base+"/composer", "composer", "repository is "+repo)
+		// Composer lists repositories as JSON; newer versions can't look one up by name.
+		repos, _ := e.Run("composer", "config", "--global", "repositories")
+		check(strings.Contains(repos, `"url":"`+base+`/composer"`) && !strings.Contains(repos, "repo.packagist.org"),
+			"composer", "global repositories are "+repos)
 	}
 	if v, err := e.Run("yarn", "--version"); err == nil && !strings.HasPrefix(v, "1.") {
 		check(false, "yarn", "Yarn "+v+" doesn't read .npmrc; set npmRegistryServer and npmAuthToken in .yarnrc.yml")
