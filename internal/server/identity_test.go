@@ -114,6 +114,16 @@ func TestSAMLRefusesWhatItShould(t *testing.T) {
 		_, otherRelay := w.samlAnswer(i, w.browser())
 		refused(t, w, c, response, otherRelay)
 	})
+	t.Run("an answer submitted from another browser", func(t *testing.T) {
+		// Login CSRF: someone starts a sign-in, keeps the answer, and posts it from a victim's browser.
+		w := newWorld(t)
+		i := w.withSAML(session)
+		response, relay := w.samlAnswer(i, w.browser())
+		refused(t, w, w.browser(), response, relay)
+		victim := w.browser()
+		w.samlAnswer(i, victim) // the victim has a sign-in of their own in progress
+		refused(t, w, victim, response, relay)
+	})
 	t.Run("not on the allowed list", func(t *testing.T) {
 		w := newWorld(t)
 		i := w.withSAML(session)

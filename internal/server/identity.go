@@ -29,6 +29,7 @@ import (
 
 const (
 	samlRequestTTL   = 10 * time.Minute
+	samlCookie       = "pratique_saml"
 	maxMetadataBytes = 8 << 20
 	samlMetadataTTL  = 24 * time.Hour
 	ldapTimeout      = 10 * time.Second
@@ -190,11 +191,24 @@ func (s *Server) uiSAMLStart(w http.ResponseWriter, r *http.Request) {
 		s.ssoFailed(w, r, "sso", err)
 		return
 	}
+	http.SetCookie(w, s.samlCookie(relay, int(samlRequestTTL.Seconds())))
 	http.Redirect(w, r, target.String(), http.StatusFound)
 }
 
-// uiSAMLACS receives the identity provider's answer. It's a cross-site POST by design, so it can't rely
-// on a cookie or origin check. What ties it to this login is the single-use relay value and request ID.
+// samlCookie ties a sign-in to the browser that started it. Without it, someone could start a sign-in,
+// keep their own provider's answer, and submit it from a victim's browser, signing the victim in as them.
+// The answer arrives as a cross-site POST, which only sends a SameSite=None cookie, and that needs HTTPS.
+func (s *Server) samlCookie(value string, maxAge int) *http.Cookie {
+	c := &http.Cookie{Name: samlCookie, Value: value, Path: "/auth/saml", HttpOnly: true, SameSite: http.SameSiteLaxMode, Secure: s.secureCookies(), MaxAge: maxAge}
+	if c.Secure {
+		c.SameSite = http.SameSiteNoneMode
+	}
+	return c
+}
+
+// uiSAMLACS receives the identity provider's answer. It's a cross-site POST by design, so there's no
+// origin check. What ties it to this login is the single-use relay value and request ID, and the cookie
+// set at the start, which proves this browser started that login.
 func (s *Server) uiSAMLACS(w http.ResponseWriter, r *http.Request) {
 	ctx := r.Context()
 	if s.limiter.blocked(s.clientIP(r), s.now()) {
@@ -207,6 +221,13 @@ func (s *Server) uiSAMLACS(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	relay := r.PostFormValue("RelayState")
+	bound, _ := r.Cookie(samlCookie)
+	http.SetCookie(w, s.samlCookie("", -1))
+	if bound == nil || !tokenEqual(relay, bound.Value) {
+		s.limiter.fail(s.clientIP(r), s.now())
+		s.ssoFailed(w, r, "sso", errors.New("the sign-in response wasn't started in this browser"))
+		return
+	}
 	var requestID, next string
 	err = s.db.QueryRowContext(ctx, `SELECT request_id, next FROM saml_requests WHERE relay=? AND expires_at>?`, relay, s.now().Unix()).Scan(&requestID, &next)
 	if err != nil {
