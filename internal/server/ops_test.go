@@ -12,9 +12,9 @@ import (
 	"testing"
 	"time"
 
-	"github.com/justpolidor/pratique/internal/policy"
+	"github.com/pratiquedev/pratique/internal/policy"
 
-	"github.com/justpolidor/pratique/internal/lockfile"
+	"github.com/pratiquedev/pratique/internal/lockfile"
 )
 
 func TestOpsEndpoints(t *testing.T) {

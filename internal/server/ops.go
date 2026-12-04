@@ -18,7 +18,7 @@ import (
 	"strings"
 	"time"
 
-	"github.com/justpolidor/pratique/internal/database"
+	"github.com/pratiquedev/pratique/internal/database"
 )
 
 const maxAuditBytes = 64 << 20

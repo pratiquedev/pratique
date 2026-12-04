@@ -8,7 +8,7 @@ import (
 	"encoding/hex"
 	"errors"
 	"fmt"
-	"github.com/justpolidor/pratique/internal/version"
+	"github.com/pratiquedev/pratique/internal/version"
 	"io"
 	"log/slog"
 	"net"
@@ -25,9 +25,9 @@ import (
 	"syscall"
 	"time"
 
-	"github.com/justpolidor/pratique/internal/blobstore"
-	"github.com/justpolidor/pratique/internal/database"
-	"github.com/justpolidor/pratique/internal/tlsreload"
+	"github.com/pratiquedev/pratique/internal/blobstore"
+	"github.com/pratiquedev/pratique/internal/database"
+	"github.com/pratiquedev/pratique/internal/tlsreload"
 
 	"github.com/coreos/go-oidc/v3/oidc"
 	"golang.org/x/sync/singleflight"

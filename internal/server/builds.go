@@ -22,9 +22,9 @@ import (
 	"strings"
 	"time"
 
-	"github.com/justpolidor/pratique/internal/policy"
+	"github.com/pratiquedev/pratique/internal/policy"
 
-	"github.com/justpolidor/pratique/internal/lockfile"
+	"github.com/pratiquedev/pratique/internal/lockfile"
 )
 
 // A build record links what a CI run made to what went into it. It answers two questions that come up

@@ -179,7 +179,7 @@ jobs:
       - name: New and old side by side on the same database
         if: steps.prev.outputs.version != ''
         env:
-          OLD: ghcr.io/justpolidor/pratique:${{ steps.prev.outputs.version }}
+          OLD: ghcr.io/pratiquedev/pratique:${{ steps.prev.outputs.version }}
         run: |
           set -a; . "$RUNNER_TEMP/pratique.env"; set +a
           token="${PRATIQUE_CLIENT_TOKENS#ci:}"
@@ -191,8 +191,16 @@ jobs:
           }
           # The new version migrates the database first, as in a rolling upgrade; the old one then runs on it.
           start new pratique:new 8484 -e PRATIQUE_DRAIN_DELAY=8s
-          docker pull -q "$OLD" >/dev/null
+          # v0.1.0 was published before the move to the pratiquedev organization.
+          if ! docker pull -q "$OLD" >/dev/null 2>&1; then
+            OLD="ghcr.io/justpolidor/pratique:${OLD##*:}"
+            if ! docker pull -q "$OLD" >/dev/null 2>&1; then
+              echo "::warning::No image for the last release to upgrade from; skipping the rolling-upgrade check"
+              exit 0
+            fi
+          fi
           start old "$OLD" 8485
+          touch rolling-upgrade-ran
           for port in 8484 8485; do
             dir="$RUNNER_TEMP/npm-$port" && mkdir -p "$dir" && cd "$dir"
             printf 'registry=http://127.0.0.1:%s/npm/\n//127.0.0.1:%s/npm/:_authToken=%s\n' "$port" "$port" "$token" > .npmrc
@@ -201,7 +209,7 @@ jobs:
           n=$(curl -fsS -H "Authorization: Bearer $PRATIQUE_ADMIN_TOKEN" "http://127.0.0.1:8485/activity.csv?days=1" | grep -c 'is-number,7.0.0,.*cleared')
           test "$n" -ge 2 || { echo "expected both downloads in the shared log, found $n"; exit 1; }
       - name: Draining on shutdown
-        if: steps.prev.outputs.version != ''
+        if: steps.prev.outputs.version != '' && hashFiles('rolling-upgrade-ran') != ''
         run: |
           set -a; . "$RUNNER_TEMP/pratique.env"; set +a
           token="${PRATIQUE_CLIENT_TOKENS#ci:}"

@@ -10,7 +10,7 @@ import (
 	"strconv"
 	"time"
 
-	"github.com/justpolidor/pratique/internal/policy"
+	"github.com/pratiquedev/pratique/internal/policy"
 )
 
 // A compliance report answers what an auditor asks: what the policy is, what it did over a period, who

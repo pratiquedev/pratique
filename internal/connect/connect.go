@@ -4,7 +4,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"github.com/justpolidor/pratique/internal/version"
+	"github.com/pratiquedev/pratique/internal/version"
 	"io"
 	"net"
 	"net/http"

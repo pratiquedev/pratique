@@ -8,7 +8,7 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/justpolidor/pratique/internal/policy"
+	"github.com/pratiquedev/pratique/internal/policy"
 )
 
 func TestFastTrackIsOffUntilTurnedOn(t *testing.T) {

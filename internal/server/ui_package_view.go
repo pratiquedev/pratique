@@ -9,7 +9,7 @@ import (
 	"strings"
 	"time"
 
-	"github.com/justpolidor/pratique/internal/policy"
+	"github.com/pratiquedev/pratique/internal/policy"
 )
 
 func pkgPath(eco, name string) string { return "/packages/" + eco + "/" + name }

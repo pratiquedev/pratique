@@ -11,7 +11,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/justpolidor/pratique/internal/policy"
+	"github.com/pratiquedev/pratique/internal/policy"
 )
 
 func TestProvenanceIsVerifiedWithoutFetchingThePackage(t *testing.T) {

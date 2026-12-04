@@ -18,7 +18,7 @@ import (
 	"strings"
 	"time"
 
-	"github.com/justpolidor/pratique/internal/database"
+	"github.com/pratiquedev/pratique/internal/database"
 )
 
 // The audit log is a hash chain: each event's hash covers its fields and the previous hash, so

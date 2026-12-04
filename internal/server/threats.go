@@ -9,7 +9,7 @@ import (
 	"sort"
 	"time"
 
-	"github.com/justpolidor/pratique/internal/policy"
+	"github.com/pratiquedev/pratique/internal/policy"
 )
 
 // The Threats page answers "what would have happened without Pratique?". People will repeat its numbers,

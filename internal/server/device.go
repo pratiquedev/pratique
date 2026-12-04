@@ -5,7 +5,7 @@ import (
 	"database/sql"
 	"errors"
 	"fmt"
-	"github.com/justpolidor/pratique/internal/version"
+	"github.com/pratiquedev/pratique/internal/version"
 	"net/http"
 	"path/filepath"
 	"regexp"

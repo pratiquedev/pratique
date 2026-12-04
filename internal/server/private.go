@@ -18,7 +18,7 @@ import (
 	"strings"
 	"time"
 
-	"github.com/justpolidor/pratique/internal/policy"
+	"github.com/pratiquedev/pratique/internal/policy"
 
 	"golang.org/x/mod/semver"
 )

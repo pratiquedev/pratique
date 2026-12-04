@@ -16,7 +16,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/justpolidor/pratique/internal/policy"
+	"github.com/pratiquedev/pratique/internal/policy"
 )
 
 // Opening the list a second time mustn't look at every package again, and a change someone just made

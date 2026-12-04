@@ -124,7 +124,7 @@ With Docker, from the published image (linux/amd64 and linux/arm64):
 export PRATIQUE_ADMIN_TOKEN="$(openssl rand -hex 24)"
 docker run -d -p 127.0.0.1:8484:8484 -v pratique:/data \
   -e PRATIQUE_ADMIN_TOKEN -e PRATIQUE_PUBLIC_URL=http://127.0.0.1:8484 \
-  ghcr.io/justpolidor/pratique:latest
+  ghcr.io/pratiquedev/pratique:latest
 ```
 
 Or from source:
@@ -235,7 +235,7 @@ Push a tag such as `v0.2.0` from `main`. If the release adds database migrations
 `releasedMigrations` and `releasedHash` in `internal/database/migrations_test.go` to include them. The release
 workflow runs every CI check on it, then:
 
-- pushes `ghcr.io/justpolidor/pratique` as `0.2.0`, `0.2` and `latest`, for linux/amd64 and linux/arm64, with an
+- pushes `ghcr.io/pratiquedev/pratique` as `0.2.0`, `0.2` and `latest`, for linux/amd64 and linux/arm64, with an
   SBOM and build provenance, signed with cosign (keyless, through GitHub Actions)
 - creates a GitHub Release with the server and `pratique-connect` binaries, `SHA256SUMS`, and notes generated
   from the merged pull requests
@@ -243,8 +243,8 @@ workflow runs every CI check on it, then:
 Verify an image before you run it:
 
 ```sh
-cosign verify ghcr.io/justpolidor/pratique:0.2.0 \
-  --certificate-identity https://github.com/justpolidor/pratique/.github/workflows/release.yml@refs/tags/v0.2.0 \
+cosign verify ghcr.io/pratiquedev/pratique:0.2.0 \
+  --certificate-identity https://github.com/pratiquedev/pratique/.github/workflows/release.yml@refs/tags/v0.2.0 \
   --certificate-oidc-issuer https://token.actions.githubusercontent.com
 ```
 

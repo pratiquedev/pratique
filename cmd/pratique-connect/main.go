@@ -11,7 +11,7 @@ import (
 	"runtime"
 	"strings"
 
-	"github.com/justpolidor/pratique/internal/connect"
+	"github.com/pratiquedev/pratique/internal/connect"
 )
 
 const usage = `Usage:

@@ -17,9 +17,9 @@ import (
 	"strings"
 	"time"
 
-	"github.com/justpolidor/pratique/internal/policy"
+	"github.com/pratiquedev/pratique/internal/policy"
 
-	"github.com/justpolidor/pratique/internal/database"
+	"github.com/pratiquedev/pratique/internal/database"
 	"gopkg.in/yaml.v3"
 )
 

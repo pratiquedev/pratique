@@ -14,7 +14,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/justpolidor/pratique/internal/blobstore"
+	"github.com/pratiquedev/pratique/internal/blobstore"
 )
 
 func TestMalwareAndOverrideOrder(t *testing.T) {

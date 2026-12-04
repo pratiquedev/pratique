@@ -1,4 +1,4 @@
-module github.com/justpolidor/pratique
+module github.com/pratiquedev/pratique
 
 go 1.27.4
 
