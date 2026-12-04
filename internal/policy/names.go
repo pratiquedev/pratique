@@ -14,7 +14,7 @@ func NormalizeName(eco, name string) string {
 	switch eco {
 	case "pypi":
 		return NormalizePyPI(name)
-	case "composer":
+	case "composer", "nuget":
 		return strings.ToLower(name)
 	}
 	return name
@@ -27,7 +27,7 @@ var pypiSep = regexp.MustCompile(`[-_.]+`)
 func CanonicalVersion(eco, v string) string {
 	v = strings.ToLower(strings.TrimSpace(v))
 	switch eco {
-	case "npm":
+	case "npm", "nuget":
 		v, _, _ = strings.Cut(v, "+") // build metadata doesn't make a different release in semver
 	case "pypi":
 		if c, ok := pep440Canonical(v); ok {

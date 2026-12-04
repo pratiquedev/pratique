@@ -77,6 +77,7 @@ type State struct {
 	Yarn            bool `json:"yarn,omitempty"`
 	Maven           bool `json:"maven,omitempty"`
 	Gradle          bool `json:"gradle,omitempty"`
+	NuGet           bool `json:"nuget,omitempty"`
 	// Created lists files login created, which logout deletes again once they are empty.
 	Created []string `json:"created,omitempty"`
 }
@@ -375,6 +376,19 @@ func (e *Env) prepare(server *url.URL) (*State, error) {
 			st.noteCreated(e.gradlePropertiesPath())
 		}
 	}
+	if e.hasNuGet() {
+		config, err := readFile(e.nugetConfigPath())
+		if err != nil {
+			return nil, err
+		}
+		if _, err := setNuGetConfig(config, "", "", false); err != nil {
+			return nil, fmt.Errorf("%s %w", e.nugetConfigPath(), err)
+		}
+		st.NuGet = true
+		if fresh {
+			st.noteCreated(e.nugetConfigPath())
+		}
+	}
 	return st, nil
 }
 
@@ -506,6 +520,20 @@ func (e *Env) Configure(server *url.URL, token string) error {
 			return err
 		}
 		e.printf("  gradle     %s and %s\n", e.gradleInitPath(), e.gradlePropertiesPath())
+	}
+
+	if st.NuGet {
+		config, err := readFile(e.nugetConfigPath())
+		if err != nil {
+			return err
+		}
+		if config, err = setNuGetConfig(config, base+"/nuget/v3/index.json", token, server.Scheme == "http"); err != nil {
+			return fmt.Errorf("%s %w", e.nugetConfigPath(), err)
+		}
+		if err := writeFile(e.nugetConfigPath(), []byte(config), 0o600); err != nil {
+			return err
+		}
+		e.printf("  nuget      %s\n", e.nugetConfigPath())
 	}
 
 	if old != "" && old != token {
@@ -645,6 +673,15 @@ func (e *Env) Disconnect() error {
 			return err
 		}
 	}
+	if st.NuGet {
+		config, err := readFile(e.nugetConfigPath())
+		if err != nil {
+			return err
+		}
+		if err := e.putBack(st, e.nugetConfigPath(), removeNuGetConfig(config), 0o600); err != nil {
+			return err
+		}
+	}
 	return os.Remove(e.statePath())
 }
 
@@ -722,6 +759,14 @@ func (e *Env) Doctor() bool {
 		script, _ := readFile(e.gradleInitPath())
 		check(strings.Contains(script, "'"+base+"/maven/'"), "gradle", "init script "+e.gradleInitPath())
 	}
+	if st.NuGet {
+		config, _ := readFile(e.nugetConfigPath())
+		check(strings.Contains(config, `value="`+base+`/nuget/v3/index.json"`), "nuget", "source in "+e.nugetConfigPath())
+		// What dotnet really uses here, including a project's own nuget.config.
+		if sources, err := e.Run("dotnet", "nuget", "list", "source", "--format", "short"); err == nil {
+			check(strings.Contains(sources, base+"/nuget/v3/index.json") && !strings.Contains(sources, "E https://api.nuget.org"), "dotnet", "sources are "+strings.Join(strings.Fields(sources), " "))
+		}
+	}
 	if e.yarnBerry() {
 		reg, _ := e.Run("yarn", "config", "get", "npmRegistryServer")
 		check(reg == base+"/npm/", "yarn", "npmRegistryServer is "+reg)
@@ -760,7 +805,7 @@ func (e *Env) Status() error {
 	for _, t := range []struct {
 		on   bool
 		name string
-	}{{st.PipCommand != "", "pip"}, {st.UV, "uv"}, {st.GoProxySet, "go"}, {st.Composer, "composer"}, {st.Maven, "maven"}, {st.Gradle, "gradle"}} {
+	}{{st.PipCommand != "", "pip"}, {st.UV, "uv"}, {st.GoProxySet, "go"}, {st.Composer, "composer"}, {st.Maven, "maven"}, {st.Gradle, "gradle"}, {st.NuGet, "nuget"}} {
 		if t.on {
 			tools = append(tools, t.name)
 		}

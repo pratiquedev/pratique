@@ -120,7 +120,7 @@ func (s *Server) uiPackages(w http.ResponseWriter, r *http.Request) {
 	type lookup struct{ Eco, Name string }
 	var lookups []lookup
 	if q != "" {
-		for _, e := range []string{"npm", "pypi", "composer", "go", "maven"} {
+		for _, e := range []string{"npm", "pypi", "composer", "go", "maven", "nuget"} {
 			if n := policy.NormalizeName(e, q); validName(e, n) {
 				var seenThere int
 				s.db.QueryRowContext(ctx, seen+` SELECT count(*) FROM seen WHERE eco=? AND name=?`, e, n).Scan(&seenThere)
@@ -158,6 +158,8 @@ func validName(eco, name string) bool {
 		return module.CheckPath(name) == nil
 	case "maven":
 		return mavenNameRe.MatchString(name)
+	case "nuget":
+		return len(name) <= maxNuGetID && nugetIDRe.MatchString(name)
 	}
 	return eco == "pypi" && pypiNameRe.MatchString(name)
 }

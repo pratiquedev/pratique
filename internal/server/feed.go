@@ -29,7 +29,7 @@ func (s *Server) syncFeed(ctx context.Context) error {
 		return nil
 	}
 	var errs []error
-	for _, eco := range []string{"npm", "pypi", "composer", "go", "maven"} {
+	for _, eco := range []string{"npm", "pypi", "composer", "go", "maven", "nuget"} {
 		if err := s.syncFeedEcosystem(ctx, eco); err != nil {
 			errs = append(errs, fmt.Errorf("%s: %w", eco, err))
 		}

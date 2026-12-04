@@ -93,7 +93,7 @@ curl -fsSL https://pratique.example.com/connect/install.sh | sh
 ```
 
 It signs in through the browser with a short code, so it works over SSH too, then sets up npm, pnpm, Yarn, Bun,
-pip, uv, Go, Composer, Maven and Gradle, whichever are installed. The token can't publish, lasts 90 days, and shows on the
+pip, uv, Go, Composer, Maven, Gradle and NuGet, whichever are installed. The token can't publish, lasts 90 days, and shows on the
 person's **Tokens** page as `connect: <hostname>`. `pratique-connect doctor` checks every tool, including
 settings that override it, `status` shows the connection, `update` installs the server's current build, and
 `pratique-connect logout` revokes the token and undoes the changes. The Docker
@@ -653,6 +653,8 @@ repo1.maven.org
 repo.maven.apache.org
 plugins.gradle.org
 plugins-artifacts.gradle.org
+api.nuget.org
+www.nuget.org
 ```
 
 These registries sit behind CDNs with changing addresses, so blocking by IP is unreliable. It's
@@ -875,6 +877,70 @@ Know these limits:
 - **An artifact with no `maven-metadata.xml` upstream isn't served,** which affects a few very old ones.
 - **`<latest>` and `<release>` are the newest cleared version by date,** not by Maven's version order. Only the
   deprecated `LATEST` and `RELEASE` keywords read them.
+
+## NuGet
+
+`dotnet`, `nuget` and Visual Studio use `/nuget/v3/index.json`, a NuGet V3 service index that Pratique writes
+itself. It names two resources, both served by Pratique: the flat container (`PackageBaseAddress`), which lists
+versions and holds the packages, and the registration (`RegistrationsBaseUrl`, every version of it), which is
+package metadata. Upstream is [nuget.org](https://api.nuget.org/v3/index.json); `PRATIQUE_NUGET_UPSTREAM` points
+at another V3 service index. Its flat container and registration must be on the same host as the index.
+
+Add Pratique to the user-level `NuGet.Config`, `~/.nuget/NuGet/NuGet.Config` on macOS and Linux and
+`%APPDATA%\NuGet\NuGet.Config` on Windows, after a `<clear />` so nuget.org and the sources listed before it
+aren't used:
+
+```xml
+<configuration>
+  <packageSources>
+    <clear />
+    <add key="pratique" value="https://pratique.example.com/nuget/v3/index.json" protocolVersion="3" />
+  </packageSources>
+  <packageSourceCredentials>
+    <pratique>
+      <add key="Username" value="token" />
+      <add key="ClearTextPassword" value="YOUR_TOKEN" />
+    </pratique>
+  </packageSourceCredentials>
+</configuration>
+```
+
+NuGet sends the token as a Basic password, and the user name can be anything. `pratique-connect` adds these
+entries as marked blocks at the end of the existing elements, and `logout` takes out exactly those bytes. It
+refuses a file that uses `<packageSourceMapping>`, which would name the sources it clears, or that already has a
+source called `pratique`. For a server on plain HTTP it adds `allowInsecureConnections="true"`, which recent SDKs
+need. A `nuget.config` in a repository is read after the user one and can add sources back; `pratique-connect
+doctor` runs `dotnet nuget list source` to show what is really used.
+
+How it works:
+
+- **Package ids are case-insensitive,** and Pratique uses the lower-case form, as the flat container and OSV's
+  `NuGet` ecosystem do. Versions are lower case without build metadata, so `1.0.0-Beta+abc` is `1.0.0-beta`.
+- **A version's date is the registration's `published` time.** nuget.org sets that to 1900-01-01 for an unlisted
+  version, so **an unlisted version has no date and isn't served**, even by exact version. A version first seen
+  after a listing that didn't include it, with an older date, has its clock started when it's first seen.
+- **The flat container's `index.json` and the registration list only cleared versions,** so floating versions
+  pick what can be downloaded. The registration is served with every page inline, including pages nuget.org
+  only links to. A held version asked for directly gets a 403 that says why.
+- **Every `.nupkg` is checked against the catalog's `packageHash`,** the SHA-512 nuget.org records for it, and
+  pinned when first seen. Only the catalog entry of a version that passes policy is read. A package with no
+  catalog entry, as on mirrors without a catalog, isn't served. A mismatch opens a hash-mismatch incident.
+- **Deprecation** in the registration feeds the deprecated rule.
+- **Reserved names never go upstream.** Prefixes work as on nuget.org: `Acme.*` covers `Acme.Billing` and
+  `Acme.Billing.Api`. Pratique doesn't host NuGet packages, so keep internal ones in your own feed.
+- **`packages.lock.json` works with `pratique inventory`.**
+
+Know these limits:
+
+- **Search and autocomplete aren't served.** They run on other hosts, list every version and would send internal
+  names upstream. Browse on nuget.org and install through Pratique; restore doesn't need search.
+- **Vulnerability data isn't served,** so NuGet Audit warns that no source provides it (NU1905). Pratique
+  checks OSV itself; to keep NuGet Audit, add nuget.org as an `auditSources` entry, which only fetches advisories.
+- **A `.nuspec` passes through for cleared versions without a hash check.** Restore reads the one inside the
+  verified `.nupkg`.
+- **Registration leaf documents aren't served.** Clients read the index, where every leaf is inline.
+- **Typosquat, install script, publisher, license and provenance rules don't apply.** nuget.org prefix
+  reservation guards popular names, and the rest isn't in the protocol.
 
 ## Build records
 

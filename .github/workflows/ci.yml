@@ -313,6 +313,43 @@ jobs:
           grep -q '"\?bot:ci"\?,.*commons-io:commons-io,2.16.1,.*cleared' "$ci/activity.csv"
           grep -q '"\?bot:ci"\?,.*com.google.code.gson:gson,2.11.0,.*cleared' "$ci/activity.csv"
           grep -q '"\?bot:ci"\?,.*com.github.ben-manes:gradle-versions-plugin,0.51.0,.*cleared' "$ci/activity.csv"
+      - name: pratique-connect with real dotnet
+        run: |
+          ci="$RUNNER_TEMP/dotnet" && mkdir -p "$ci" && cd "$ci"
+          cat > ci.csproj <<'EOF'
+          <Project Sdk="Microsoft.NET.Sdk">
+            <PropertyGroup>
+              <TargetFramework>net10.0</TargetFramework>
+              <RestorePackagesWithLockFile>true</RestorePackagesWithLockFile>
+            </PropertyGroup>
+            <ItemGroup>
+              <PackageReference Include="Newtonsoft.Json" Version="13.0.3" />
+              <PackageReference Include="Humanizer.Core" Version="2.14.1" />
+            </ItemGroup>
+          </Project>
+          EOF
+          cat > run.sh <<'EOF'
+          set -eu
+          cfg="$HOME/.nuget/NuGet/NuGet.Config"
+          # dotnet writes its default NuGet.Config, which lists nuget.org, the first time it reads one.
+          dotnet nuget list source
+          if [ -f "$cfg" ]; then cp "$cfg" /tmp/NuGet.Config.before; fi
+          echo "$PRATIQUE_TOKEN_CI" | pratique-connect login http://127.0.0.1:8484 --token-stdin
+          pratique-connect doctor
+          grep -v ClearTextPassword "$cfg"
+          dotnet restore --force-evaluate
+          test -f packages.lock.json && grep -q '"resolved": "13.0.3"' packages.lock.json
+          # The registration, which restore doesn't read, gives the newest cleared version.
+          dotnet list package --outdated
+          pratique-connect logout
+          if [ -f /tmp/NuGet.Config.before ]; then cmp "$cfg" /tmp/NuGet.Config.before; else test ! -e "$cfg"; fi
+          EOF
+          docker run --rm --network host -e PRATIQUE_TOKEN_CI -e DOTNET_CLI_TELEMETRY_OPTOUT=1 -e DOTNET_NOLOGO=1 \
+            -v "$RUNNER_TEMP/bin/pratique-connect:/usr/local/bin/pratique-connect:ro" -v "$ci:/src" -w /src \
+            mcr.microsoft.com/dotnet/sdk:10.0.403@sha256:212fe4cb74627d5adf9817a4088906ae3edff1bd853bb27565d4b46731efe61e sh run.sh
+          curl -fsS -H "Authorization: Bearer $PRATIQUE_ADMIN_CI" "http://127.0.0.1:8484/activity.csv?days=1" > "$ci/activity.csv"
+          grep -q '"\?bot:ci"\?,.*newtonsoft.json,13.0.3,.*cleared' "$ci/activity.csv"
+          grep -q '"\?bot:ci"\?,.*humanizer.core,2.14.1,.*cleared' "$ci/activity.csv"
       - name: Go over HTTPS, with the token from .netrc
         env:
           GOFLAGS: ""

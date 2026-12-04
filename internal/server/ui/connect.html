@@ -11,7 +11,7 @@
 
 <section class="panel">
   <h2>Set up with one command</h2>
-  <p class="muted">On macOS or Linux, this installs <code>pratique-connect</code>, signs you in through the browser, and sets up npm, pnpm, Yarn, Bun, pip, uv, Go, Composer, Maven and Gradle, whichever are installed:</p>
+  <p class="muted">On macOS or Linux, this installs <code>pratique-connect</code>, signs you in through the browser, and sets up npm, pnpm, Yarn, Bun, pip, uv, Go, Composer, Maven, Gradle and NuGet, whichever are installed:</p>
 <pre><code>curl -fsSL {{.URL}}/connect/install.sh | sh</code></pre>
   <p class="muted small">On Windows, download <a href="/connect/download/pratique-connect-windows-amd64.exe">pratique-connect for Windows</a> and run <code>pratique-connect login {{.URL}}</code>. Later, <code>pratique-connect doctor</code> checks every tool and <code>pratique-connect logout</code> undoes the changes. To set tools up by hand, use the settings below.</p>
 </section>
@@ -110,6 +110,24 @@ dependencyResolutionManagement {
   <p class="muted small">Add your token to <code>~/.gradle/gradle.properties</code>: <code>pratiqueUsername=token</code> and <code>pratiquePassword=YOUR_TOKEN</code>. <code>pratique-connect</code> instead writes an init script to <code>~/.gradle/init.d/</code>, which covers every build on the machine.</p>
 </section>
 
+<section class="panel">
+  <h2>NuGet</h2>
+  <p class="muted">For <code>dotnet</code>, <code>nuget</code> and Visual Studio, add this to <code>~/.nuget/NuGet/NuGet.Config</code>, or <code>%APPDATA%\NuGet\NuGet.Config</code> on Windows. The <code>&lt;clear /&gt;</code> drops nuget.org and every source listed before it:</p>
+<pre><code>&lt;configuration&gt;
+  &lt;packageSources&gt;
+    &lt;clear /&gt;
+    &lt;add key="pratique" value="{{.URL}}/nuget/v3/index.json" protocolVersion="3"{{if .Insecure}} allowInsecureConnections="true"{{end}} /&gt;
+  &lt;/packageSources&gt;
+  &lt;packageSourceCredentials&gt;
+    &lt;pratique&gt;
+      &lt;add key="Username" value="token" /&gt;
+      &lt;add key="ClearTextPassword" value="YOUR_TOKEN" /&gt;
+    &lt;/pratique&gt;
+  &lt;/packageSourceCredentials&gt;
+&lt;/configuration&gt;</code></pre>
+  <p class="muted small">A <code>nuget.config</code> in a repository can add sources back, so check with <code>dotnet nuget list source</code> there. Search isn't served: browse on nuget.org and install through Pratique. Ids that match a reserved name, such as <code>Acme.*</code>, are never looked up outside.</p>
+</section>
+
 {{if and (not $.Firewall) $.User.Admin}}<section class="panel">
   <h2>Publish private packages</h2>
   {{if .Reserved}}
@@ -144,7 +162,9 @@ api.github.com
 codeload.github.com
 repo1.maven.org
 repo.maven.apache.org
-plugins.gradle.org</code></pre>
+plugins.gradle.org
+api.nuget.org
+www.nuget.org</code></pre>
   <p class="muted">Then make CI fail when a lockfile points anywhere else:</p>
 <pre><code>pratique lockcheck --registry {{.URL}}</code></pre>
 </section>

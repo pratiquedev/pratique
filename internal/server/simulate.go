@@ -41,6 +41,8 @@ func (s *Server) packageVersions(ctx context.Context, eco, name string) (map[str
 		return s.goLoad(ctx, name)
 	case "maven":
 		return s.mavenVersions(ctx, name)
+	case "nuget":
+		return s.nugetVersions(ctx, name)
 	case "npm":
 		doc, err := s.npmLoad(ctx, name)
 		if err != nil {
@@ -165,6 +167,9 @@ func (s *Server) artifactFor(ctx context.Context, eco, name, version string) (ar
 	}
 	if eco == "go" {
 		return s.goArtifact(ctx, name, version, ".zip")
+	}
+	if eco == "nuget" {
+		return s.nugetArtifact(ctx, name, version)
 	}
 	if g, a, ok := strings.Cut(name, ":"); ok && eco == "maven" {
 		return s.mavenArtifact(ctx, mavenPath{Group: g, Artifact: a, Version: version, File: a + "-" + version + ".jar"})

@@ -24,6 +24,7 @@ export UV_INDEX_PRATIQUE_PASSWORD={{$t}}</code></pre></div>
     <div><p class="small"><strong>Maven</strong>, in <code>~/.m2/settings.xml</code></p><pre><code id="use-maven">&lt;servers&gt;&lt;server&gt;&lt;id&gt;pratique&lt;/id&gt;&lt;username&gt;token&lt;/username&gt;&lt;password&gt;{{$t}}&lt;/password&gt;&lt;/server&gt;&lt;/servers&gt;</code></pre></div>
     <div><p class="small"><strong>Gradle</strong>, in <code>~/.gradle/gradle.properties</code></p><pre><code id="use-gradle">pratiqueUsername=token
 pratiquePassword={{$t}}</code></pre></div>
+    <div><p class="small"><strong>NuGet</strong>, in <code>NuGet.Config</code>, for the source called pratique</p><pre><code id="use-nuget">&lt;packageSourceCredentials&gt;&lt;pratique&gt;&lt;add key="Username" value="token" /&gt;&lt;add key="ClearTextPassword" value="{{$t}}" /&gt;&lt;/pratique&gt;&lt;/packageSourceCredentials&gt;</code></pre></div>
   </div>
   <p class="small"><a href="/connect">The rest of each tool's setup</a></p>
   {{end}}

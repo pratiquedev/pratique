@@ -19,6 +19,7 @@ import (
 	"path/filepath"
 	"regexp"
 	"slices"
+	"sort"
 	"strconv"
 	"strings"
 	"time"
@@ -76,6 +77,10 @@ func parseLockfile(file string, data []byte) ([]projectPackage, bool, error) {
 	}
 	if base == "gradle.lockfile" {
 		return parseGradleLock(data), true, nil
+	}
+	if base == "packages.lock.json" {
+		list, err := parseNuGetLock(data)
+		return list, true, err
 	}
 	return nil, false, nil
 }
@@ -280,6 +285,33 @@ func parseGradleLock(data []byte) []projectPackage {
 		}
 	}
 	return out
+}
+
+// parseNuGetLock reads NuGet's packages.lock.json, which lists packages per target framework. A
+// project in the same solution isn't a package.
+func parseNuGetLock(data []byte) ([]projectPackage, error) {
+	var doc struct {
+		Dependencies map[string]map[string]struct {
+			Type     string `json:"type"`
+			Resolved string `json:"resolved"`
+		} `json:"dependencies"`
+	}
+	if err := json.Unmarshal(data, &doc); err != nil {
+		return nil, err
+	}
+	seen := map[projectPackage]bool{}
+	var out []projectPackage
+	for _, deps := range doc.Dependencies {
+		for name, d := range deps {
+			p := projectPackage{"nuget", strings.ToLower(name), policy.CanonicalVersion("nuget", d.Resolved)}
+			if d.Type != "Project" && d.Resolved != "" && !seen[p] {
+				seen[p] = true
+				out = append(out, p)
+			}
+		}
+	}
+	sort.Slice(out, func(i, j int) bool { return out[i].Name+"@"+out[i].Version < out[j].Name+"@"+out[j].Version })
+	return out, nil
 }
 
 // --- Saving
@@ -652,7 +684,7 @@ func (s *Server) uiUploadLockfile(w http.ResponseWriter, r *http.Request) {
 	}
 	list, known, err := parseLockfile(header.Filename, data)
 	if !known {
-		s.message(w, r, http.StatusBadRequest, "That lockfile wasn't added", "Pratique reads package-lock.json, npm-shrinkwrap.json, yarn.lock, pnpm-lock.yaml, composer.lock, uv.lock, poetry.lock, requirements.txt, go.sum and gradle.lockfile. Upload one with its usual name.")
+		s.message(w, r, http.StatusBadRequest, "That lockfile wasn't added", "Pratique reads package-lock.json, npm-shrinkwrap.json, yarn.lock, pnpm-lock.yaml, composer.lock, uv.lock, poetry.lock, requirements.txt, go.sum, gradle.lockfile and packages.lock.json. Upload one with its usual name.")
 		return
 	}
 	if err != nil {
@@ -808,7 +840,7 @@ func runInventory(args []string) error {
 // readLockfile reads a file if its name is one a lockfile could have.
 func readLockfile(p string) ([]byte, error) {
 	base := filepath.Base(p)
-	if _, known := lockfile.Sources[base]; !known && !lockfile.IsRequirements(base) && base != "go.sum" && base != "gradle.lockfile" {
+	if _, known := lockfile.Sources[base]; !known && !lockfile.IsRequirements(base) && base != "go.sum" && base != "gradle.lockfile" && base != "packages.lock.json" {
 		return nil, nil
 	}
 	return os.ReadFile(p)

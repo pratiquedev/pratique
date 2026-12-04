@@ -158,7 +158,7 @@ func (s *Server) buildReport(ctx context.Context, days int) (*complianceReport, 
 		return nil, err
 	}
 
-	for _, eco := range []string{"npm", "pypi", "composer", "go", "maven"} {
+	for _, eco := range []string{"npm", "pypi", "composer", "go", "maven", "nuget"} {
 		q, source, err := s.quarantineFor(ctx, eco, "")
 		if err != nil {
 			return nil, err
