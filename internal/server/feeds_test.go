@@ -23,6 +23,7 @@ func TestThreatFeed(t *testing.T) {
 	w.docs["/PyPI/modified_id.csv"] = "2026-05-31T10:00:00Z,OLD-3\n"
 	w.docs["/Packagist/modified_id.csv"] = "2026-05-31T10:00:00Z,OLD-4\n"
 	w.docs["/Go/modified_id.csv"] = "2026-05-31T10:00:00Z,OLD-5\n"
+	w.docs["/Maven/modified_id.csv"] = "2026-05-31T10:00:00Z,OLD-6\n"
 
 	// The first run starts from now, without replaying history.
 	if err := w.s.syncFeed(t.Context()); err != nil {
@@ -83,7 +84,7 @@ func TestUnreadableOSVRecordIsSkipped(t *testing.T) {
 	if code, _ := w.get("/npm/sleeper/-/sleeper-1.0.0.tgz"); code != 200 {
 		t.Fatalf("pull: %d", code)
 	}
-	for _, eco := range []string{"npm", "PyPI", "Packagist", "Go"} {
+	for _, eco := range []string{"npm", "PyPI", "Packagist", "Go", "Maven"} {
 		w.docs["/"+eco+"/modified_id.csv"] = "2026-05-31T10:00:00Z,OLD-1\n"
 	}
 	if err := w.s.syncFeed(t.Context()); err != nil {

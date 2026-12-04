@@ -32,6 +32,7 @@ type world struct {
 	files    map[string][]byte
 	docs     map[string]string
 	osv      map[string]string
+	modified map[string]time.Time // a Last-Modified header to send with a path
 	osvDown  atomic.Bool
 	upstream atomic.Int64
 }
@@ -47,7 +48,7 @@ func hexsum(b []byte) string {
 }
 
 func newWorld(t *testing.T) *world {
-	w := &world{t: t, files: map[string][]byte{}, docs: map[string]string{}, osv: map[string]string{}}
+	w := &world{t: t, files: map[string][]byte{}, docs: map[string]string{}, osv: map[string]string{}, modified: map[string]time.Time{}}
 	w.up = httptest.NewServer(http.HandlerFunc(func(rw http.ResponseWriter, r *http.Request) {
 		if r.URL.Path == "/v1/query" {
 			if w.osvDown.Load() {
@@ -66,6 +67,9 @@ func newWorld(t *testing.T) *world {
 			return
 		}
 		w.upstream.Add(1)
+		if at, ok := w.modified[r.URL.Path]; ok {
+			rw.Header().Set("Last-Modified", at.UTC().Format(http.TimeFormat))
+		}
 		if d, ok := w.docs[r.URL.EscapedPath()]; ok {
 			io.WriteString(rw, d)
 			return
@@ -82,6 +86,7 @@ func newWorld(t *testing.T) *world {
 		AdminToken: "admin-token-0123456789", ClientTokens: map[string]string{}, AllowAnonymous: true,
 		GoProxy: w.up.URL, GoSumDB: w.up.URL, NPMUpstream: w.up.URL, PyPIUpstream: w.up.URL, PyPIFiles: w.up.URL, OSVURL: w.up.URL,
 		OSVFeedURL: w.up.URL, PackagistURL: w.up.URL, PackagistAPI: w.up.URL,
+		MavenUpstream: w.up.URL + "/maven2", GradlePluginsUpstream: w.up.URL + "/m2",
 	}
 	applyTestBackends(t, &cfg)
 	s, err := newServer(cfg)

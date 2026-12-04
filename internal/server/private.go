@@ -41,6 +41,16 @@ func (s *Server) isPrivate(ctx context.Context, eco, name string) (bool, error) 
 			}
 		}
 	}
+	// A reserved groupId covers its subgroups, so com.acme covers com.acme.billing:api. The groupId and
+	// artifactId joined also name a group, whose plugin index Maven reads at the same path.
+	if eco == "maven" {
+		g, a, _ := strings.Cut(name, ":")
+		for p := g + "." + a; p != ""; p = p[:max(strings.LastIndex(p, "."), 0)] {
+			if s.reserved(p) {
+				return true, nil
+			}
+		}
+	}
 	var n int
 	err := s.db.QueryRowContext(ctx, `SELECT count(*) FROM private_files WHERE eco=? AND name=? LIMIT 1`, eco, name).Scan(&n)
 	return n > 0, err

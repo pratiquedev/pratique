@@ -74,6 +74,9 @@ func parseLockfile(file string, data []byte) ([]projectPackage, bool, error) {
 	if base == "go.sum" {
 		return parseGoSum(data), true, nil
 	}
+	if base == "gradle.lockfile" {
+		return parseGradleLock(data), true, nil
+	}
 	return nil, false, nil
 }
 
@@ -262,6 +265,18 @@ func parseGoSum(data []byte) []projectPackage {
 		f := strings.Fields(sc.Text())
 		if len(f) == 3 && !strings.HasSuffix(f[1], "/go.mod") {
 			out = append(out, projectPackage{"go", f[0], f[1]})
+		}
+	}
+	return out
+}
+
+// parseGradleLock reads Gradle's dependency lock, one group:artifact:version=configurations per line.
+func parseGradleLock(data []byte) []projectPackage {
+	var out []projectPackage
+	for _, line := range strings.Split(string(data), "\n") {
+		coords, _, _ := strings.Cut(strings.TrimSpace(line), "=")
+		if f := strings.Split(coords, ":"); len(f) == 3 && !strings.HasPrefix(coords, "#") {
+			out = append(out, projectPackage{"maven", f[0] + ":" + f[1], f[2]})
 		}
 	}
 	return out
@@ -637,7 +652,7 @@ func (s *Server) uiUploadLockfile(w http.ResponseWriter, r *http.Request) {
 	}
 	list, known, err := parseLockfile(header.Filename, data)
 	if !known {
-		s.message(w, r, http.StatusBadRequest, "That lockfile wasn't added", "Pratique reads package-lock.json, npm-shrinkwrap.json, yarn.lock, pnpm-lock.yaml, composer.lock, uv.lock, poetry.lock, requirements.txt and go.sum. Upload one with its usual name.")
+		s.message(w, r, http.StatusBadRequest, "That lockfile wasn't added", "Pratique reads package-lock.json, npm-shrinkwrap.json, yarn.lock, pnpm-lock.yaml, composer.lock, uv.lock, poetry.lock, requirements.txt, go.sum and gradle.lockfile. Upload one with its usual name.")
 		return
 	}
 	if err != nil {
@@ -793,7 +808,7 @@ func runInventory(args []string) error {
 // readLockfile reads a file if its name is one a lockfile could have.
 func readLockfile(p string) ([]byte, error) {
 	base := filepath.Base(p)
-	if _, known := lockfile.Sources[base]; !known && !lockfile.IsRequirements(base) && base != "go.sum" {
+	if _, known := lockfile.Sources[base]; !known && !lockfile.IsRequirements(base) && base != "go.sum" && base != "gradle.lockfile" {
 		return nil, nil
 	}
 	return os.ReadFile(p)

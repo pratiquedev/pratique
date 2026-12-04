@@ -37,7 +37,7 @@ type OSVRecord struct {
 	} `json:"database_specific"`
 }
 
-var EcoFromOSV = map[string]string{"npm": "npm", "PyPI": "pypi", "Packagist": "composer", "Go": "go"}
+var EcoFromOSV = map[string]string{"npm": "npm", "PyPI": "pypi", "Packagist": "composer", "Go": "go", "Maven": "maven"}
 
 func OSVEcosystem(eco string) string {
 	switch eco {
@@ -47,6 +47,8 @@ func OSVEcosystem(eco string) string {
 		return "Packagist"
 	case "go":
 		return "Go"
+	case "maven":
+		return "Maven"
 	}
 	return "npm"
 }

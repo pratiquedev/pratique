@@ -92,17 +92,27 @@ func (s *Server) metaURL(eco, name string) (string, string) {
 		return s.cfg.PackagistURL + "/p2/" + name + ".json", "application/json"
 	case "go":
 		return s.cfg.GoProxy + "/" + goEscape(name) + "/@v/list", "text/plain"
+	case "maven":
+		return s.cfg.MavenUpstream + "/" + mavenDir(name) + "/maven-metadata.xml", "application/xml"
+	case mavenPortalKey:
+		return s.cfg.GradlePluginsUpstream + "/" + mavenDir(name) + "/maven-metadata.xml", "application/xml"
 	case "pypi-json":
 		return s.cfg.PyPIUpstream + "/pypi/" + name + "/json", "application/json"
 	}
 	return s.cfg.PyPIUpstream + "/simple/" + name + "/", "application/vnd.pypi.simple.v1+json"
 }
 
+// sourceEco is the registry a metadata source belongs to: pypi-json is PyPI's, maven-plugins is Maven's.
+func sourceEco(key string) string {
+	eco, _, _ := strings.Cut(key, "-")
+	return eco
+}
+
 // fetchMeta returns raw upstream metadata, cached briefly. Filtering always happens at serve
 // time, so overrides and fresh intel apply immediately.
 func (s *Server) fetchMeta(ctx context.Context, eco, name string) ([]byte, error) {
 	// The last line of defence: whichever path asked, an internal name never goes upstream.
-	private, err := s.isPrivate(ctx, strings.TrimSuffix(eco, "-json"), name)
+	private, err := s.isPrivate(ctx, sourceEco(eco), name)
 	if err != nil {
 		return nil, err
 	}
@@ -345,7 +355,7 @@ func (s *Server) firstSeen(ctx context.Context, eco, name string, dates map[stri
 		if eco == "pypi" {
 			version = pypiVersion(key)
 		}
-		s.openIncident(ctx, "backdated", eco, name, version, key+" appeared with a date older than a listing that didn't include it, dated "+dates[key].UTC().Format(time.RFC3339))
+		s.openIncident(ctx, "backdated", sourceEco(eco), name, version, key+" appeared with a date older than a listing that didn't include it, dated "+dates[key].UTC().Format(time.RFC3339))
 	}
 	return moved, nil
 }
@@ -357,7 +367,7 @@ func (s *Server) upstreamAllowed(raw string) bool {
 	if err != nil || u.User != nil {
 		return false
 	}
-	for _, base := range []string{s.cfg.GoProxy, s.cfg.NPMUpstream, s.cfg.PyPIUpstream, s.cfg.PyPIFiles, s.cfg.PackagistURL, s.cfg.PackagistAPI} {
+	for _, base := range []string{s.cfg.GoProxy, s.cfg.MavenUpstream, s.cfg.GradlePluginsUpstream, s.cfg.NPMUpstream, s.cfg.PyPIUpstream, s.cfg.PyPIFiles, s.cfg.PackagistURL, s.cfg.PackagistAPI} {
 		b, err := url.Parse(base)
 		if err == nil && u.Scheme == b.Scheme && u.Host == b.Host {
 			return true
