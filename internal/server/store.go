@@ -96,6 +96,8 @@ func (s *Server) metaURL(eco, name string) (string, string) {
 		return s.cfg.MavenUpstream + "/" + mavenDir(name) + "/maven-metadata.xml", "application/xml"
 	case mavenPortalKey:
 		return s.cfg.GradlePluginsUpstream + "/" + mavenDir(name) + "/maven-metadata.xml", "application/xml"
+	case "nuget":
+		return s.nugetRegistration() + name + "/index.json", "application/json"
 	case "pypi-json":
 		return s.cfg.PyPIUpstream + "/pypi/" + name + "/json", "application/json"
 	}
@@ -244,6 +246,12 @@ func (s *Server) refreshMeta(ctx context.Context, eco, name string, body []byte,
 	if len(fresh) > maxMetaBytes {
 		return nil, fmt.Errorf("%s metadata for %s exceeds the size limit", eco, name)
 	}
+	if eco == "nuget" {
+		// A package with many versions has its registration in pages, which are kept with the index.
+		if fresh, err = s.nugetInline(ctx, fresh); err != nil {
+			return nil, err
+		}
+	}
 	_, err = s.db.ExecContext(ctx,
 		`INSERT INTO meta (eco, name, body, etag, fetched_at) VALUES (?,?,?,?,?)
 		 ON CONFLICT (eco, name) DO UPDATE SET body=excluded.body, etag=excluded.etag, fetched_at=excluded.fetched_at`,
@@ -367,7 +375,7 @@ func (s *Server) upstreamAllowed(raw string) bool {
 	if err != nil || u.User != nil {
 		return false
 	}
-	for _, base := range []string{s.cfg.GoProxy, s.cfg.MavenUpstream, s.cfg.GradlePluginsUpstream, s.cfg.NPMUpstream, s.cfg.PyPIUpstream, s.cfg.PyPIFiles, s.cfg.PackagistURL, s.cfg.PackagistAPI} {
+	for _, base := range []string{s.cfg.GoProxy, s.cfg.MavenUpstream, s.cfg.GradlePluginsUpstream, s.cfg.NuGetUpstream, s.cfg.NPMUpstream, s.cfg.PyPIUpstream, s.cfg.PyPIFiles, s.cfg.PackagistURL, s.cfg.PackagistAPI} {
 		b, err := url.Parse(base)
 		if err == nil && u.Scheme == b.Scheme && u.Host == b.Host {
 			return true

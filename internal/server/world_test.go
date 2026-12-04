@@ -86,7 +86,7 @@ func newWorld(t *testing.T) *world {
 		AdminToken: "admin-token-0123456789", ClientTokens: map[string]string{}, AllowAnonymous: true,
 		GoProxy: w.up.URL, GoSumDB: w.up.URL, NPMUpstream: w.up.URL, PyPIUpstream: w.up.URL, PyPIFiles: w.up.URL, OSVURL: w.up.URL,
 		OSVFeedURL: w.up.URL, PackagistURL: w.up.URL, PackagistAPI: w.up.URL,
-		MavenUpstream: w.up.URL + "/maven2", GradlePluginsUpstream: w.up.URL + "/m2",
+		MavenUpstream: w.up.URL + "/maven2", GradlePluginsUpstream: w.up.URL + "/m2", NuGetUpstream: w.up.URL + "/nuget-up/v3/index.json",
 	}
 	applyTestBackends(t, &cfg)
 	s, err := newServer(cfg)

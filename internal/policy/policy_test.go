@@ -129,6 +129,7 @@ func TestCanonicalVersion(t *testing.T) {
 		{"pypi", "not a version", "not a version"},
 		{"npm", "1.0.0+build.5", "1.0.0"},
 		{"npm", "1.0.0-beta.1", "1.0.0-beta.1"},
+		{"nuget", "1.0.0-Beta+build.5", "1.0.0-beta"},
 		{"composer", "v1.0.0", "1.0.0"},
 	} {
 		if got := CanonicalVersion(c.eco, c.in); got != c.want {

@@ -5,7 +5,7 @@
 <h3 align="center">Every package waits at the harbour until it’s cleared.</h3>
 
 <p align="center">
-  A self-hosted package firewall for <b>npm</b>, <b>PyPI</b>, <b>Composer</b>, <b>Go</b> and <b>Maven</b>.<br>
+  A self-hosted package firewall for <b>npm</b>, <b>PyPI</b>, <b>Composer</b>, <b>Go</b>, <b>Maven</b> and <b>NuGet</b>.<br>
   New releases wait in quarantine, known malware is refused, every hash is pinned, and every download is on record.
 </p>
 
@@ -49,7 +49,7 @@ docker run -d -p 127.0.0.1:8484:8484 -v pratique:/data \
 Open <http://127.0.0.1:8484>, sign in with the token, then set up each developer machine in one command:
 
 ```sh
-curl -fsSL http://127.0.0.1:8484/connect/install.sh | sh   # npm, pnpm, Yarn, Bun, pip, uv, Go, Composer, Maven, Gradle
+curl -fsSL http://127.0.0.1:8484/connect/install.sh | sh   # npm, pnpm, Yarn, Bun, pip, uv, Go, Composer, Maven, Gradle, NuGet
 ```
 
 The image is for linux/amd64 and linux/arm64. To build from source instead: `go build -o pratique ./cmd/pratique`.
@@ -69,7 +69,7 @@ flowchart LR
         ai["AI agents"]
     end
     dev & ci & ai -->|"token per person or bot"| P{{"<b>Pratique</b><br/>decides on every<br/>listing and download"}}
-    P <-->|"fetch, then pin<br/>the hash"| reg["npm, PyPI, Packagist,<br/>Go proxy, Maven Central"]
+    P <-->|"fetch, then pin<br/>the hash"| reg["npm, PyPI, Packagist,<br/>Go proxy, Maven Central, nuget.org"]
     osv["OSV and your<br/>threat feeds"] --> P
     sig["Sigstore<br/>provenance"] --> P
     idp["Your identity provider<br/>OIDC, SAML, LDAP, SCIM"] -.-> P
@@ -173,7 +173,7 @@ gantt
   takeover.
 - **Provenance:** Sigstore-verified build records, and packages held to one source repository.
 - **Integrity:** every file’s hash pinned when first seen; Go modules also checked against Go’s checksum database,
-  Maven files against their published checksums.
+  Maven files against their published checksums, NuGet packages against the catalog's SHA-512.
 - **Dependency confusion:** internal names are never asked upstream.
 
 </td>
@@ -291,7 +291,7 @@ set there is read-only in the UI. Environment variables override the file.
 | `PRATIQUE_S3_PREFIX` | None | Key prefix inside the bucket |
 | `PRATIQUE_S3_ACCESS_KEY`, `PRATIQUE_S3_SECRET_KEY` | AWS credential chain | Static S3 credentials |
 | `PRATIQUE_S3_INSECURE` | `false` | Connect to S3 without TLS, for local testing only |
-| `PRATIQUE_NPM_UPSTREAM`, `PRATIQUE_PYPI_UPSTREAM`, `PRATIQUE_PYPI_FILES`, `PRATIQUE_PACKAGIST_URL`, `PRATIQUE_PACKAGIST_API`, `PRATIQUE_GO_UPSTREAM`, `PRATIQUE_GO_SUMDB`, `PRATIQUE_MAVEN_UPSTREAM`, `PRATIQUE_GRADLE_PLUGINS_UPSTREAM` | The public services | Use an internal mirror instead |
+| `PRATIQUE_NPM_UPSTREAM`, `PRATIQUE_PYPI_UPSTREAM`, `PRATIQUE_PYPI_FILES`, `PRATIQUE_PACKAGIST_URL`, `PRATIQUE_PACKAGIST_API`, `PRATIQUE_GO_UPSTREAM`, `PRATIQUE_GO_SUMDB`, `PRATIQUE_MAVEN_UPSTREAM`, `PRATIQUE_GRADLE_PLUGINS_UPSTREAM`, `PRATIQUE_NUGET_UPSTREAM` | The public services | Use an internal mirror instead |
 | `PRATIQUE_OSV_URL`, `PRATIQUE_OSV_FEED_URL` | OSV | Use a different OSV service |
 | `PRATIQUE_COMPOSER_DIST_HOSTS` | GitHub, GitLab, Bitbucket | Hosts Composer archives may come from |
 
@@ -334,7 +334,7 @@ To run the unit tests on real backends, set `PRATIQUE_TEST_DATABASE_URL`, or `PR
 `PRATIQUE_TEST_S3_BUCKET`, `PRATIQUE_TEST_S3_ACCESS_KEY` and `PRATIQUE_TEST_S3_SECRET_KEY`.
 
 Every pull request runs: lint and `go vet`, the race detector on SQLite, the whole suite on Postgres and S3,
-`govulncheck`, the image with real npm, pip, Go, Composer, Maven and Gradle clients, `pratique-connect` on macOS and Windows, and a
+`govulncheck`, the image with real npm, pip, Go, Composer, Maven, Gradle and dotnet clients, `pratique-connect` on macOS and Windows, and a
 rolling upgrade from the last release.
 
 ## Releases

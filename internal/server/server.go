@@ -91,6 +91,7 @@ type Config struct {
 
 	MavenUpstream         string
 	GradlePluginsUpstream string // asked only for artifacts Maven Central doesn't have
+	NuGetUpstream         string // a NuGet V3 service index
 }
 
 type Server struct {
@@ -114,6 +115,7 @@ type Server struct {
 	sigstore          sigstoreVerifier
 	verifyAttestation func(bundle []byte, algorithm string, digest []byte) (buildIdentity, error) // replaced in tests
 	npmDocs           npmDocCache
+	nuget             nugetService
 	now               func() time.Time
 	ui                *uiT
 	limiter           loginLimiter
@@ -184,6 +186,7 @@ func configFromEnv() (Config, error) {
 
 		MavenUpstream:         strings.TrimRight(env("PRATIQUE_MAVEN_UPSTREAM", "https://repo1.maven.org/maven2"), "/"),
 		GradlePluginsUpstream: strings.TrimRight(env("PRATIQUE_GRADLE_PLUGINS_UPSTREAM", "https://plugins.gradle.org/m2"), "/"),
+		NuGetUpstream:         env("PRATIQUE_NUGET_UPSTREAM", "https://api.nuget.org/v3/index.json"),
 	}
 
 	var err error
@@ -369,6 +372,7 @@ func (s *Server) routes() http.Handler {
 	mux.Handle("/composer/", s.clientAuth(http.HandlerFunc(s.handleComposer)))
 	mux.Handle("/go/", s.clientAuth(http.HandlerFunc(s.handleGo)))
 	mux.Handle("/maven/", s.clientAuth(http.HandlerFunc(s.handleMaven)))
+	mux.Handle("/nuget/", s.clientAuth(http.HandlerFunc(s.handleNuGet)))
 	mux.Handle("/mcp", s.mcpEndpoint())
 	mux.Handle("/api/inventory", s.clientAuth(http.HandlerFunc(s.handleInventory)))
 	mux.Handle("/api/builds", s.clientAuth(http.HandlerFunc(s.handleBuildReport)))

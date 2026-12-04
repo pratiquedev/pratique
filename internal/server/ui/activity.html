@@ -18,7 +18,7 @@
 </form>
 <details class="disclosure query-help">
   <summary>Query syntax</summary>
-  <p class="muted small">Fields: <code>decision:</code> (cleared, held, refused, flagged, incident, published), <code>client:</code> with an optional <code>*</code> at the end, <code>package:</code>, <code>version:</code>, <code>registry:</code> (npm, python, composer, go, maven) and <code>rule:</code>. Group values with <code>(a OR b)</code>. A word on its own searches package names.</p>
+  <p class="muted small">Fields: <code>decision:</code> (cleared, held, refused, flagged, incident, published), <code>client:</code> with an optional <code>*</code> at the end, <code>package:</code>, <code>version:</code>, <code>registry:</code> (npm, python, composer, go, maven, nuget) and <code>rule:</code>. Group values with <code>(a OR b)</code>. A word on its own searches package names.</p>
 </details>
 {{with $s.Unknown}}<p class="callout callout-warn">Not understood, so ignored: <span class="mono">{{join . ", "}}</span>.</p>{{end}}
 

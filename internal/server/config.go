@@ -87,6 +87,7 @@ type fileConfig struct {
 		GoSumDB           string   `yaml:"go_sumdb,omitempty"`
 		Maven             string   `yaml:"maven,omitempty"`
 		GradlePlugins     string   `yaml:"gradle_plugins,omitempty"`
+		NuGet             string   `yaml:"nuget,omitempty"`
 		ComposerDistHosts []string `yaml:"composer_dist_hosts,omitempty"`
 	} `yaml:"upstreams,omitempty"`
 	Access struct {
@@ -102,6 +103,7 @@ type fileConfig struct {
 		Composer string            `yaml:"composer,omitempty"`
 		Go       string            `yaml:"go,omitempty"`
 		Maven    string            `yaml:"maven,omitempty"`
+		NuGet    string            `yaml:"nuget,omitempty"`
 		Packages []quarantineEntry `yaml:"packages,omitempty"`
 	} `yaml:"quarantine,omitempty"`
 	MetadataCache  string               `yaml:"metadata_cache,omitempty"`
@@ -183,6 +185,8 @@ func registryToEco(r string) (string, bool) {
 		return "go", true
 	case "maven", "gradle":
 		return "maven", true
+	case "nuget", "dotnet":
+		return "nuget", true
 	}
 	return "", false
 }
@@ -257,7 +261,7 @@ func parseConfigFile(path string) (*fileConfig, *managedSettings, error) {
 		}
 		m.MetadataCache = d
 	}
-	for eco, v := range map[string]string{"npm": f.Quarantine.NPM, "pypi": f.Quarantine.Python, "composer": f.Quarantine.Composer, "go": f.Quarantine.Go, "maven": f.Quarantine.Maven} {
+	for eco, v := range map[string]string{"npm": f.Quarantine.NPM, "pypi": f.Quarantine.Python, "composer": f.Quarantine.Composer, "go": f.Quarantine.Go, "maven": f.Quarantine.Maven, "nuget": f.Quarantine.NuGet} {
 		if v == "" {
 			continue
 		}
@@ -504,6 +508,7 @@ func applyConfigToEnv(f *fileConfig) error {
 
 		"PRATIQUE_MAVEN_UPSTREAM":          f.Upstreams.Maven,
 		"PRATIQUE_GRADLE_PLUGINS_UPSTREAM": f.Upstreams.GradlePlugins,
+		"PRATIQUE_NUGET_UPSTREAM":          f.Upstreams.NuGet,
 	} {
 		if os.Getenv(key) != "" {
 			continue
@@ -731,6 +736,8 @@ func runConfigExport() error {
 			f.Quarantine.Go = hold
 		case eco == "maven":
 			f.Quarantine.Maven = hold
+		case eco == "nuget":
+			f.Quarantine.NuGet = hold
 		}
 	}
 	rows.Close()
