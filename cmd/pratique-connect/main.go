@@ -15,7 +15,7 @@ import (
 )
 
 const usage = `Usage:
-  pratique-connect login [server]   sign in through the browser and set up npm, pip, uv, Go and Composer;
+  pratique-connect login [server]   sign in through the browser and set up npm, pip, uv, Go, Composer, Maven and Gradle;
                                     without a server, renews the token for the one this machine uses
       --token-stdin                 read a token from standard input instead of signing in
   pratique-connect doctor           check that every installed tool really uses Pratique

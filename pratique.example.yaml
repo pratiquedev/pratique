@@ -62,6 +62,8 @@ upstreams:                              # these are the defaults
   packagist_api: https://packagist.org
   go: https://proxy.golang.org
   go_sumdb: https://sum.golang.org
+  maven: https://repo1.maven.org/maven2
+  gradle_plugins: https://plugins.gradle.org/m2
   composer_dist_hosts: [codeload.github.com, api.github.com, gitlab.com, bitbucket.org]
 
 access:
@@ -90,6 +92,7 @@ quarantine:
   python: 3d
   composer: 7d
   go: 7d
+  maven: 7d
   packages:
     - { registry: npm, name: typescript, hold: 1d }
     - { registry: python, name: some-risky-package, hold: 30d }

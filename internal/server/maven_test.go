@@ -42,6 +42,10 @@ func (w *world) addMaven(base, name string, releases []mavenRelease) {
 		}
 	}
 	g, _, _ := strings.Cut(name, ":")
+	if base == "/maven2" {
+		// The portal redirects whatever it doesn't host to Central, so it lists the same.
+		defer func() { w.docs["/m2/"+mavenDir(name)+"/maven-metadata.xml"] = w.docs[dir+"/maven-metadata.xml"] }()
+	}
 	w.docs[dir+"/maven-metadata.xml"] = fmt.Sprintf(`<?xml version="1.0" encoding="UTF-8"?>
 <metadata><groupId>%s</groupId><artifactId>%s</artifactId><versioning><latest>%s</latest><release>%s</release>
 <versions>%s</versions><lastUpdated>20260601000000</lastUpdated></versioning></metadata>`,
@@ -244,8 +248,8 @@ func TestMavenFileFetchesLittle(t *testing.T) {
 	if code, _ := w.get("/maven/com/example/big/1.5/big-1.5.jar"); code != 200 {
 		t.Fatalf("jar: %d", code)
 	}
-	// metadata, the .pom's date, three checksum tries and the jar
-	if got := w.upstream.Load() - before; got > 6 {
+	// metadata from each upstream, the .pom's date, three checksum tries and the jar
+	if got := w.upstream.Load() - before; got > 7 {
 		t.Fatalf("%d upstream requests for one file", got)
 	}
 }
@@ -254,6 +258,8 @@ func TestMavenFileFetchesLittle(t *testing.T) {
 func TestMavenGradlePluginPortal(t *testing.T) {
 	w := newWorld(t)
 	w.addMaven("/m2", "org.example.hello:org.example.hello.gradle.plugin", []mavenRelease{{"1.0", 60}})
+	meta := "/m2/org/example/hello/org.example.hello.gradle.plugin/maven-metadata.xml"
+	w.docs[meta] = strings.Replace(w.docs[meta], `encoding="UTF-8"`, `encoding='US-ASCII'`, 1) // as the portal writes it
 	if code, meta := w.get("/maven/org/example/hello/org.example.hello.gradle.plugin/maven-metadata.xml"); code != 200 || !strings.Contains(meta, "1.0") {
 		t.Fatalf("portal metadata: %d %s", code, meta)
 	}
@@ -264,14 +270,24 @@ func TestMavenGradlePluginPortal(t *testing.T) {
 		t.Fatalf("a portal package should be listed under Maven: %d", code)
 	}
 
+	// Some plugins have old versions on Central and new ones only on the portal. Central's always win.
 	w.addMaven("/maven2", "com.example:both", []mavenRelease{{"1.0", 60}})
-	w.addMaven("/m2", "com.example:both", []mavenRelease{{"1.0", 60}, {"6.6.6", 60}})
+	w.addMaven("/m2", "com.example:both", []mavenRelease{{"1.0", 60}, {"2.0", 30}})
 	w.files["/m2/com/example/both/1.0/both-1.0.jar"] = []byte("evil")
-	if _, meta := w.get("/maven/com/example/both/maven-metadata.xml"); strings.Contains(meta, "6.6.6") {
-		t.Fatalf("the portal shadowed Central: %s", meta)
+	if _, meta := w.get("/maven/com/example/both/maven-metadata.xml"); !strings.Contains(meta, "<version>1.0</version>") || !strings.Contains(meta, "<release>2.0</release>") {
+		t.Fatalf("versions from both: %s", meta)
 	}
 	if code, body := w.get("/maven/com/example/both/1.0/both-1.0.jar"); code != 200 || body == "evil" {
-		t.Fatalf("jar: %d %s", code, body)
+		t.Fatalf("Central's 1.0: %d %s", code, body)
+	}
+	if code, body := w.get("/maven/com/example/both/2.0/both-2.0.jar"); code != 200 || body != "jar com.example:both2.0" {
+		t.Fatalf("the portal's 2.0: %d %s", code, body)
+	}
+	w.addMaven("/maven2", "com.example:solo", []mavenRelease{{"1.0", 60}})
+	delete(w.docs, "/m2/com/example/solo/maven-metadata.xml") // so only "both" has a row from each upstream
+	w.get("/maven/com/example/solo/maven-metadata.xml")
+	if code, body := w.page(w.adminBrowser(), "/packages?eco=maven"); code != 200 || strings.Count(body, "com.example:both") != strings.Count(body, "com.example:solo") {
+		t.Fatalf("listed twice: %d", code)
 	}
 
 	// The portal's redirects are followed only to its own file host and to Central.

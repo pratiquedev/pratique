@@ -75,6 +75,8 @@ type State struct {
 	// PackagistWasOff means Packagist was already turned off, so logout leaves it off.
 	PackagistWasOff bool `json:"packagist_was_off,omitempty"`
 	Yarn            bool `json:"yarn,omitempty"`
+	Maven           bool `json:"maven,omitempty"`
+	Gradle          bool `json:"gradle,omitempty"`
 	// Created lists files login created, which logout deletes again once they are empty.
 	Created []string `json:"created,omitempty"`
 }
@@ -354,6 +356,25 @@ func (e *Env) prepare(server *url.URL) (*State, error) {
 		}
 		st.Composer = true
 	}
+	if e.hasMaven() {
+		settings, err := readFile(e.mavenSettingsPath())
+		if err != nil {
+			return nil, err
+		}
+		if _, err := setMavenSettings(settings, "", ""); err != nil {
+			return nil, fmt.Errorf("%s %w", e.mavenSettingsPath(), err)
+		}
+		st.Maven = true
+		if fresh {
+			st.noteCreated(e.mavenSettingsPath())
+		}
+	}
+	if e.hasGradle() {
+		st.Gradle = true
+		if fresh {
+			st.noteCreated(e.gradlePropertiesPath())
+		}
+	}
 	return st, nil
 }
 
@@ -457,6 +478,34 @@ func (e *Env) Configure(server *url.URL, token string) error {
 			return err
 		}
 		e.printf("  composer   global config and %s\n", st.ComposerAuthFile)
+	}
+
+	if st.Maven {
+		settings, err := readFile(e.mavenSettingsPath())
+		if err != nil {
+			return err
+		}
+		if settings, err = setMavenSettings(settings, base+"/maven/", token); err != nil {
+			return fmt.Errorf("%s %w", e.mavenSettingsPath(), err)
+		}
+		if err := writeFile(e.mavenSettingsPath(), []byte(settings), 0o600); err != nil {
+			return err
+		}
+		e.printf("  maven      %s\n", e.mavenSettingsPath())
+	}
+
+	if st.Gradle {
+		props, err := readFile(e.gradlePropertiesPath())
+		if err != nil {
+			return err
+		}
+		if err := writeFile(e.gradlePropertiesPath(), []byte(setBlock(props, "pratiqueUsername=token\npratiquePassword="+token+"\n")), 0o600); err != nil {
+			return err
+		}
+		if err := writeFile(e.gradleInitPath(), []byte(gradleInit(base, server.Scheme == "http")), 0o644); err != nil {
+			return err
+		}
+		e.printf("  gradle     %s and %s\n", e.gradleInitPath(), e.gradlePropertiesPath())
 	}
 
 	if old != "" && old != token {
@@ -575,6 +624,27 @@ func (e *Env) Disconnect() error {
 			return err
 		}
 	}
+	if st.Maven {
+		settings, err := readFile(e.mavenSettingsPath())
+		if err != nil {
+			return err
+		}
+		if err := e.putBack(st, e.mavenSettingsPath(), removeMavenSettings(settings), 0o600); err != nil {
+			return err
+		}
+	}
+	if st.Gradle {
+		props, err := readFile(e.gradlePropertiesPath())
+		if err != nil {
+			return err
+		}
+		if err := e.putBack(st, e.gradlePropertiesPath(), removeBlock(props), 0o600); err != nil {
+			return err
+		}
+		if err := os.Remove(e.gradleInitPath()); err != nil && !os.IsNotExist(err) {
+			return err
+		}
+	}
 	return os.Remove(e.statePath())
 }
 
@@ -644,6 +714,14 @@ func (e *Env) Doctor() bool {
 		check(strings.Contains(repos, `"url":"`+base+`/composer"`) && !strings.Contains(repos, "repo.packagist.org"),
 			"composer", "global repositories are "+repos)
 	}
+	if st.Maven {
+		settings, _ := readFile(e.mavenSettingsPath())
+		check(strings.Contains(settings, "<url>"+base+"/maven/</url>"), "maven", "mirror in "+e.mavenSettingsPath())
+	}
+	if st.Gradle {
+		script, _ := readFile(e.gradleInitPath())
+		check(strings.Contains(script, "'"+base+"/maven/'"), "gradle", "init script "+e.gradleInitPath())
+	}
 	if e.yarnBerry() {
 		reg, _ := e.Run("yarn", "config", "get", "npmRegistryServer")
 		check(reg == base+"/npm/", "yarn", "npmRegistryServer is "+reg)
@@ -682,7 +760,7 @@ func (e *Env) Status() error {
 	for _, t := range []struct {
 		on   bool
 		name string
-	}{{st.PipCommand != "", "pip"}, {st.UV, "uv"}, {st.GoProxySet, "go"}, {st.Composer, "composer"}} {
+	}{{st.PipCommand != "", "pip"}, {st.UV, "uv"}, {st.GoProxySet, "go"}, {st.Composer, "composer"}, {st.Maven, "maven"}, {st.Gradle, "gradle"}} {
 		if t.on {
 			tools = append(tools, t.name)
 		}

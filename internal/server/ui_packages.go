@@ -40,7 +40,8 @@ func (s *Server) uiPackages(w http.ResponseWriter, r *http.Request) {
 	}
 	ctx := r.Context()
 	const seen = `WITH seen AS (
-		  SELECT CASE eco WHEN 'maven-plugins' THEN 'maven' ELSE eco END AS eco, name, 0 AS private, fetched_at AS seen_at FROM meta WHERE eco<>'pypi-json'
+		  SELECT CASE eco WHEN 'maven-plugins' THEN 'maven' ELSE eco END AS eco, name, 0 AS private, fetched_at AS seen_at FROM meta m WHERE eco<>'pypi-json'
+		    AND NOT (eco='maven-plugins' AND EXISTS (SELECT 1 FROM meta c WHERE c.eco='maven' AND c.name=m.name))
 		  UNION ALL
 		  SELECT eco, name, 1, max(published_at) FROM private_files GROUP BY eco, name)`
 	const matching = ` FROM seen WHERE ?='' OR lower(name) LIKE '%' || lower(?) || '%'`

@@ -166,14 +166,17 @@ func setBlock(content, block string) string {
 	return out + blockStart + "\n" + block + blockEnd + "\n"
 }
 
-func removeBlock(content string) string {
+func removeBlock(content string) string { return removeMarked(content, blockStart, blockEnd) }
+
+// removeMarked takes out every block between the start and end lines.
+func removeMarked(content, start, end string) string {
 	var keep []string
 	in := false
 	for _, line := range lines(content) {
 		switch {
-		case strings.TrimSpace(line) == blockStart:
+		case strings.TrimSpace(line) == start:
 			in = true
-		case strings.TrimSpace(line) == blockEnd:
+		case strings.TrimSpace(line) == end:
 			in = false
 		case !in:
 			keep = append(keep, line)

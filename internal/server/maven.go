@@ -18,7 +18,6 @@ import (
 	"net/http"
 	"net/url"
 	"regexp"
-	"slices"
 	"strings"
 	"sync"
 	"time"
@@ -31,8 +30,9 @@ import (
 // is the Last-Modified of the version's .pom on the upstream, which the registry sets when the file is
 // stored and which a publisher can't choose. It's kept at first sight, because it never changes.
 //
-// One route serves both upstreams. An artifact comes from Maven Central, or from the Gradle Plugin
-// Portal only when Central has never heard of it, so a portal upload can't shadow a Central artifact.
+// One route serves both upstreams. A version comes from Maven Central, or from the Gradle Plugin Portal
+// when Central doesn't list it, so a portal upload can't shadow anything Central has. Some plugins have
+// their old versions on Central and their new ones only on the portal.
 
 const (
 	mavenDateFetches  = 8
@@ -147,21 +147,68 @@ type mavenMetadataDoc struct {
 	} `xml:"versioning"`
 }
 
-// mavenHome returns an artifact's metadata and the upstream that holds it. The plugin portal is only
-// asked when Central answers that it has no such artifact, never when Central is just unreachable.
-func (s *Server) mavenHome(ctx context.Context, name string) (string, string, []byte, error) {
-	body, err := s.fetchMeta(ctx, "maven", name)
-	if err == nil || !errors.Is(err, errNotFound) || s.cfg.GradlePluginsUpstream == "" {
-		return "maven", s.cfg.MavenUpstream, body, err
+// mavenListing is an artifact's versions across both upstreams, each with the upstream that has it.
+type mavenListing struct {
+	key      string // the metadata source that release history is recorded against
+	versions []string
+	base     map[string]string
+	doc      mavenMetadataDoc
+	raw      []byte
+}
+
+// mavenListing reads Central's metadata, then the portal's for versions Central lacks. Central being
+// unreachable is an error, not a reason to ask the portal instead.
+func (s *Server) mavenListing(ctx context.Context, name string) (*mavenListing, error) {
+	l := &mavenListing{base: map[string]string{}}
+	for _, src := range [][2]string{{"maven", s.cfg.MavenUpstream}, {mavenPortalKey, s.cfg.GradlePluginsUpstream}} {
+		if src[1] == "" {
+			continue
+		}
+		body, err := s.fetchMeta(ctx, src[0], name)
+		if errors.Is(err, errNotFound) {
+			continue
+		}
+		var listed []string
+		var doc mavenMetadataDoc
+		if err == nil {
+			listed, doc, err = mavenListed(body)
+		}
+		if err != nil && l.key == "" {
+			return nil, err
+		}
+		if err != nil {
+			// Central's versions are still served; the portal's wait until it answers.
+			slog.Warn("could not read the Gradle Plugin Portal's metadata", "name", name, "err", err)
+			break
+		}
+		if l.key == "" {
+			l.key, l.doc, l.raw = src[0], doc, body
+		}
+		for _, v := range listed {
+			if _, ok := l.base[v]; !ok {
+				l.base[v] = src[1]
+				l.versions = append(l.versions, v)
+			}
+		}
 	}
-	body, err = s.fetchMeta(ctx, mavenPortalKey, name)
-	return mavenPortalKey, s.cfg.GradlePluginsUpstream, body, err
+	if l.key == "" {
+		return nil, errNotFound
+	}
+	return l, nil
 }
 
 // mavenListed returns the versions an artifact's metadata lists, in its order, without snapshots.
 func mavenListed(body []byte) ([]string, mavenMetadataDoc, error) {
 	var doc mavenMetadataDoc
-	if err := xml.Unmarshal(body, &doc); err != nil {
+	dec := xml.NewDecoder(bytes.NewReader(body))
+	// The plugin portal declares US-ASCII, which is a subset of UTF-8.
+	dec.CharsetReader = func(charset string, r io.Reader) (io.Reader, error) {
+		if strings.EqualFold(charset, "us-ascii") || strings.EqualFold(charset, "ascii") {
+			return r, nil
+		}
+		return nil, fmt.Errorf("unsupported encoding %s", charset)
+	}
+	if err := dec.Decode(&doc); err != nil {
 		return nil, doc, fmt.Errorf("reading maven-metadata.xml: %w", err)
 	}
 	var out []string
@@ -208,18 +255,14 @@ func (s *Server) mavenPublished(ctx context.Context, base, name, version string)
 }
 
 // mavenLoad dates every listed version. A version whose date can't be read has none, so it's withheld.
-func (s *Server) mavenLoad(ctx context.Context, key, base, name string, body []byte) (map[string]versionInfo, []string, mavenMetadataDoc, error) {
-	listed, doc, err := mavenListed(body)
-	if err != nil {
-		return nil, nil, doc, err
-	}
-	dates := make(map[string]time.Time, len(listed))
+func (s *Server) mavenLoad(ctx context.Context, name string, l *mavenListing) (map[string]versionInfo, error) {
+	dates := make(map[string]time.Time, len(l.versions))
 	var mu sync.Mutex
 	var g errgroup.Group
 	g.SetLimit(mavenDateFetches)
-	for _, v := range listed {
+	for _, v := range l.versions {
 		g.Go(func() error {
-			at, ok, err := s.mavenPublished(ctx, base, name, v)
+			at, ok, err := s.mavenPublished(ctx, l.base[v], name, v)
 			if err != nil {
 				slog.Warn("could not read a Maven version's date", "name", name, "version", v, "err", err)
 			}
@@ -233,51 +276,50 @@ func (s *Server) mavenLoad(ctx context.Context, key, base, name string, body []b
 	}
 	_ = g.Wait()
 	if err := ctx.Err(); err != nil {
-		return nil, nil, doc, err
+		return nil, err
 	}
-	moved, err := s.firstSeen(ctx, key, name, dates)
+	moved, err := s.firstSeen(ctx, l.key, name, dates)
 	if err != nil {
-		return nil, nil, doc, err
+		return nil, err
 	}
 	for v, at := range moved {
 		dates[v] = at
 	}
 	versions := goFacts(dates, s.now())
-	for _, v := range listed {
+	for _, v := range l.versions {
 		if _, ok := versions[v]; !ok {
 			versions[v] = versionInfo{} // no date, so policy refuses it
 		}
 	}
-	return versions, listed, doc, nil
+	return versions, nil
 }
 
 // mavenVersions gives the package pages and simulations the same view clients get.
 func (s *Server) mavenVersions(ctx context.Context, name string) (map[string]versionInfo, error) {
-	key, base, body, err := s.mavenHome(ctx, name)
+	l, err := s.mavenListing(ctx, name)
 	if err != nil {
 		return nil, err
 	}
-	versions, _, _, err := s.mavenLoad(ctx, key, base, name, body)
-	return versions, err
+	return s.mavenLoad(ctx, name, l)
 }
 
 // mavenMetadata offers only what's cleared, so Maven ranges and Gradle dynamic versions pick the newest
 // version a client can download.
 func (s *Server) mavenMetadata(w http.ResponseWriter, r *http.Request, p mavenPath) {
 	ctx := r.Context()
-	key, base, body, err := s.mavenHome(ctx, p.name())
+	l, err := s.mavenListing(ctx, p.name())
 	if err != nil {
 		s.metaError(w, err)
 		return
 	}
-	if _, doc, err := mavenListed(body); err == nil && len(doc.Versioning.Versions) == 0 {
+	if len(l.versions) == 0 {
 		// A group's plugin-prefix index has the same path as an artifact's metadata, and lists plugins,
 		// not versions. It isn't a package, so it isn't kept as one.
-		_, _ = s.db.ExecContext(ctx, `DELETE FROM meta WHERE eco=? AND name=?`, key, p.name())
-		s.mavenWriteMetadata(w, r, p, body)
+		_, _ = s.db.ExecContext(ctx, `DELETE FROM meta WHERE eco IN ('maven', ?) AND name=?`, mavenPortalKey, p.name())
+		s.mavenWriteMetadata(w, r, p, l.raw)
 		return
 	}
-	versions, listed, doc, err := s.mavenLoad(ctx, key, base, p.name(), body)
+	versions, err := s.mavenLoad(ctx, p.name(), l)
 	if err != nil {
 		s.metaError(w, err)
 		return
@@ -291,10 +333,10 @@ func (s *Server) mavenMetadata(w http.ResponseWriter, r *http.Request, p mavenPa
 	for _, v := range s.listingFilter(r, "maven", p.name(), versions, pol) {
 		cleared[v] = true
 	}
-	out := doc
+	out := l.doc
 	out.Versioning.Versions = nil
 	var newest string
-	for _, v := range listed {
+	for _, v := range l.versions {
 		if cleared[v] {
 			out.Versioning.Versions = append(out.Versioning.Versions, v)
 			if newest == "" || versions[v].Published.After(versions[newest].Published) {
@@ -307,12 +349,8 @@ func (s *Server) mavenMetadata(w http.ResponseWriter, r *http.Request, p mavenPa
 		return
 	}
 	// ponytail: the newest cleared version by publish date, not by Maven's version order, which matters
-	// only for the deprecated LATEST and RELEASE keywords. Ranges read the list.
-	for _, f := range []*string{&out.Versioning.Latest, &out.Versioning.Release} {
-		if !cleared[*f] {
-			*f = newest
-		}
-	}
+	// only for the deprecated LATEST and RELEASE keywords. Ranges and Gradle read the list.
+	out.Versioning.Latest, out.Versioning.Release = newest, newest
 	b, err := xml.MarshalIndent(out, "", "  ")
 	if err != nil {
 		s.unavailable(w, err)
@@ -354,17 +392,17 @@ func mavenHash(algo string) hash.Hash {
 // ponytail: so dates alone decide here, and release-history rules apply when the metadata is read.
 func (s *Server) mavenArtifact(ctx context.Context, p mavenPath) (artifactReq, error) {
 	name := p.name()
-	key, base, body, err := s.mavenHome(ctx, name)
+	l, err := s.mavenListing(ctx, name)
 	if err != nil {
 		return artifactReq{}, err
 	}
-	listed, _, err := mavenListed(body)
-	if err != nil {
-		return artifactReq{}, err
+	base, listed := l.base[p.Version]
+	if !listed {
+		base = s.cfg.MavenUpstream
 	}
 	a := artifactReq{Eco: "maven", Name: name, Version: p.Version, File: p.File,
 		UpstreamURL: base + "/" + mavenDir(name) + "/" + p.Version + "/" + p.File}
-	if !slices.Contains(listed, p.Version) {
+	if !listed {
 		// Newer than the listing, so its clock starts now, until a listing records when it was first seen.
 		a.Published = s.now()
 	} else {
@@ -374,7 +412,7 @@ func (s *Server) mavenArtifact(ctx context.Context, p mavenPath) (artifactReq, e
 		}
 		a.Published = at // zero when no date was found, which policy refuses
 		var first int64
-		if s.db.QueryRowContext(ctx, `SELECT first_seen FROM seen_versions WHERE eco=? AND name=? AND version=?`, key, name, p.Version).Scan(&first) == nil && time.Unix(first, 0).After(at) {
+		if s.db.QueryRowContext(ctx, `SELECT first_seen FROM seen_versions WHERE eco=? AND name=? AND version=?`, l.key, name, p.Version).Scan(&first) == nil && time.Unix(first, 0).After(at) {
 			a.Published = time.Unix(first, 0)
 		}
 	}

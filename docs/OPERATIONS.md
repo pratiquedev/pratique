@@ -93,7 +93,7 @@ curl -fsSL https://pratique.example.com/connect/install.sh | sh
 ```
 
 It signs in through the browser with a short code, so it works over SSH too, then sets up npm, pnpm, Yarn, Bun,
-pip, uv, Go and Composer, whichever are installed. The token can't publish, lasts 90 days, and shows on the
+pip, uv, Go, Composer, Maven and Gradle, whichever are installed. The token can't publish, lasts 90 days, and shows on the
 person's **Tokens** page as `connect: <hostname>`. `pratique-connect doctor` checks every tool, including
 settings that override it, `status` shows the connection, `update` installs the server's current build, and
 `pratique-connect logout` revokes the token and undoes the changes. The Docker
@@ -649,6 +649,10 @@ repo.packagist.org
 packagist.org
 api.github.com
 codeload.github.com
+repo1.maven.org
+repo.maven.apache.org
+plugins.gradle.org
+plugins-artifacts.gradle.org
 ```
 
 These registries sit behind CDNs with changing addresses, so blocking by IP is unreliable. It's
@@ -797,6 +801,80 @@ Know these limits:
   doesn't host Go modules. A reserved name is never sent to the public proxy or the checksum database.
 - **Install script, publisher, license and provenance rules don't apply.** Go has no install step, and its
   protocol doesn't provide the rest.
+
+## Maven and Gradle
+
+Maven, Gradle and other clients of the Maven repository layout use `/maven/`. It serves
+[Maven Central](https://repo1.maven.org/maven2) and the [Gradle Plugin Portal](https://plugins.gradle.org/m2), so
+one address covers plugins and dependencies. A version Central lists always comes from Central, and the portal
+adds only versions Central doesn't list, so a portal upload can't shadow anything on Central. Some plugins keep
+old versions on Central and new ones only on the portal. If Central can't be reached, nothing falls back to
+the portal.
+`PRATIQUE_MAVEN_UPSTREAM` and `PRATIQUE_GRADLE_PLUGINS_UPSTREAM` point them at mirrors.
+
+For Maven, add a mirror and the token to `~/.m2/settings.xml`:
+
+```xml
+<settings>
+  <mirrors>
+    <mirror><id>pratique</id><mirrorOf>*</mirrorOf><url>https://pratique.example.com/maven/</url></mirror>
+  </mirrors>
+  <servers>
+    <server><id>pratique</id><username>token</username><password>YOUR_TOKEN</password></server>
+  </servers>
+</settings>
+```
+
+A mirror of `*` sends every repository through Pratique. To keep an internal repository, write `*,!its-id`.
+
+For Gradle, declare the repository in `settings.gradle.kts` for plugins and dependencies:
+
+```kotlin
+pluginManagement {
+    repositories { maven("https://pratique.example.com/maven/") { name = "pratique"; credentials(PasswordCredentials::class) } }
+}
+dependencyResolutionManagement {
+    repositories { maven("https://pratique.example.com/maven/") { name = "pratique"; credentials(PasswordCredentials::class) } }
+}
+```
+
+and put `pratiqueUsername=token` and `pratiquePassword=YOUR_TOKEN` in `~/.gradle/gradle.properties`.
+`pratique-connect` does both for a whole machine: it adds the mirror to `settings.xml`, and writes an init script,
+`~/.gradle/init.d/pratique.gradle`, that replaces every build's repositories with Pratique.
+
+How it works:
+
+- **The name is `groupId:artifactId`**, as OSV writes it, such as `com.google.guava:guava`.
+- **A version's date is the `Last-Modified` of its `.pom`.** Maven's metadata has no publish times. Central and
+  the portal set this header when the file is stored, and a publisher can't choose it. It's kept at first
+  sight. Central's search API also has timestamps, but it's often slow or down and doesn't cover the portal.
+  **A version with no date isn't served.** A version the listing doesn't show yet waits from when it's first
+  asked for, and once Pratique has seen a listing, a new version dated before it has its clock started when
+  it's first seen.
+- **`maven-metadata.xml` lists only cleared versions,** and `<latest>` and `<release>` name the newest cleared one,
+  so version ranges and Gradle's dynamic versions pick what can be downloaded. A held version asked for directly
+  gets a 403 that says why.
+- **Every file is checked against the checksum published next to it,** SHA-512 or SHA-256 when there is one, else
+  SHA-1, and pinned when first seen. A file with no checksum isn't served. Checksum files, including MD5, are
+  worked out from the file Pratique serves, and those of `maven-metadata.xml` from the rewritten list. Signatures
+  (`.asc`) pass through.
+- **Snapshots aren't served.** A snapshot is rebuilt under the same version, so there's nothing to pin or
+  quarantine. Fetch them from your own repository.
+- **Reserved names never go upstream.** A reserved groupId such as `com.acme` covers `com.acme:*` and subgroups
+  such as `com.acme.billing:*`. Pratique doesn't host Maven artifacts, so keep internal ones in your own
+  repository and exclude it from the mirror.
+- **`.pom` and `.module` files aren't counted as downloads,** because builds read them for every version they
+  consider. `gradle.lockfile` works with `pratique inventory`.
+
+Know these limits:
+
+- **Release history rules use the full listing.** A build that names exact versions never reads
+  `maven-metadata.xml`, so for those files only dates, threat data, exceptions and hashes apply.
+- **Typosquat, install script, publisher, license and provenance rules don't apply.** Central checks who owns a
+  groupId, so typosquats are rare there, and the rest isn't in the protocol.
+- **An artifact with no `maven-metadata.xml` upstream isn't served,** which affects a few very old ones.
+- **`<latest>` and `<release>` are the newest cleared version by date,** not by Maven's version order. Only the
+  deprecated `LATEST` and `RELEASE` keywords read them.
 
 ## Build records
 
