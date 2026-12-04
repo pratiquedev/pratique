@@ -355,7 +355,7 @@ func TestAssessmentValidationAndRequests(t *testing.T) {
 	callFails(t, s, "submit_assessment", with(base(), "verdict", "benign", "confidence", "low", "reasoning", "  "), "reasoning")
 	callFails(t, s, "submit_assessment", with(base(), "verdict", "benign", "confidence", "low", "reasoning", strings.Repeat("x", maxReasoning+1)), "characters")
 	callFails(t, s, "submit_assessment", with(rel("demo", "9.9.9"), "verdict", "benign", "confidence", "low", "reasoning", "x"), "no version")
-	callFails(t, s, "get_release", map[string]any{"registry": "maven", "name": "x", "version": "1"}, "registry must be")
+	callFails(t, s, "get_release", map[string]any{"registry": "cargo", "name": "x", "version": "1"}, "registry must be")
 
 	w.s.cfg.Allowed = []string{"@example.com"}
 	dev := w.sessionFor("dev@example.com")

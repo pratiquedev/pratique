@@ -40,7 +40,7 @@ func (s *Server) uiPackages(w http.ResponseWriter, r *http.Request) {
 	}
 	ctx := r.Context()
 	const seen = `WITH seen AS (
-		  SELECT eco, name, 0 AS private, fetched_at AS seen_at FROM meta WHERE eco<>'pypi-json'
+		  SELECT CASE eco WHEN 'maven-plugins' THEN 'maven' ELSE eco END AS eco, name, 0 AS private, fetched_at AS seen_at FROM meta WHERE eco<>'pypi-json'
 		  UNION ALL
 		  SELECT eco, name, 1, max(published_at) FROM private_files GROUP BY eco, name)`
 	const matching = ` FROM seen WHERE ?='' OR lower(name) LIKE '%' || lower(?) || '%'`
@@ -119,7 +119,7 @@ func (s *Server) uiPackages(w http.ResponseWriter, r *http.Request) {
 	type lookup struct{ Eco, Name string }
 	var lookups []lookup
 	if q != "" {
-		for _, e := range []string{"npm", "pypi", "composer", "go"} {
+		for _, e := range []string{"npm", "pypi", "composer", "go", "maven"} {
 			if n := policy.NormalizeName(e, q); validName(e, n) {
 				var seenThere int
 				s.db.QueryRowContext(ctx, seen+` SELECT count(*) FROM seen WHERE eco=? AND name=?`, e, n).Scan(&seenThere)
@@ -155,6 +155,8 @@ func validName(eco, name string) bool {
 		return composerNameRe.MatchString(name)
 	case "go":
 		return module.CheckPath(name) == nil
+	case "maven":
+		return mavenNameRe.MatchString(name)
 	}
 	return eco == "pypi" && pypiNameRe.MatchString(name)
 }

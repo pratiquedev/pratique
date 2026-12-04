@@ -370,6 +370,7 @@ func (s *Server) registryRows(ctx context.Context, from time.Time) ([]registryRo
 		{"pypi", "Python", "/pypi", s.cfg.PyPIUpstream},
 		{"composer", "Composer", "/composer", s.cfg.PackagistURL},
 		{"go", "Go", "/go", s.cfg.GoProxy},
+		{"maven", "Maven", "/maven", s.cfg.MavenUpstream},
 	} {
 		q, _, err := s.quarantineFor(ctx, r.eco, "")
 		if err != nil {
@@ -490,7 +491,7 @@ func (s *Server) healthChips(ctx context.Context) ([]healthChip, error) {
 		fetched[eco] = ts
 	}
 	rows.Close()
-	for _, r := range []struct{ eco, name, upstream string }{{"npm", "npm", s.cfg.NPMUpstream}, {"pypi", "PyPI", s.cfg.PyPIUpstream}, {"composer", "Packagist", s.cfg.PackagistURL}, {"go", "Go proxy", s.cfg.GoProxy}} {
+	for _, r := range []struct{ eco, name, upstream string }{{"npm", "npm", s.cfg.NPMUpstream}, {"pypi", "PyPI", s.cfg.PyPIUpstream}, {"composer", "Packagist", s.cfg.PackagistURL}, {"go", "Go proxy", s.cfg.GoProxy}, {"maven", "Maven Central", s.cfg.MavenUpstream}, {mavenPortalKey, "Gradle Plugin Portal", s.cfg.GradlePluginsUpstream}} {
 		ts := fetched[r.eco]
 		if r.eco == "pypi" {
 			ts = max(ts, fetched["pypi-json"])

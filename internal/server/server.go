@@ -88,6 +88,9 @@ type Config struct {
 	GoSumDB           string
 	PackagistAPI      string
 	ComposerDistHosts []string // HTTPS hosts Composer archives may come from
+
+	MavenUpstream         string
+	GradlePluginsUpstream string // asked only for artifacts Maven Central doesn't have
 }
 
 type Server struct {
@@ -178,6 +181,9 @@ func configFromEnv() (Config, error) {
 		GoSumDB:           env("PRATIQUE_GO_SUMDB", "https://sum.golang.org"),
 		PackagistAPI:      env("PRATIQUE_PACKAGIST_API", "https://packagist.org"),
 		ComposerDistHosts: csvList(env("PRATIQUE_COMPOSER_DIST_HOSTS", "codeload.github.com,api.github.com,gitlab.com,bitbucket.org")),
+
+		MavenUpstream:         strings.TrimRight(env("PRATIQUE_MAVEN_UPSTREAM", "https://repo1.maven.org/maven2"), "/"),
+		GradlePluginsUpstream: strings.TrimRight(env("PRATIQUE_GRADLE_PLUGINS_UPSTREAM", "https://plugins.gradle.org/m2"), "/"),
 	}
 
 	var err error
@@ -339,7 +345,7 @@ func newServer(cfg Config) (*Server, error) {
 			if len(via) >= 5 {
 				return errors.New("too many redirects")
 			}
-			if !s.upstreamAllowed(req.URL.String()) && !strings.HasPrefix(req.URL.String(), cfg.OSVURL+"/") && !s.goProxyStorage(req.URL, via[len(via)-1].URL) {
+			if !s.upstreamAllowed(req.URL.String()) && !strings.HasPrefix(req.URL.String(), cfg.OSVURL+"/") && !s.goProxyStorage(req.URL, via[len(via)-1].URL) && !s.mavenPortalRedirect(req.URL, via[len(via)-1].URL) {
 				return fmt.Errorf("redirect to disallowed host %s", req.URL.Host)
 			}
 			return nil
@@ -362,6 +368,7 @@ func (s *Server) routes() http.Handler {
 	mux.Handle("/pypi/", s.clientAuth(http.HandlerFunc(s.handlePyPI)))
 	mux.Handle("/composer/", s.clientAuth(http.HandlerFunc(s.handleComposer)))
 	mux.Handle("/go/", s.clientAuth(http.HandlerFunc(s.handleGo)))
+	mux.Handle("/maven/", s.clientAuth(http.HandlerFunc(s.handleMaven)))
 	mux.Handle("/mcp", s.mcpEndpoint())
 	mux.Handle("/api/inventory", s.clientAuth(http.HandlerFunc(s.handleInventory)))
 	mux.Handle("/api/builds", s.clientAuth(http.HandlerFunc(s.handleBuildReport)))

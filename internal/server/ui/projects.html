@@ -62,7 +62,7 @@
   <div class="panel-head"><h2>Add a project</h2></div>
   <p class="muted panel-intro">Report from CI so the list stays current. Each report replaces that project's last one, and the command fails if the project uses a package known to be malware. It sends names and versions, not your code.</p>
 <pre><code>pratique inventory --registry {{.PublicURL}} --project acme/api .</code></pre>
-  <p class="muted small">Set <code>PRATIQUE_TOKEN</code> to an <a href="/tokens">access token</a>. It reads package-lock.json, yarn.lock, pnpm-lock.yaml, composer.lock, uv.lock, poetry.lock, requirements.txt and go.sum.</p>
+  <p class="muted small">Set <code>PRATIQUE_TOKEN</code> to an <a href="/tokens">access token</a>. It reads package-lock.json, yarn.lock, pnpm-lock.yaml, composer.lock, uv.lock, poetry.lock, requirements.txt, go.sum and gradle.lockfile.</p>
   <details class="disclosure">
     <summary>Or upload a lockfile to try it</summary>
     <form action="/projects/upload" method="post" enctype="multipart/form-data" class="inline-form">

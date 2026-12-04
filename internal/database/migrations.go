@@ -191,4 +191,7 @@ UPDATE private_files SET owner='actor:'||publisher;
 CREATE TABLE device_codes (
   device_hash TEXT PRIMARY KEY, user_code TEXT NOT NULL UNIQUE, name TEXT NOT NULL, owner TEXT NOT NULL,
   ip TEXT NOT NULL, created_at INTEGER NOT NULL, expires_at INTEGER NOT NULL);
+`, `
+CREATE TABLE maven_versions (
+  name TEXT NOT NULL, version TEXT NOT NULL, published INTEGER NOT NULL, PRIMARY KEY (name, version));
 `}

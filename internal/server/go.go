@@ -400,7 +400,7 @@ func (s *Server) goList(w http.ResponseWriter, r *http.Request, path string) {
 		s.unavailable(w, err)
 		return
 	}
-	kept := s.goFilter(r, path, versions, pol)
+	kept := s.listingFilter(r, "go", path, versions, pol)
 	sort.Slice(kept, func(i, j int) bool { return semver.Compare(kept[i], kept[j]) < 0 })
 	w.Header().Set("Content-Type", "text/plain; charset=utf-8")
 	for _, v := range kept {
@@ -408,7 +408,8 @@ func (s *Server) goList(w http.ResponseWriter, r *http.Request, path string) {
 	}
 }
 
-func (s *Server) goFilter(r *http.Request, path string, versions map[string]versionInfo, pol *policy.Policy) []string {
+// listingFilter keeps the versions policy clears, and logs the newest one it withholds.
+func (s *Server) listingFilter(r *http.Request, eco, path string, versions map[string]versionInfo, pol *policy.Policy) []string {
 	var kept []string
 	withheld := 0
 	var newest string
@@ -430,7 +431,7 @@ func (s *Server) goFilter(r *http.Request, path string, versions map[string]vers
 	}
 	if withheld > 0 && policy.WorthLogging(newestVerdict, newestAt, newestOffered) {
 		s.logEventOnce(r.Context(), event{
-			Actor: actorOf(r), IP: s.clientIP(r), Eco: "go", Name: path, Version: newest,
+			Actor: actorOf(r), IP: s.clientIP(r), Eco: eco, Name: path, Version: newest,
 			Action: newestVerdict.Status(), Rule: newestVerdict.Rule,
 			Detail: fmt.Sprintf("%d of %s withheld from metadata. Newest: %s", withheld, plural(len(versions), "version"), newestVerdict.Reason),
 		})
@@ -450,7 +451,7 @@ func (s *Server) goLatest(w http.ResponseWriter, r *http.Request, path string) {
 		s.unavailable(w, err)
 		return
 	}
-	kept := s.goFilter(r, path, versions, pol)
+	kept := s.listingFilter(r, "go", path, versions, pol)
 	// A release is preferred to a prerelease, the same way go chooses.
 	sort.Slice(kept, func(i, j int) bool {
 		pi, pj := semver.Prerelease(kept[i]) != "", semver.Prerelease(kept[j]) != ""

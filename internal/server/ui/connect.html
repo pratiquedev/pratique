@@ -11,7 +11,7 @@
 
 <section class="panel">
   <h2>Set up with one command</h2>
-  <p class="muted">On macOS or Linux, this installs <code>pratique-connect</code>, signs you in through the browser, and sets up npm, pnpm, Yarn, Bun, pip, uv, Go and Composer, whichever are installed:</p>
+  <p class="muted">On macOS or Linux, this installs <code>pratique-connect</code>, signs you in through the browser, and sets up npm, pnpm, Yarn, Bun, pip, uv, Go, Composer, Maven and Gradle, whichever are installed:</p>
 <pre><code>curl -fsSL {{.URL}}/connect/install.sh | sh</code></pre>
   <p class="muted small">On Windows, download <a href="/connect/download/pratique-connect-windows-amd64.exe">pratique-connect for Windows</a> and run <code>pratique-connect login {{.URL}}</code>. Later, <code>pratique-connect doctor</code> checks every tool and <code>pratique-connect logout</code> undoes the changes. To set tools up by hand, use the settings below.</p>
 </section>
@@ -64,6 +64,52 @@ default = true</code></pre>
   <p class="muted small">Go only accepts a <code>GOPROXY</code> served over HTTPS, or on a local address with <code>GOINSECURE</code>. Internal modules that match a reserved name aren't proxied, so set <code>GOPRIVATE</code> and fetch those directly.</p>
 </section>
 
+<section class="panel">
+  <h2>Maven</h2>
+  <p class="muted">Add this to <code>~/.m2/settings.xml</code>. A mirror of <code>*</code> sends every repository through Pratique. To keep an internal repository, write <code>*,!its-id</code>:</p>
+<pre><code>&lt;settings&gt;
+  &lt;mirrors&gt;
+    &lt;mirror&gt;
+      &lt;id&gt;pratique&lt;/id&gt;
+      &lt;mirrorOf&gt;*&lt;/mirrorOf&gt;
+      &lt;url&gt;{{.URL}}/maven/&lt;/url&gt;
+    &lt;/mirror&gt;
+  &lt;/mirrors&gt;
+  &lt;servers&gt;
+    &lt;server&gt;
+      &lt;id&gt;pratique&lt;/id&gt;
+      &lt;username&gt;token&lt;/username&gt;
+      &lt;password&gt;YOUR_TOKEN&lt;/password&gt;
+    &lt;/server&gt;
+  &lt;/servers&gt;
+&lt;/settings&gt;</code></pre>
+  <p class="muted small">Snapshot versions aren't served, and artifacts with a reserved groupId are never looked up outside.</p>
+</section>
+
+<section class="panel">
+  <h2>Gradle</h2>
+  <p class="muted">Add this to <code>settings.gradle.kts</code>. The same address serves plugins, from the Gradle Plugin Portal, and dependencies:</p>
+<pre><code>pluginManagement {
+    repositories {
+        maven("{{.URL}}/maven/") {
+            name = "pratique"
+            credentials(PasswordCredentials::class){{if .Insecure}}
+            isAllowInsecureProtocol = true{{end}}
+        }
+    }
+}
+dependencyResolutionManagement {
+    repositories {
+        maven("{{.URL}}/maven/") {
+            name = "pratique"
+            credentials(PasswordCredentials::class){{if .Insecure}}
+            isAllowInsecureProtocol = true{{end}}
+        }
+    }
+}</code></pre>
+  <p class="muted small">Add your token to <code>~/.gradle/gradle.properties</code>: <code>pratiqueUsername=token</code> and <code>pratiquePassword=YOUR_TOKEN</code>. <code>pratique-connect</code> instead writes an init script to <code>~/.gradle/init.d/</code>, which covers every build on the machine.</p>
+</section>
+
 {{if and (not $.Firewall) $.User.Admin}}<section class="panel">
   <h2>Publish private packages</h2>
   {{if .Reserved}}
@@ -95,7 +141,10 @@ files.pythonhosted.org
 repo.packagist.org
 packagist.org
 api.github.com
-codeload.github.com</code></pre>
+codeload.github.com
+repo1.maven.org
+repo.maven.apache.org
+plugins.gradle.org</code></pre>
   <p class="muted">Then make CI fail when a lockfile points anywhere else:</p>
 <pre><code>pratique lockcheck --registry {{.URL}}</code></pre>
 </section>

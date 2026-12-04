@@ -288,6 +288,35 @@ jobs:
           python3 -m venv "$RUNNER_TEMP/venv" && "$RUNNER_TEMP/venv/bin/pip" install --no-cache-dir six==1.17.0
           pratique-connect logout
           test -z "$(cat ~/.netrc)"
+      - name: Real Maven and Gradle
+        run: |
+          mvn -v && gradle -v
+          ci="$RUNNER_TEMP/jvm" && mkdir -p "$ci/gradle" && cd "$ci"
+          cat > settings.xml <<EOF
+          <settings>
+            <mirrors><mirror><id>pratique</id><mirrorOf>*</mirrorOf><url>http://127.0.0.1:8484/maven/</url></mirror></mirrors>
+            <servers><server><id>pratique</id><username>token</username><password>$PRATIQUE_TOKEN_CI</password></server></servers>
+          </settings>
+          EOF
+          # A plugin goal by its prefix, so Maven also reads the group's plugin index and a rewritten version list.
+          mvn -B -s settings.xml -Dmaven.repo.local="$ci/m2" dependency:get -Dartifact=commons-io:commons-io:2.16.1
+          cd gradle
+          cat > settings.gradle <<EOF
+          pluginManagement { repositories { maven { url = 'http://127.0.0.1:8484/maven/'; allowInsecureProtocol = true; credentials { username = 'token'; password = '$PRATIQUE_TOKEN_CI' } } } }
+          dependencyResolutionManagement { repositories { maven { url = 'http://127.0.0.1:8484/maven/'; allowInsecureProtocol = true; credentials { username = 'token'; password = '$PRATIQUE_TOKEN_CI' } } } }
+          rootProject.name = 'ci'
+          EOF
+          cat > build.gradle <<'EOF'
+          plugins { id 'java'; id 'com.github.ben-manes.versions' version '0.51.0' }
+          dependencies { implementation 'com.google.code.gson:gson:2.11.0' }
+          tasks.register('fetch', Copy) { from configurations.runtimeClasspath; into layout.buildDirectory.dir('fetched') }
+          EOF
+          gradle --no-daemon -g "$ci/gradle-home" fetch
+          test -f build/fetched/gson-2.11.0.jar
+          curl -fsS -H "Authorization: Bearer $PRATIQUE_ADMIN_CI" "http://127.0.0.1:8484/activity.csv?days=1" > "$ci/activity.csv"
+          grep -q '"\?bot:ci"\?,.*commons-io:commons-io,2.16.1,.*cleared' "$ci/activity.csv"
+          grep -q '"\?bot:ci"\?,.*com.google.code.gson:gson,2.11.0,.*cleared' "$ci/activity.csv"
+          grep -q '"\?bot:ci"\?,.*com.github.ben-manes:gradle-versions-plugin,0.51.0,.*cleared' "$ci/activity.csv"
       - name: Go over HTTPS, with the token from .netrc
         env:
           GOFLAGS: ""

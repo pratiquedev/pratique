@@ -85,6 +85,8 @@ type fileConfig struct {
 		PackagistAPI      string   `yaml:"packagist_api,omitempty"`
 		Go                string   `yaml:"go,omitempty"`
 		GoSumDB           string   `yaml:"go_sumdb,omitempty"`
+		Maven             string   `yaml:"maven,omitempty"`
+		GradlePlugins     string   `yaml:"gradle_plugins,omitempty"`
 		ComposerDistHosts []string `yaml:"composer_dist_hosts,omitempty"`
 	} `yaml:"upstreams,omitempty"`
 	Access struct {
@@ -99,6 +101,7 @@ type fileConfig struct {
 		Python   string            `yaml:"python,omitempty"`
 		Composer string            `yaml:"composer,omitempty"`
 		Go       string            `yaml:"go,omitempty"`
+		Maven    string            `yaml:"maven,omitempty"`
 		Packages []quarantineEntry `yaml:"packages,omitempty"`
 	} `yaml:"quarantine,omitempty"`
 	MetadataCache  string               `yaml:"metadata_cache,omitempty"`
@@ -178,6 +181,8 @@ func registryToEco(r string) (string, bool) {
 		return "composer", true
 	case "go", "golang":
 		return "go", true
+	case "maven", "gradle":
+		return "maven", true
 	}
 	return "", false
 }
@@ -252,7 +257,7 @@ func parseConfigFile(path string) (*fileConfig, *managedSettings, error) {
 		}
 		m.MetadataCache = d
 	}
-	for eco, v := range map[string]string{"npm": f.Quarantine.NPM, "pypi": f.Quarantine.Python, "composer": f.Quarantine.Composer, "go": f.Quarantine.Go} {
+	for eco, v := range map[string]string{"npm": f.Quarantine.NPM, "pypi": f.Quarantine.Python, "composer": f.Quarantine.Composer, "go": f.Quarantine.Go, "maven": f.Quarantine.Maven} {
 		if v == "" {
 			continue
 		}
@@ -496,6 +501,9 @@ func applyConfigToEnv(f *fileConfig) error {
 		"PRATIQUE_QUARANTINE":         holdAsGoDuration(f.Quarantine.Default),
 		"PRATIQUE_OSV_URL":            f.ThreatFeeds.OSV.URL,
 		"PRATIQUE_OSV_FEED_URL":       f.ThreatFeeds.OSV.FeedURL,
+
+		"PRATIQUE_MAVEN_UPSTREAM":          f.Upstreams.Maven,
+		"PRATIQUE_GRADLE_PLUGINS_UPSTREAM": f.Upstreams.GradlePlugins,
 	} {
 		if os.Getenv(key) != "" {
 			continue
@@ -721,6 +729,8 @@ func runConfigExport() error {
 			f.Quarantine.Composer = hold
 		case eco == "go":
 			f.Quarantine.Go = hold
+		case eco == "maven":
+			f.Quarantine.Maven = hold
 		}
 	}
 	rows.Close()

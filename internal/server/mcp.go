@@ -110,7 +110,7 @@ func mcpText(v any, untrusted bool) (*mcp.CallToolResult, any, error) {
 func (s *Server) mcpPackage(ctx context.Context, registry, name string) (string, string, error) {
 	eco, ok := registryToEco(registry)
 	if !ok {
-		return "", "", errors.New("registry must be npm, python or composer")
+		return "", "", errors.New("registry must be npm, python, composer, go or maven")
 	}
 	name = policy.NormalizeName(eco, name)
 	if !validName(eco, name) {
@@ -127,7 +127,7 @@ func (s *Server) mcpPackage(ctx context.Context, registry, name string) (string,
 }
 
 type mcpReleaseArgs struct {
-	Registry string `json:"registry" jsonschema:"npm, python or composer"`
+	Registry string `json:"registry" jsonschema:"npm, python, composer, go or maven"`
 	Name     string `json:"name" jsonschema:"the package name"`
 	Version  string `json:"version" jsonschema:"the exact version"`
 }
@@ -177,7 +177,7 @@ func (s *Server) mcpServer(p principal) *mcp.Server {
 	type previewArgs struct {
 		Rule     string `json:"rule,omitempty" jsonschema:"a rule to preview blocking with, such as install-script"`
 		Param    string `json:"param,omitempty" jsonschema:"the rule's setting, such as a severity or denied licenses"`
-		Registry string `json:"registry,omitempty" jsonschema:"to preview a quarantine change instead: npm, python or composer"`
+		Registry string `json:"registry,omitempty" jsonschema:"to preview a quarantine change instead: npm, python, composer, go or maven"`
 		HoldDays int    `json:"hold_days,omitempty" jsonschema:"the quarantine length to preview, in days"`
 	}
 	mcp.AddTool(server, &mcp.Tool{Name: "preview_policy", Annotations: readOnly,
@@ -512,7 +512,7 @@ func (s *Server) mcpPreview(ctx context.Context, code, param, registry string, h
 		eco, ok := registryToEco(registry)
 		window := time.Duration(holdDays) * 24 * time.Hour
 		if !ok || holdDays < 0 || window > maxQuarantine {
-			return nil, errors.New("registry must be npm, python or composer, and hold_days from 0 to 365")
+			return nil, errors.New("registry must be npm, python, composer, go or maven, and hold_days from 0 to 365")
 		}
 		result = s.runSimulation(ctx, pulls, "", policy.Rule{}, window, eco)
 	default:

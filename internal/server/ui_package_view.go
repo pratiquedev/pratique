@@ -287,7 +287,7 @@ const treeLimit = 40
 func (s *Server) packageTree(ctx context.Context, eco, name, filter string, rels []release) (pkgTree, error) {
 	t := pkgTree{Filter: strings.TrimSpace(filter), Eco: eco}
 	counts := map[string]int{}
-	rows, err := s.db.QueryContext(ctx, `SELECT eco, count(*) FROM meta WHERE eco IN ('npm','pypi','composer','go') GROUP BY eco`)
+	rows, err := s.db.QueryContext(ctx, `SELECT eco, count(*) FROM meta WHERE eco IN ('npm','pypi','composer','go','maven') GROUP BY eco`)
 	if err != nil {
 		return t, err
 	}
@@ -301,7 +301,7 @@ func (s *Server) packageTree(ctx context.Context, eco, name, filter string, rels
 		counts[e] = n
 	}
 	rows.Close()
-	for _, e := range []string{"npm", "pypi", "composer", "go"} {
+	for _, e := range []string{"npm", "pypi", "composer", "go", "maven"} {
 		te := treeEco{Eco: e, Label: ecoLabel(e), Count: counts[e], Open: e == eco || t.Filter != ""}
 		// While searching, only registries with a match open.
 		t.Total += te.Count
