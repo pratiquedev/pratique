@@ -17,7 +17,7 @@ import (
 	"sync"
 	"time"
 
-	"github.com/justpolidor/pratique/internal/policy"
+	"github.com/pratiquedev/pratique/internal/policy"
 
 	"github.com/coreos/go-oidc/v3/oidc"
 	"golang.org/x/oauth2"

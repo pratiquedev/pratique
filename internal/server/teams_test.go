@@ -9,7 +9,7 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/justpolidor/pratique/internal/policy"
+	"github.com/pratiquedev/pratique/internal/policy"
 )
 
 func TestTeamsChangeWhatTheirTokensGet(t *testing.T) {

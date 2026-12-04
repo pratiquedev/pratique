@@ -10,7 +10,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/justpolidor/pratique/internal/policy"
+	"github.com/pratiquedev/pratique/internal/policy"
 
 	"github.com/modelcontextprotocol/go-sdk/mcp"
 )

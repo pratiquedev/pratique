@@ -11,10 +11,10 @@ import (
 	"strings"
 	"time"
 
-	"github.com/justpolidor/pratique/internal/policy"
+	"github.com/pratiquedev/pratique/internal/policy"
 
-	"github.com/justpolidor/pratique/internal/blobstore"
-	"github.com/justpolidor/pratique/internal/database"
+	"github.com/pratiquedev/pratique/internal/blobstore"
+	"github.com/pratiquedev/pratique/internal/database"
 )
 
 type quarantineRule struct {

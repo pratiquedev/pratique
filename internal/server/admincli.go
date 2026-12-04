@@ -14,7 +14,7 @@ import (
 	"text/tabwriter"
 	"time"
 
-	"github.com/justpolidor/pratique/internal/database"
+	"github.com/pratiquedev/pratique/internal/database"
 )
 
 // runRestore puts a backup made by runBackup back into PRATIQUE_DATA. The server must be stopped,

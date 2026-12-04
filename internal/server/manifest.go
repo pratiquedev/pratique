@@ -9,9 +9,9 @@ import (
 	"strings"
 	"time"
 
-	"github.com/justpolidor/pratique/internal/policy"
+	"github.com/pratiquedev/pratique/internal/policy"
 
-	"github.com/justpolidor/pratique/internal/archive"
+	"github.com/pratiquedev/pratique/internal/archive"
 )
 
 // npm's registry lists what a version's manifest says, but clients run what's in the tarball, and

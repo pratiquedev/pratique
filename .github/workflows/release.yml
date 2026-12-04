@@ -55,9 +55,9 @@ jobs:
           push: true
           build-args: VERSION=${{ env.VERSION }}
           tags: |
-            ghcr.io/justpolidor/pratique:${{ env.VERSION }}
-            ghcr.io/justpolidor/pratique:${{ env.MINOR }}
-            ghcr.io/justpolidor/pratique:latest
+            ghcr.io/pratiquedev/pratique:${{ env.VERSION }}
+            ghcr.io/pratiquedev/pratique:${{ env.MINOR }}
+            ghcr.io/pratiquedev/pratique:latest
           sbom: true
           provenance: mode=max
           cache-from: type=gha
@@ -66,18 +66,18 @@ jobs:
       - name: Sign the image
         env:
           DIGEST: ${{ steps.build.outputs.digest }}
-        run: cosign sign --yes "ghcr.io/justpolidor/pratique@$DIGEST"
+        run: cosign sign --yes "ghcr.io/pratiquedev/pratique@$DIGEST"
       # Only to run the arm64 image once below; the build itself cross-compiles.
       - uses: docker/setup-qemu-action@99012661954931238ded8c8b007157a8430204e1 # v4.4.0
       - name: Check the published image
         env:
           DIGEST: ${{ steps.build.outputs.digest }}
         run: |
-          cosign verify "ghcr.io/justpolidor/pratique@$DIGEST" \
-            --certificate-identity "https://github.com/justpolidor/pratique/.github/workflows/release.yml@$GITHUB_REF" \
+          cosign verify "ghcr.io/pratiquedev/pratique@$DIGEST" \
+            --certificate-identity "https://github.com/pratiquedev/pratique/.github/workflows/release.yml@$GITHUB_REF" \
             --certificate-oidc-issuer https://token.actions.githubusercontent.com > /dev/null
           for p in linux/amd64 linux/arm64; do
-            docker run --rm --platform "$p" "ghcr.io/justpolidor/pratique:$VERSION" version | grep -qx "pratique $VERSION"
+            docker run --rm --platform "$p" "ghcr.io/pratiquedev/pratique:$VERSION" version | grep -qx "pratique $VERSION"
           done
 
   binaries:
@@ -101,7 +101,7 @@ jobs:
           CGO_ENABLED: "0"
         run: |
           v="${GITHUB_REF_NAME#v}"
-          flags="-s -w -X github.com/justpolidor/pratique/internal/version.Version=$v"
+          flags="-s -w -X github.com/pratiquedev/pratique/internal/version.Version=$v"
           mkdir dist
           for t in linux/amd64 linux/arm64; do
             GOOS=${t%/*} GOARCH=${t#*/} go build -trimpath -ldflags="$flags" -o "dist/pratique-$v-${t%/*}-${t#*/}" ./cmd/pratique
@@ -121,14 +121,14 @@ jobs:
           ## Run it
 
           \`\`\`
-          docker pull ghcr.io/justpolidor/pratique:$v
+          docker pull ghcr.io/pratiquedev/pratique:$v
           \`\`\`
 
           Image digest: \`$DIGEST\` (linux/amd64 and linux/arm64), signed with cosign. Verify it with:
 
           \`\`\`
-          cosign verify ghcr.io/justpolidor/pratique:$v \\
-            --certificate-identity https://github.com/justpolidor/pratique/.github/workflows/release.yml@refs/tags/$GITHUB_REF_NAME \\
+          cosign verify ghcr.io/pratiquedev/pratique:$v \\
+            --certificate-identity https://github.com/pratiquedev/pratique/.github/workflows/release.yml@refs/tags/$GITHUB_REF_NAME \\
             --certificate-oidc-issuer https://token.actions.githubusercontent.com
           \`\`\`
 

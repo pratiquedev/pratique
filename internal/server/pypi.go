@@ -12,7 +12,7 @@ import (
 	"strings"
 	"time"
 
-	"github.com/justpolidor/pratique/internal/policy"
+	"github.com/pratiquedev/pratique/internal/policy"
 )
 
 const pypiJSON = "application/vnd.pypi.simple.v1+json"

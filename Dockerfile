@@ -9,7 +9,7 @@ COPY internal ./internal
 
 FROM source AS build
 ARG VERSION=dev TARGETOS TARGETARCH
-RUN CGO_ENABLED=0 GOOS=$TARGETOS GOARCH=$TARGETARCH go build -trimpath -ldflags="-s -w -X github.com/justpolidor/pratique/internal/version.Version=$VERSION" -o /pratique ./cmd/pratique && mkdir /data
+RUN CGO_ENABLED=0 GOOS=$TARGETOS GOARCH=$TARGETARCH go build -trimpath -ldflags="-s -w -X github.com/pratiquedev/pratique/internal/version.Version=$VERSION" -o /pratique ./cmd/pratique && mkdir /data
 
 # pratique-connect for developer machines, served at /connect/download so it always matches this server.
 # Built once, whatever platform the image is for.
@@ -17,14 +17,14 @@ FROM source AS clients
 ARG VERSION=dev
 RUN for t in linux/amd64 linux/arm64 darwin/amd64 darwin/arm64 windows/amd64 windows/arm64; do \
       os=${t%/*} arch=${t#*/} ext=; [ "$os" = windows ] && ext=.exe; \
-      CGO_ENABLED=0 GOOS=$os GOARCH=$arch go build -trimpath -ldflags="-s -w -X github.com/justpolidor/pratique/internal/version.Version=$VERSION" -o /clients/pratique-connect-$os-$arch$ext ./cmd/pratique-connect || exit 1; \
+      CGO_ENABLED=0 GOOS=$os GOARCH=$arch go build -trimpath -ldflags="-s -w -X github.com/pratiquedev/pratique/internal/version.Version=$VERSION" -o /clients/pratique-connect-$os-$arch$ext ./cmd/pratique-connect || exit 1; \
     done
 
 FROM gcr.io/distroless/static-debian12:nonroot@sha256:afa5c872c891853ca7fcf1f12c3edb23f7eeef36189728842dd51042ff57f7ab
 ARG VERSION=dev
 LABEL org.opencontainers.image.title="Pratique" \
       org.opencontainers.image.description="Self-hosted package firewall for npm, PyPI, Composer and Go" \
-      org.opencontainers.image.source="https://github.com/justpolidor/pratique" \
+      org.opencontainers.image.source="https://github.com/pratiquedev/pratique" \
       org.opencontainers.image.licenses="FSL-1.1-ALv2" \
       org.opencontainers.image.version="$VERSION"
 COPY --from=build /pratique /pratique

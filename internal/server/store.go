@@ -22,9 +22,9 @@ import (
 	"sync"
 	"time"
 
-	"github.com/justpolidor/pratique/internal/policy"
+	"github.com/pratiquedev/pratique/internal/policy"
 
-	"github.com/justpolidor/pratique/internal/archive"
+	"github.com/pratiquedev/pratique/internal/archive"
 	"golang.org/x/sync/semaphore"
 )
 

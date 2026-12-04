@@ -13,7 +13,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/justpolidor/pratique/internal/policy"
+	"github.com/pratiquedev/pratique/internal/policy"
 )
 
 func TestComposerMetadataAndDownload(t *testing.T) {

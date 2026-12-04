@@ -9,7 +9,7 @@ import (
 	"strconv"
 	"strings"
 
-	"github.com/justpolidor/pratique/internal/policy"
+	"github.com/pratiquedev/pratique/internal/policy"
 )
 
 // A project or build name has one owner, so a token can't rewrite what another team reported. That matters

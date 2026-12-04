@@ -10,7 +10,7 @@ import (
 	"path/filepath"
 	"slices"
 
-	"github.com/justpolidor/pratique/internal/lockfile"
+	"github.com/pratiquedev/pratique/internal/lockfile"
 )
 
 // runLockcheck fails CI when a lockfile would fetch from anywhere but Pratique.

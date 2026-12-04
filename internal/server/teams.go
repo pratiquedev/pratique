@@ -12,7 +12,7 @@ import (
 	"strings"
 	"time"
 
-	"github.com/justpolidor/pratique/internal/policy"
+	"github.com/pratiquedev/pratique/internal/policy"
 )
 
 // A team is a set of tokens with its own quarantine and rules, such as strict for production CI and

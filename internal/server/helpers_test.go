@@ -33,16 +33,16 @@ import (
 	"testing"
 	"time"
 
-	"github.com/justpolidor/pratique/internal/policy"
+	"github.com/pratiquedev/pratique/internal/policy"
 
 	"github.com/crewjam/saml"
 	ber "github.com/go-asn1-ber/asn1-ber"
 	"github.com/go-jose/go-jose/v4"
 	"github.com/go-ldap/ldap/v3"
-	"github.com/justpolidor/pratique/internal/blobstore"
 	"github.com/minio/minio-go/v7"
 	"github.com/minio/minio-go/v7/pkg/credentials"
 	"github.com/modelcontextprotocol/go-sdk/mcp"
+	"github.com/pratiquedev/pratique/internal/blobstore"
 )
 
 const vulnFixedIn101 = `{"vulns":[{"id":"GHSA-fix","summary":"Bad thing","database_specific":{"severity":"HIGH"},"affected":[{"package":{"name":"%s","ecosystem":"npm"},"ranges":[{"type":"SEMVER","events":[{"introduced":"0"},{"fixed":"1.0.1"}]}]}]}]}`
