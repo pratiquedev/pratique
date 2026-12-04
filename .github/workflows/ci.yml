@@ -294,6 +294,8 @@ jobs:
           mvn -v && gradle -v
           echo "$PRATIQUE_TOKEN_CI" | pratique-connect login http://127.0.0.1:8484 --token-stdin
           pratique-connect doctor
+          sed 's#<password>.*</password>#<password>***</password>#' ~/.m2/settings.xml
+          curl -sS -o /dev/null -w '%{http_code}\n' -u "token:$PRATIQUE_TOKEN_CI" http://127.0.0.1:8484/maven/org/apache/maven/plugins/maven-clean-plugin/3.5.0/maven-clean-plugin-3.5.0.pom
           ci="$RUNNER_TEMP/jvm" && mkdir -p "$ci/gradle" && cd "$ci"
           # A plugin goal by its prefix, so Maven also reads the group's plugin index and a rewritten version list.
           mvn -B -Dmaven.repo.local="$ci/m2" dependency:get -Dartifact=commons-io:commons-io:2.16.1
