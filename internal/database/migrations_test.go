@@ -8,12 +8,14 @@ import (
 	"testing"
 )
 
-// releasedMigrations is how many migrations a published release has applied. They are history now:
-// changing one would leave existing databases different from new ones. Raise it when you release a
-// version with new migrations, and update releasedHash to what the test prints.
+// Every merge to main is released, so every migration on main is history: changing one would leave
+// existing databases different from new ones. A pull request that adds a migration raises
+// releasedMigrations and sets releasedHash to what the test prints.
 const (
-	releasedMigrations = 26 // v0.1.0
-	releasedHash       = "245a7667e984565d6decb5ad3972ebb466de67ea4c468fb0d35506ee0cc7056c"
+	releasedMigrations = 27
+	releasedHash       = "bb03a23d5203b475444073f0a503b576d55a717c8acf9ae81a6772282893332e"
+	// The only-add rule applies from this migration on; the ones before it predate the rule.
+	onlyAddFrom = 26
 )
 
 func TestReleasedMigrationsNeverChange(t *testing.T) {
@@ -23,6 +25,11 @@ func TestReleasedMigrationsNeverChange(t *testing.T) {
 	sum := sha256.Sum256([]byte(strings.Join(migrations[:releasedMigrations], "\x00")))
 	if got := hex.EncodeToString(sum[:]); got != releasedHash {
 		t.Fatalf("a released migration changed. Add a new migration instead.\nhash of the first %d: %s", releasedMigrations, got)
+	}
+	if n := len(migrations); n > releasedMigrations {
+		all := sha256.Sum256([]byte(strings.Join(migrations, "\x00")))
+		t.Fatalf("merging releases these migrations, so pin them: set releasedMigrations = %d and releasedHash = %q",
+			n, hex.EncodeToString(all[:]))
 	}
 }
 
@@ -37,7 +44,7 @@ var breaksOlderReplicas = []*regexp.Regexp{
 }
 
 func TestNewMigrationsOnlyAdd(t *testing.T) {
-	for i := releasedMigrations; i < len(migrations); i++ {
+	for i := onlyAddFrom; i < len(migrations); i++ {
 		for _, line := range strings.Split(migrations[i], "\n") {
 			if strings.Contains(line, "-- safe: unused since v") {
 				continue
@@ -58,14 +65,14 @@ func TestTheOnlyAddRuleCatchesWhatItShould(t *testing.T) {
 	saved := migrations
 	defer func() { migrations = saved }()
 	for _, m := range []string{"DROP TABLE x;", "ALTER TABLE x RENAME TO y;", "ALTER TABLE x ALTER COLUMN y TYPE TEXT;", "ALTER TABLE x ADD COLUMN y TEXT NOT NULL;"} {
-		migrations = append(saved[:releasedMigrations:releasedMigrations], m)
+		migrations = append(saved[:onlyAddFrom:onlyAddFrom], m)
 		inner := &testing.T{}
 		TestNewMigrationsOnlyAdd(inner)
 		if !inner.Failed() {
 			t.Errorf("%q should be refused", m)
 		}
 	}
-	migrations = append(saved[:releasedMigrations:releasedMigrations], "ALTER TABLE x ADD COLUMN y TEXT NOT NULL DEFAULT '';\nCREATE TABLE z (id INTEGER);\nDROP TABLE old; -- safe: unused since v0.2.0")
+	migrations = append(saved[:onlyAddFrom:onlyAddFrom], "ALTER TABLE x ADD COLUMN y TEXT NOT NULL DEFAULT '';\nCREATE TABLE z (id INTEGER);\nDROP TABLE old; -- safe: unused since v0.2.0")
 	inner := &testing.T{}
 	TestNewMigrationsOnlyAdd(inner)
 	if inner.Failed() {

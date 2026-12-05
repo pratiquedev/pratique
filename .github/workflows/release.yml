@@ -1,28 +1,74 @@
 name: Release
 
-# Push a tag such as v0.1.0. Every CI check runs on it first; then the image goes to GHCR, signed and
-# with an SBOM and build provenance, and a GitHub Release gets the binaries and their checksums.
+# Every merge to main is released once CI passes on it. The version comes from the commit messages since the
+# last release: a breaking change ("feat!:" or "BREAKING CHANGE") or "feat:" raises the minor version (the
+# major one once we are at 1.0), "fix:", "perf:" and "build(deps):" the patch version. Anything else, such as
+# docs or ci, releases nothing. Then the image goes to GHCR, signed and with an SBOM and build provenance,
+# and a GitHub Release gets the binaries and their checksums.
 on:
-  push:
-    tags: ["v[0-9]+.[0-9]+.[0-9]+"]
+  workflow_run:
+    workflows: [CI]
+    types: [completed]
+    branches: [main]
 
 permissions:
   contents: read
 
+# One release at a time, in the order CI finished.
 concurrency:
-  group: release-${{ github.ref }}
+  group: release
   cancel-in-progress: false
 
+env:
+  SHA: ${{ github.event.workflow_run.head_sha }}
+
 jobs:
-  ci:
-    uses: ./.github/workflows/ci.yml
-    permissions:
-      contents: read
-      packages: read # the rolling-upgrade check pulls the previous release
+  version:
+    name: Next version
+    # Only CI runs for pushes to main in this repository; a pull request from a fork can also be on "main".
+    if: >-
+      github.event.workflow_run.conclusion == 'success' &&
+      github.event.workflow_run.event == 'push' &&
+      github.event.workflow_run.head_repository.full_name == github.repository
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    outputs:
+      version: ${{ steps.next.outputs.version }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          fetch-depth: 0
+          ref: ${{ env.SHA }}
+      - name: Work out the version
+        id: next
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          # A newer commit on main releases these changes too.
+          if [ "$(gh api "repos/$GITHUB_REPOSITORY/commits/main" --jq .sha)" != "$SHA" ]; then
+            echo "main has moved past $SHA; its own run releases it"; exit 0
+          fi
+          last=$(git tag -l 'v[0-9]*.[0-9]*.[0-9]*' --merged HEAD --sort=-v:refname | head -1)
+          log=$(git log --no-merges --format='%s%n%b' ${last:+$last..}HEAD)
+          IFS=. read -r major minor patch <<< "${last#v}"
+          major=${major:-0} minor=${minor:-0} patch=${patch:-0}
+          if grep -qE '^[a-z]+(\([^)]*\))?!:|^BREAKING CHANGE' <<< "$log"; then
+            if [ "$major" = 0 ]; then minor=$((minor+1)); else major=$((major+1)); minor=0; fi; patch=0
+          elif grep -qE '^feat(\([^)]*\))?:' <<< "$log"; then
+            minor=$((minor+1)); patch=0
+          elif grep -qE '^(fix|perf|build\(deps\))(\([^)]*\))?:' <<< "$log"; then
+            patch=$((patch+1))
+          else
+            echo "Nothing to release since ${last:-the start}"; exit 0
+          fi
+          echo "version=$major.$minor.$patch" >> "$GITHUB_OUTPUT"
+          echo "Releasing $major.$minor.$patch (last: ${last:-none})" >> "$GITHUB_STEP_SUMMARY"
 
   image:
     name: Image to GHCR, signed
-    needs: ci
+    needs: version
+    if: needs.version.outputs.version != ''
     runs-on: ubuntu-24.04
     timeout-minutes: 30
     permissions:
@@ -35,9 +81,11 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-      - name: Version from the tag
+          ref: ${{ env.SHA }}
+      - name: Version
+        env:
+          v: ${{ needs.version.outputs.version }}
         run: |
-          v="${GITHUB_REF_NAME#v}"
           echo "VERSION=$v" >> "$GITHUB_ENV"
           echo "MINOR=${v%.*}" >> "$GITHUB_ENV"
       - uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4.4.1
@@ -74,7 +122,7 @@ jobs:
           DIGEST: ${{ steps.build.outputs.digest }}
         run: |
           cosign verify "ghcr.io/pratiquedev/pratique@$DIGEST" \
-            --certificate-identity "https://github.com/pratiquedev/pratique/.github/workflows/release.yml@$GITHUB_REF" \
+            --certificate-identity "https://github.com/pratiquedev/pratique/.github/workflows/release.yml@refs/heads/main" \
             --certificate-oidc-issuer https://token.actions.githubusercontent.com > /dev/null
           for p in linux/amd64 linux/arm64; do
             docker run --rm --platform "$p" "ghcr.io/pratiquedev/pratique:$VERSION" version | grep -qx "pratique $VERSION"
@@ -82,15 +130,18 @@ jobs:
 
   binaries:
     name: GitHub Release
-    needs: image
+    needs: [version, image]
     runs-on: ubuntu-24.04
     timeout-minutes: 15
     permissions:
       contents: write
+    env:
+      v: ${{ needs.version.outputs.version }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
+          ref: ${{ env.SHA }}
       - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
         with:
           go-version-file: go.mod
@@ -100,7 +151,6 @@ jobs:
           GOTOOLCHAIN: local
           CGO_ENABLED: "0"
         run: |
-          v="${GITHUB_REF_NAME#v}"
           flags="-s -w -X github.com/pratiquedev/pratique/internal/version.Version=$v"
           mkdir dist
           for t in linux/amd64 linux/arm64; do
@@ -116,7 +166,6 @@ jobs:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           DIGEST: ${{ needs.image.outputs.digest }}
         run: |
-          v="${GITHUB_REF_NAME#v}"
           cat > notes.md <<NOTES
           ## Run it
 
@@ -128,7 +177,7 @@ jobs:
 
           \`\`\`
           cosign verify ghcr.io/pratiquedev/pratique:$v \\
-            --certificate-identity https://github.com/pratiquedev/pratique/.github/workflows/release.yml@refs/tags/$GITHUB_REF_NAME \\
+            --certificate-identity https://github.com/pratiquedev/pratique/.github/workflows/release.yml@refs/heads/main \\
             --certificate-oidc-issuer https://token.actions.githubusercontent.com
           \`\`\`
 
@@ -136,5 +185,6 @@ jobs:
           pratique-connect from their own server: \`curl -fsSL https://YOUR-SERVER/connect/install.sh | sh\`.
           NOTES
           sed -i 's/^          //' notes.md
-          gh release create "$GITHUB_REF_NAME" dist/* --repo "$GITHUB_REPOSITORY" --verify-tag \
+          # Creates the tag on the released commit, so a tag only exists once its release does.
+          gh release create "v$v" dist/* --repo "$GITHUB_REPOSITORY" --target "$SHA" \
             --title "Pratique $v" --notes-file notes.md --generate-notes
