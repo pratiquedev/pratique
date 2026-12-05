@@ -339,9 +339,19 @@ rolling upgrade from the last release.
 
 ## Releases
 
-Push a tag such as `v0.2.0` from `main`. If the release adds database migrations, first raise
-`releasedMigrations` and `releasedHash` in `internal/database/migrations_test.go` to include them. The release
-workflow runs every CI check on it, then:
+Every merge to `main` is released once CI passes on it; nobody pushes tags. The version comes from the commit
+messages since the last release:
+
+| Commits since the last release | Next version, from 0.2.0 |
+|---|---|
+| `feat!:`, or a `BREAKING CHANGE:` line in the body | 0.3.0 (1.0.0 → 2.0.0 once we are at 1.0) |
+| `feat:` | 0.3.0 |
+| `fix:`, `perf:`, `build(deps):` | 0.2.1 |
+| only `docs:`, `ci:`, `test:`, `chore:` and the like | no release |
+
+If several commits land while CI runs, the newest one's run releases them all. A pull request that adds a
+database migration must also raise `releasedMigrations` and `releasedHash` in
+`internal/database/migrations_test.go`; the test prints the values. The release workflow then:
 
 - pushes `ghcr.io/pratiquedev/pratique` as `0.2.0`, `0.2` and `latest`, for linux/amd64 and linux/arm64, with an
   SBOM and build provenance, signed with cosign (keyless, through GitHub Actions)
@@ -352,7 +362,7 @@ Verify an image before you run it:
 
 ```sh
 cosign verify ghcr.io/pratiquedev/pratique:0.2.0 \
-  --certificate-identity https://github.com/pratiquedev/pratique/.github/workflows/release.yml@refs/tags/v0.2.0 \
+  --certificate-identity https://github.com/pratiquedev/pratique/.github/workflows/release.yml@refs/heads/main \
   --certificate-oidc-issuer https://token.actions.githubusercontent.com
 ```
 
