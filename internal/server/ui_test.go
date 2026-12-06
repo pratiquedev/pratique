@@ -621,6 +621,9 @@ func TestTokenAndConnectGuideTheDeveloper(t *testing.T) {
 	if strings.Contains(page, "Connect an AI for triage") || strings.Contains(page, "Publish private packages") {
 		t.Fatal("admin-only setup shouldn't be offered to a developer")
 	}
+	if !strings.Contains(html.UnescapeString(page), "token: ${{ secrets.PRATIQUE_TOKEN }}") {
+		t.Fatal("the GitHub Actions step should show the secret reference literally")
+	}
 	if !strings.Contains(page, `recorded as “anonymous”`) {
 		t.Fatal("a server that accepts anonymous clients should still push tokens")
 	}

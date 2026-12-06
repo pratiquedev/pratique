@@ -16,6 +16,16 @@
   <p class="muted small">On Windows, download <a href="/connect/download/pratique-connect-windows-amd64.exe">pratique-connect for Windows</a> and run <code>pratique-connect login {{.URL}}</code>. Later, <code>pratique-connect doctor</code> checks every tool and <code>pratique-connect logout</code> undoes the changes. To set tools up by hand, use the settings below.</p>
 </section>
 
+<section class="panel">
+  <h2>Set up GitHub Actions</h2>
+  <p class="muted">Create a <a href="/tokens">bot token</a> for the repository and save it as the <code>PRATIQUE_TOKEN</code> secret. Then add this step before anything installs packages:</p>
+<pre><code>- uses: pratiquedev/setup-pratique@v1
+  with:
+    server: {{.URL}}
+    token: ${{"{{"}} secrets.PRATIQUE_TOKEN }}</code></pre>
+  <p class="muted small">Other CI systems: download <code>pratique-connect</code> from <code>{{.URL}}/connect/download/</code> and run <code>pratique-connect login {{.URL}} --token-stdin</code> with the token on standard input.</p>
+</section>
+
 <div class="snippets">
 <section class="panel">
   <h2>npm</h2>
