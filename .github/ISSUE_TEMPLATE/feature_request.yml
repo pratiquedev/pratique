@@ -1,0 +1,42 @@
+name: Feature request
+description: Suggest a capability, an ecosystem, or a change to how Pratique decides.
+title: "feat: "
+labels: ["enhancement"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Check ROADMAP.md first. It lists what is planned and what is deliberately
+        out of scope.
+  - type: textarea
+    id: problem
+    attributes:
+      label: The problem
+      description: What are you trying to do that Pratique makes hard or impossible today?
+    validations:
+      required: true
+  - type: textarea
+    id: proposal
+    attributes:
+      label: What you would like
+      description: The change you have in mind. A new rule, a new ecosystem, a new export, a different default.
+    validations:
+      required: true
+  - type: textarea
+    id: alternatives
+    attributes:
+      label: What you do today instead
+      description: The workaround, another tool, or why the free option is not enough.
+  - type: dropdown
+    id: ecosystem
+    attributes:
+      label: Ecosystem, if any
+      options:
+        - npm / pnpm / Yarn / Bun
+        - PyPI (pip / uv / Poetry)
+        - Composer
+        - Go
+        - Maven / Gradle
+        - NuGet
+        - RubyGems / Cargo / other
+        - Not ecosystem-specific

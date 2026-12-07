@@ -337,6 +337,9 @@ Every pull request runs: lint and `go vet`, the race detector on SQLite, the who
 `govulncheck`, the image with real npm, pip, Go, Composer, Maven, Gradle and dotnet clients, `pratique-connect` on macOS and Windows, and a
 rolling upgrade from the last release.
 
+See [CONTRIBUTING.md](CONTRIBUTING.md) for the DCO sign-off, the commit conventions the release workflow reads, and the pull request
+checklist. Security bugs go through [SECURITY.md](SECURITY.md); the direction of the product is in [ROADMAP.md](ROADMAP.md).
+
 ## Releases
 
 Every merge to `main` is released once CI passes on it; nobody pushes tags. The version comes from the commit

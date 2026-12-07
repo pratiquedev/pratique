@@ -1,0 +1,11 @@
+blank_issues_enabled: false
+contact_links:
+  - name: Security report
+    url: https://github.com/pratiquedev/pratique/security/advisories/new
+    about: Report a vulnerability privately. Do not open a public issue for it.
+  - name: Documentation
+    url: https://docs.pratique.dev
+    about: Quickstart, operations guide and configuration reference.
+  - name: Questions and ideas
+    url: https://github.com/pratiquedev/pratique/discussions
+    about: Ask a question or discuss an idea that is not a bug or a feature request.

@@ -1,0 +1,72 @@
+name: Bug report
+description: Something served, held or refused when it should not have been, or the server failed.
+title: "bug: "
+labels: ["bug"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        For a security bug, see SECURITY.md and report it privately instead.
+        For a missed malicious package or a false positive, this form is right:
+        detection quality is a normal issue, not a vulnerability.
+  - type: input
+    id: version
+    attributes:
+      label: Version
+      description: Output of `pratique version`, or the image tag or commit.
+      placeholder: 0.2.0 / ghcr.io/pratiquedev/pratique:0.2.0
+    validations:
+      required: true
+  - type: dropdown
+    id: install
+    attributes:
+      label: How it runs
+      options:
+        - Docker image
+        - Binary from a release
+        - Built from source
+        - Several replicas (Postgres and S3)
+        - Other
+    validations:
+      required: true
+  - type: dropdown
+    id: ecosystem
+    attributes:
+      label: Ecosystem
+      description: Which client was talking to Pratique.
+      options:
+        - npm / pnpm / Yarn / Bun
+        - PyPI (pip / uv / Poetry)
+        - Composer
+        - Go
+        - Maven / Gradle
+        - NuGet
+        - Not client-specific (UI, API, auth)
+    validations:
+      required: true
+  - type: textarea
+    id: what-happened
+    attributes:
+      label: What happened
+      description: The package, the client command, and what came back (served, held, refused, or a crash).
+    validations:
+      required: true
+  - type: textarea
+    id: expected
+    attributes:
+      label: What you expected
+      description: Why the package should have been served, held or refused.
+    validations:
+      required: true
+  - type: textarea
+    id: config
+    attributes:
+      label: Relevant configuration
+      description: The part of pratique.yaml, the policy or the rules involved. Remove secrets.
+      render: yaml
+  - type: textarea
+    id: logs
+    attributes:
+      label: Logs
+      description: Server logs around the request, and the client output. Remove secrets.
+      render: shell
