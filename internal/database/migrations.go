@@ -194,4 +194,7 @@ CREATE TABLE device_codes (
 `, `
 CREATE TABLE maven_versions (
   name TEXT NOT NULL, version TEXT NOT NULL, published INTEGER NOT NULL, PRIMARY KEY (name, version));
+`, `
+CREATE TABLE config (
+  name TEXT PRIMARY KEY, value TEXT NOT NULL, actor TEXT NOT NULL, updated_at INTEGER NOT NULL);
 `}

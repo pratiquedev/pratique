@@ -64,6 +64,7 @@ type Config struct {
 
 	WebhookURL   string
 	MetricsToken string
+	SecretsKey   string // encrypts secrets saved in the UI; without it, SQLite keeps a key file in DataDir
 
 	AuditKey   ed25519.PrivateKey
 	EventsDays int              // audit events older than this are removed; 0 keeps them forever
@@ -123,6 +124,13 @@ type Server struct {
 
 	oidcMu       sync.Mutex
 	oidcProvider *oidc.Provider
+
+	// Settings saved in the UI change s.cfg while it runs: read those through s.conf().
+	cfgMu       sync.RWMutex
+	base        Config          // the configuration from the environment and the config file
+	locked      map[string]bool // settings set outside Pratique, which the UI shows read-only
+	secretsKey  []byte
+	settingsSig string // what applyStored last saw, so watchSettings knows when another replica changed it
 }
 
 func csvList(v string) []string {
@@ -165,6 +173,7 @@ func configFromEnv() (Config, error) {
 		SCIMRequired:      os.Getenv("PRATIQUE_SCIM_REQUIRED") == "true",
 		AdminGroups:       csvList(os.Getenv("PRATIQUE_ADMIN_GROUPS")),
 		MetricsToken:      os.Getenv("PRATIQUE_METRICS_TOKEN"),
+		SecretsKey:        os.Getenv("PRATIQUE_SECRETS_KEY"),
 		DatabaseURL:       os.Getenv("PRATIQUE_DATABASE_URL"),
 		S3Bucket:          os.Getenv("PRATIQUE_S3_BUCKET"),
 		S3Endpoint:        env("PRATIQUE_S3_ENDPOINT", "s3.amazonaws.com"),
@@ -232,6 +241,9 @@ func configFromEnv() (Config, error) {
 		if !strings.Contains(c.LDAPUserFilter, "{login}") {
 			return c, errors.New("PRATIQUE_LDAP_USER_FILTER must contain {login}")
 		}
+	}
+	if c.SecretsKey != "" && len(c.SecretsKey) < 32 {
+		return c, errors.New("PRATIQUE_SECRETS_KEY must be at least 32 characters; generate one with: openssl rand -hex 32")
 	}
 	if c.SCIMToken != "" && len(c.SCIMToken) < 32 {
 		return c, errors.New("PRATIQUE_SCIM_TOKEN must be at least 32 characters")
@@ -358,6 +370,16 @@ func newServer(cfg Config) (*Server, error) {
 		if err := s.enterFirewallMode(context.Background()); err != nil {
 			return nil, err
 		}
+	}
+	if s.secretsKey, err = loadSecretsKey(cfg); err != nil {
+		return nil, err
+	}
+	s.base, s.locked = cfg, map[string]bool{}
+	for _, d := range settingDefs {
+		s.locked[d.Name] = os.Getenv(d.Env) != ""
+	}
+	if err := s.applyStored(context.Background()); err != nil {
+		slog.Warn("settings saved in the UI weren't applied", "err", err)
 	}
 	return s, nil
 }
@@ -603,6 +625,7 @@ func run(configPath string) error {
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
 	s.recordConfigLoad(ctx)
+	go s.watchSettings(ctx, 30*time.Second)
 	go s.runJob(ctx, "feed", feedEvery, s.syncFeed)
 	go s.runJob(ctx, "custom-feeds", customFeedEvery, s.syncCustomFeeds)
 	go s.runJob(ctx, "recheck", recheckEvery, s.recheck)

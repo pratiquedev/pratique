@@ -100,13 +100,13 @@ func (s *Server) npmAudit(w http.ResponseWriter, r *http.Request) {
 var chatEscaper = strings.NewReplacer("&", "&amp;", "<", "&lt;", ">", "&gt;")
 
 func (s *Server) notify(title, body string) {
-	if s.cfg.WebhookURL == "" {
+	if s.conf().WebhookURL == "" {
 		return
 	}
 	go func() {
 		// Chat apps treat <...> as links and mentions, and these messages can quote package names and requests.
 		payload := map[string]string{"text": chatEscaper.Replace(title + "\n" + body)}
-		if u, err := url.Parse(s.cfg.WebhookURL); err == nil && u.Host != "hooks.slack.com" {
+		if u, err := url.Parse(s.conf().WebhookURL); err == nil && u.Host != "hooks.slack.com" {
 			payload["title"], payload["body"] = title, body
 		}
 		b, err := json.Marshal(payload)
@@ -118,7 +118,7 @@ func (s *Server) notify(title, body string) {
 			if attempt > 0 {
 				time.Sleep(time.Duration(attempt) * 5 * time.Second)
 			}
-			resp, err := s.plain.Post(s.cfg.WebhookURL, "application/json", bytes.NewReader(b))
+			resp, err := s.plain.Post(s.conf().WebhookURL, "application/json", bytes.NewReader(b))
 			if err == nil {
 				resp.Body.Close()
 				if resp.StatusCode < 300 {
@@ -158,7 +158,7 @@ func (s *Server) handleReady(w http.ResponseWriter, r *http.Request) {
 
 // handleMetrics writes Prometheus text format. It stays off until a token is configured.
 func (s *Server) handleMetrics(w http.ResponseWriter, r *http.Request) {
-	if !tokenEqual(requestToken(r), s.cfg.MetricsToken) {
+	if !tokenEqual(requestToken(r), s.conf().MetricsToken) {
 		http.NotFound(w, r)
 		return
 	}
@@ -227,6 +227,10 @@ func runBackup(args []string) error {
 	}
 	if err := os.Rename(tmp, dbPath); err != nil {
 		return err
+	}
+	// The key decrypts the secrets saved in the UI, so a backup without it would lose them.
+	if err := copyFile(filepath.Join(src, secretsKeyFile), filepath.Join(dst, secretsKeyFile)); err != nil && !os.IsNotExist(err) {
+		return fmt.Errorf("copying the secrets key: %w", err)
 	}
 	copied, err := copyNewBlobs(filepath.Join(src, "blobs"), filepath.Join(dst, "blobs"))
 	if err != nil {

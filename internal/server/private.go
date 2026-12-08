@@ -122,7 +122,7 @@ func (s *Server) insertPrivate(ctx context.Context, tx interface {
 	if err != nil && !errors.Is(err, sql.ErrNoRows) {
 		return false, err
 	}
-	owner, err := decideOwner(p, name, current, err == nil, s.cfg.ClaimNeedsTeam)
+	owner, err := decideOwner(p, name, current, err == nil, s.conf().ClaimNeedsTeam)
 	if err != nil {
 		return false, err
 	}

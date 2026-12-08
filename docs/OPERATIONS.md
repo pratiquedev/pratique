@@ -321,9 +321,29 @@ flowchart LR
 - **Database:** Hetzner has no managed Postgres. Use a managed provider, or run Postgres with a replica
   and failover (for example Patroni), or the database stays the single point of failure.
 
+## Settings in the UI
+
+Admins can set single sign-on (OIDC, SAML, LDAP), who may sign in, admins and admin groups, SCIM, reserved
+names, the alert webhook and the metrics token in **Settings**, with no restart. Every replica picks up a
+change within 30 seconds, and each change is in the audit log, without secret values.
+
+- **Where they're kept:** in the `config` table of Pratique's database, so a database backup carries them.
+- **Secrets** (client secret, bind password, SCIM token, webhook URL, metrics token) are encrypted with
+  `PRATIQUE_SECRETS_KEY`. Without it, SQLite servers make `secrets.key` in the data directory on first start,
+  and `pratique backup` and `restore` copy it. Postgres replicas don't share a directory, so set
+  `PRATIQUE_SECRETS_KEY` (`openssl rand -hex 32`) on each of them, and keep it with your other secrets, apart
+  from the database backups. Without the key, secrets saved in the UI can't be read back.
+- **Precedence:** a setting made with an environment variable or the config file wins, and the UI shows it
+  read-only. Remove the variable and restart to manage it in the UI.
+- **Lock-out:** Pratique checks that it can reach the identity provider or directory before it saves, and it
+  won't save a change that leaves no way to sign in. `PRATIQUE_ADMIN_TOKEN` always works.
+- **Only at start:** where Pratique listens, its public URL, mode, TLS, data directory, database, S3,
+  admin token and audit key. They decide how Pratique starts and is reached, so they stay in the environment.
+
 ## Single sign-on
 
-Create an OIDC application at your identity provider, with this redirect URL:
+Set it up in **Settings**, or with environment variables. Create an OIDC application at your identity
+provider, with this redirect URL:
 
 ```
 https://pratique.example.com/auth/callback
@@ -1155,4 +1175,6 @@ PRATIQUE_DATA=/data pratique restore --force /backups/pratique  # over an existi
 
 `restore` checks the backup's database first, refuses while something answers on `PRATIQUE_LISTEN`, and keeps
 a replaced database as `pratique.db.before-restore-TIME`. Back up on a schedule, and test a restore. The database holds your
-audit log and token hashes, and `blobs/` is the only copy of your private packages.
+audit log, token hashes and the settings saved in the UI, `secrets.key` decrypts the secrets among them, and
+`blobs/` is the only copy of your private packages. If you set `PRATIQUE_SECRETS_KEY` instead, keep it safe:
+a restore needs the same key.

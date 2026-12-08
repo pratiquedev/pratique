@@ -40,6 +40,7 @@ func newUI() (*uiT, error) {
 		"teamRow":      func(r teamRuleRow, locked bool) map[string]any { return map[string]any{"Row": r, "Locked": locked} },
 		"ecoLabel":     ecoLabel,
 		"join":         strings.Join,
+		"lower":        strings.ToLower,
 		"bytes":        humanBytes,
 		"title":        titleCase,
 		"eventLabel":   eventLabel,
@@ -356,6 +357,7 @@ func (s *Server) uiRoutes() http.Handler {
 	mux.HandleFunc("POST /settings/quarantine/delete", admin(s.uiDeleteQuarantine))
 	mux.HandleFunc("POST /settings/rules", admin(s.uiSetRule))
 	mux.HandleFunc("POST /settings/metadata-cache", admin(s.uiSetMetadataCache))
+	mux.HandleFunc("POST /settings/config", admin(s.uiSetConfig))
 
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Content-Security-Policy", "default-src 'none'; style-src 'self'; img-src 'self'; form-action 'self'; font-src 'self'; script-src 'self'; base-uri 'none'; frame-ancestors 'none'")
@@ -378,6 +380,8 @@ var notices = map[string]string{
 	"request-approved":   "Request approved, and the exception is now active.",
 	"request-denied":     "Request denied.",
 	"quarantine-saved":   "Quarantine setting saved. It applies to the next request.",
+	"config-saved":       "Saved. It applies now, on every replica within 30 seconds.",
+	"config-unchanged":   "Nothing changed.",
 	"project-saved":      "Project saved.",
 	"owner-set":          "Owner changed. It applies to the next report.",
 	"owner-set-package":  "Owner changed. Only the new owner can publish new versions.",
