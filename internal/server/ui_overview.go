@@ -387,7 +387,7 @@ func (s *Server) registryRows(ctx context.Context, from time.Time) ([]registryRo
 		if privateFiles[r.eco] == 0 && v[0]+v[1]+v[2] == 0 {
 			continue
 		}
-		out = append(out, registryRow{Eco: r.eco, Name: r.name, Path: r.path, Kind: "hosted", Upstream: strings.Join(s.cfg.Reserved, ", "),
+		out = append(out, registryRow{Eco: r.eco, Name: r.name, Path: r.path, Kind: "hosted", Upstream: strings.Join(s.conf().Reserved, ", "),
 			Quarantine: "None", Requests: v[0] + v[1] + v[2], Cleared: v[0], Refused: v[2],
 			Stored: stored[key{r.eco, true}], StoredKnown: true, Bar: splitBar(v[0], v[1], v[2])})
 	}

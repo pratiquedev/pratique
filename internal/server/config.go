@@ -36,6 +36,7 @@ type fileConfig struct {
 		TrustProxy   *bool  `yaml:"trust_proxy,omitempty"`
 		AdminToken   string `yaml:"admin_token,omitempty"`
 		AuditKey     string `yaml:"audit_key,omitempty"`
+		SecretsKey   string `yaml:"secrets_key,omitempty"`
 		MetricsToken string `yaml:"metrics_token,omitempty"`
 		WebhookURL   string `yaml:"webhook_url,omitempty"`
 	} `yaml:"server,omitempty"`
@@ -468,6 +469,7 @@ func applyConfigToEnv(f *fileConfig) error {
 		"PRATIQUE_TRUST_PROXY":        boolText(f.Server.TrustProxy),
 		"PRATIQUE_ADMIN_TOKEN":        f.Server.AdminToken,
 		"PRATIQUE_AUDIT_KEY":          f.Server.AuditKey,
+		"PRATIQUE_SECRETS_KEY":        f.Server.SecretsKey,
 		"PRATIQUE_METRICS_TOKEN":      f.Server.MetricsToken,
 		"PRATIQUE_WEBHOOK_URL":        f.Server.WebhookURL,
 		"PRATIQUE_OIDC_ISSUER":        f.SSO.Issuer,

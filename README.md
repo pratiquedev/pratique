@@ -246,8 +246,10 @@ add, which CI checks against the last release on every pull request. See
 
 ## Configuration
 
-Every setting can live in [`pratique.yaml`](pratique.example.yaml) (`./pratique --config pratique.yaml`); anything
-set there is read-only in the UI. Environment variables override the file.
+Admins can change sign-in (OIDC, SAML, LDAP, SCIM), who may sign in, reserved names, alerts and metrics in
+**Settings**, with no restart; they're kept in the database. Every setting can also live in
+[`pratique.yaml`](pratique.example.yaml) (`./pratique --config pratique.yaml`); anything set there is read-only
+in the UI. Environment variables override the file.
 
 <details>
 <summary><b>All environment variables</b></summary>
@@ -262,6 +264,7 @@ set there is read-only in the UI. Environment variables override the file.
 | `PRATIQUE_QUARANTINE` | `168h` | Default quarantine. The UI can override it per registry and package |
 | `PRATIQUE_RESERVED` | None | Internal name patterns, such as `@acme/*,acme-*` |
 | `PRATIQUE_ADMIN_TOKEN` | Generated each run without SSO | Break-glass sign-in and scripts, 16+ characters |
+| `PRATIQUE_SECRETS_KEY` | `secrets.key` in the data directory (SQLite) | Encrypts secrets saved in the UI, 32+ characters. Required to save them on Postgres |
 | `PRATIQUE_CLIENT_TOKENS` | None | CI identities as `name:token` pairs, separated by commas |
 | `PRATIQUE_OIDC_ISSUER` | None | Turns on single sign-on |
 | `PRATIQUE_OIDC_CLIENT_ID` | None | OIDC client ID |

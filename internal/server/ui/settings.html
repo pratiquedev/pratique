@@ -56,9 +56,37 @@
   </div>
 </section>
 
+{{if $admin}}
+<h2 class="section" id="sign-in">Sign-in, access and alerts</h2>
+<p class="muted panel-intro">Saved here, these are kept in Pratique's database, so backups carry them, and they apply at once without a restart. Secrets are encrypted{{if not .SecretsKey}}, which needs <code>PRATIQUE_SECRETS_KEY</code> on a server that uses Postgres{{end}}. A setting made with an environment variable or the config file is shown read-only. The admin token keeps working, so a mistake here can't lock you out.</p>
+{{range .Panels}}
+<section id="{{.Name}}" class="panel section">
+  <div class="panel-head"><h2>{{.Title}}</h2></div>
+  <p class="muted panel-intro">{{.Intro}}</p>
+  {{if .Extra}}<ul class="muted small stack settings-extra">{{range .Extra}}<li><code>{{.}}</code></li>{{end}}</ul>{{end}}
+  <form action="/settings/config" method="post" class="stack settings-form">
+    <input type="hidden" name="section" value="{{.Name}}">
+    {{range .Fields}}
+    {{if eq .Kind "bool"}}<label class="check"><input type="checkbox" name="{{.Name}}" {{if .Checked}}checked{{end}} {{if .Locked}}disabled{{end}}> {{.Label}}</label>
+    {{else}}<div class="field">
+      <label for="cfg-{{.Name}}">{{.Label}}</label>
+      {{if eq .Kind "secret"}}<input id="cfg-{{.Name}}" name="{{.Name}}" type="password" autocomplete="new-password" spellcheck="false" placeholder="{{if .Set}}Saved. Type a new one to replace it{{else}}Not set{{end}}" {{if .Locked}}disabled{{end}}>
+      {{else if or (eq .Kind "list") (eq .Kind "pem")}}<textarea id="cfg-{{.Name}}" name="{{.Name}}" rows="{{if eq .Kind "pem"}}6{{else}}3{{end}}" spellcheck="false" {{if .Locked}}disabled{{end}}>{{.Value}}</textarea>
+      {{else}}<input id="cfg-{{.Name}}" name="{{.Name}}" value="{{.Value}}" spellcheck="false" autocomplete="off" {{if .Locked}}disabled{{end}}>{{end}}
+    {{end}}
+      {{if or .Help .Source .Changed}}<div class="muted small">{{if .Source}}<span class="tag">Server</span> {{.Source}}{{else}}{{.Help}}{{if and .Help .Changed}} · {{end}}{{.Changed}}{{end}}</div>{{end}}
+      {{if and (eq .Kind "secret") .Set (not .Locked)}}<label class="check"><input type="checkbox" name="clear_{{.Name}}"> Remove the saved {{.Label | lower}}</label>{{end}}
+    {{if ne .Kind "bool"}}</div>{{end}}
+    {{end}}
+    <div><button type="submit" class="button">Save<span class="sr"> {{.Title}}</span></button></div>
+  </form>
+</section>
+{{end}}
+{{end}}
+
 <section id="server" class="panel section">
   <div class="panel-head"><h2>Server configuration</h2></div>
-  <p class="muted panel-intro">These come from environment variables, and changing them needs a restart.</p>
+  <p class="muted panel-intro">These come from environment variables or the config file, and changing them needs a restart: they decide where Pratique listens, stores data and is reached.</p>
   <dl class="facts">
     <div><dt>Public URL</dt><dd class="code">{{.PublicURL}}</dd></div>
     <div><dt>Single sign-on</dt><dd>{{if .SSO}}{{.Issuer}}{{else}}Not configured{{end}}</dd></div>

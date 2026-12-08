@@ -1127,3 +1127,8 @@ a.tag:hover { border-color: var(--border-strong); text-decoration: underline; }
 
 /* A package's own page has no tree beside it: the sidebar search and the versions table cover it. */
 .pkg-layout.pkg-layout-single { grid-template-columns: minmax(0, 1fr); }
+
+/* Settings saved in the UI */
+.settings-form { max-width: 44rem; }
+.settings-extra { list-style: none; padding: 0; margin: 0 0 14px; gap: 4px; }
+.settings-extra code { overflow-wrap: anywhere; }

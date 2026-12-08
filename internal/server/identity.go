@@ -52,14 +52,14 @@ func (s *Server) provisionedOK(ctx context.Context, email string) (bool, error) 
 	var active bool
 	err := s.db.QueryRowContext(ctx, `SELECT active FROM people WHERE email=?`, email).Scan(&active)
 	if errors.Is(err, sql.ErrNoRows) {
-		return !s.cfg.SCIMRequired, nil
+		return !s.conf().SCIMRequired, nil
 	}
 	return active, err
 }
 
 func (s *Server) inAdminGroup(groups []string) bool {
 	for _, g := range groups {
-		if slices.ContainsFunc(s.cfg.AdminGroups, func(want string) bool { return strings.EqualFold(want, g) }) {
+		if slices.ContainsFunc(s.conf().AdminGroups, func(want string) bool { return strings.EqualFold(want, g) }) {
 			return true
 		}
 	}
@@ -125,7 +125,7 @@ func (s *Server) serviceProvider(ctx context.Context) (*saml.ServiceProvider, er
 	if err != nil {
 		return nil, err
 	}
-	entity := s.cfg.SAMLEntityID
+	entity := s.conf().SAMLEntityID
 	if entity == "" {
 		entity = s.cfg.PublicURL + "/auth/saml/metadata"
 	}
@@ -142,7 +142,10 @@ func (s *Server) serviceProvider(ctx context.Context) (*saml.ServiceProvider, er
 }
 
 func (s *Server) readSAMLMetadata(ctx context.Context) ([]byte, error) {
-	source := s.cfg.SAMLMetadata
+	return s.fetchSAMLMetadata(ctx, s.conf().SAMLMetadata)
+}
+
+func (s *Server) fetchSAMLMetadata(ctx context.Context, source string) ([]byte, error) {
 	if !strings.HasPrefix(source, "https://") && !strings.HasPrefix(source, "http://") {
 		return os.ReadFile(source)
 	}
@@ -328,16 +331,21 @@ type ldapIdentity struct {
 var errLDAPRejected = errors.New("that username or password isn't right")
 
 // ldapConnect opens a connection that can't leak a password: TLS unless it's only on this machine.
-func (s *Server) ldapConnect() (*ldap.Conn, error) {
-	u, err := url.Parse(s.cfg.LDAPURL)
+func (s *Server) ldapConnect() (*ldap.Conn, error) { return s.ldapConnectWith(s.conf()) }
+
+func (s *Server) ldapConnectWith(c Config) (*ldap.Conn, error) {
+	u, err := url.Parse(c.LDAPURL)
 	if err != nil {
 		return nil, err
 	}
 	config := &tls.Config{ServerName: u.Hostname(), MinVersion: tls.VersionTLS12}
-	if s.cfg.LDAPCAFile != "" {
-		pem, err := os.ReadFile(s.cfg.LDAPCAFile)
-		if err != nil {
-			return nil, err
+	if ca := c.LDAPCAFile; ca != "" {
+		// From the UI it's the certificate itself; from the environment, a file holding it.
+		pem := []byte(ca)
+		if !strings.HasPrefix(strings.TrimSpace(ca), "-----BEGIN") {
+			if pem, err = os.ReadFile(ca); err != nil {
+				return nil, err
+			}
 		}
 		pool := x509.NewCertPool()
 		if !pool.AppendCertsFromPEM(pem) {
@@ -345,7 +353,7 @@ func (s *Server) ldapConnect() (*ldap.Conn, error) {
 		}
 		config.RootCAs = pool
 	}
-	conn, err := ldap.DialURL(s.cfg.LDAPURL, ldap.DialWithTLSConfig(config), ldap.DialWithDialer(&net.Dialer{Timeout: ldapTimeout}))
+	conn, err := ldap.DialURL(c.LDAPURL, ldap.DialWithTLSConfig(config), ldap.DialWithDialer(&net.Dialer{Timeout: ldapTimeout}))
 	if err != nil {
 		return nil, err
 	}
@@ -377,14 +385,14 @@ func (s *Server) ldapAuthenticate(login, password string) (ldapIdentity, error) 
 		return ldapIdentity{}, err
 	}
 	defer conn.Close()
-	if s.cfg.LDAPBindDN != "" {
-		if err := conn.Bind(s.cfg.LDAPBindDN, s.cfg.LDAPBindPassword); err != nil {
+	if s.conf().LDAPBindDN != "" {
+		if err := conn.Bind(s.conf().LDAPBindDN, s.conf().LDAPBindPassword); err != nil {
 			return ldapIdentity{}, fmt.Errorf("the service account can't sign in: %w", err)
 		}
 	}
-	filter := strings.ReplaceAll(s.cfg.LDAPUserFilter, "{login}", ldap.EscapeFilter(login))
-	result, err := conn.Search(ldap.NewSearchRequest(s.cfg.LDAPUserBase, ldap.ScopeWholeSubtree, ldap.NeverDerefAliases, 2, int(ldapTimeout/time.Second), false,
-		filter, []string{s.cfg.LDAPEmailAttr, "memberOf"}, nil))
+	filter := strings.ReplaceAll(s.conf().LDAPUserFilter, "{login}", ldap.EscapeFilter(login))
+	result, err := conn.Search(ldap.NewSearchRequest(s.conf().LDAPUserBase, ldap.ScopeWholeSubtree, ldap.NeverDerefAliases, 2, int(ldapTimeout/time.Second), false,
+		filter, []string{s.conf().LDAPEmailAttr, "memberOf"}, nil))
 	if err != nil {
 		return ldapIdentity{}, fmt.Errorf("searching: %w", err)
 	}
@@ -398,7 +406,7 @@ func (s *Server) ldapAuthenticate(login, password string) (ldapIdentity, error) 
 		}
 		return ldapIdentity{}, err
 	}
-	id := ldapIdentity{Email: strings.ToLower(strings.TrimSpace(entry.GetAttributeValue(s.cfg.LDAPEmailAttr)))}
+	id := ldapIdentity{Email: strings.ToLower(strings.TrimSpace(entry.GetAttributeValue(s.conf().LDAPEmailAttr)))}
 	for _, dn := range entry.GetAttributeValues("memberOf") {
 		id.Groups = append(id.Groups, dn)
 		if parsed, err := ldap.ParseDN(dn); err == nil && len(parsed.RDNs) > 0 && len(parsed.RDNs[0].Attributes) > 0 {

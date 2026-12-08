@@ -250,7 +250,7 @@ func (s *Server) userFor(ctx context.Context, email string, sessionAdmin bool) (
 	if ok, err := s.provisionedOK(ctx, email); err != nil || !ok {
 		return principal{}, false
 	}
-	admin := sessionAdmin || slices.Contains(s.cfg.Admins, email) || s.scimAdmin(ctx, email)
+	admin := sessionAdmin || slices.Contains(s.conf().Admins, email) || s.scimAdmin(ctx, email)
 	return principal{Actor: email, Email: email, Admin: admin, Publish: admin}, true
 }
 
@@ -261,10 +261,10 @@ func (s *Server) emailAllowed(email string) bool {
 	}
 	// A company's own SAML or LDAP only knows its own people, so an empty list means all of them. OIDC
 	// can be a public provider, which is why it refuses to start without one.
-	if len(s.cfg.Allowed) == 0 && (s.cfg.SAMLMetadata != "" || s.cfg.LDAPURL != "") {
+	if len(s.conf().Allowed) == 0 && (s.conf().SAMLMetadata != "" || s.conf().LDAPURL != "") {
 		return true
 	}
-	return slices.Contains(s.cfg.Allowed, email) || slices.Contains(s.cfg.Allowed, "@"+domain)
+	return slices.Contains(s.conf().Allowed, email) || slices.Contains(s.conf().Allowed, "@"+domain)
 }
 
 func (s *Server) currentUser(r *http.Request) (principal, bool) {
@@ -405,7 +405,7 @@ func (s *Server) renderLogin(w http.ResponseWriter, r *http.Request, code int, n
 		msg = "Pratique can't reach your directory right now. Try again, or contact your admin if it keeps failing."
 	}
 	s.renderBare(w, code, "login", "Sign in", map[string]any{
-		"Next": next, "Error": msg, "SSO": s.cfg.OIDCIssuer != "", "SAML": s.cfg.SAMLMetadata != "", "LDAP": s.cfg.LDAPURL != "", "Token": s.cfg.AdminToken != "",
+		"Next": next, "Error": msg, "SSO": s.conf().OIDCIssuer != "", "SAML": s.conf().SAMLMetadata != "", "LDAP": s.conf().LDAPURL != "", "Token": s.cfg.AdminToken != "",
 	})
 }
 
@@ -454,7 +454,7 @@ func (s *Server) provider() (*oidc.Provider, error) {
 	if s.oidcProvider != nil {
 		return s.oidcProvider, nil
 	}
-	p, err := oidc.NewProvider(s.oidcContext(context.Background()), s.cfg.OIDCIssuer)
+	p, err := oidc.NewProvider(s.oidcContext(context.Background()), s.conf().OIDCIssuer)
 	if err != nil {
 		return nil, err
 	}
@@ -464,7 +464,7 @@ func (s *Server) provider() (*oidc.Provider, error) {
 
 func (s *Server) oauthConfig(p *oidc.Provider) *oauth2.Config {
 	return &oauth2.Config{
-		ClientID: s.cfg.OIDCClientID, ClientSecret: s.cfg.OIDCClientSecret,
+		ClientID: s.conf().OIDCClientID, ClientSecret: s.conf().OIDCClientSecret,
 		Endpoint: p.Endpoint(), RedirectURL: s.cfg.PublicURL + "/auth/callback",
 		Scopes: []string{oidc.ScopeOpenID, "email", "profile"},
 	}
@@ -478,7 +478,7 @@ func (s *Server) ssoFailed(w http.ResponseWriter, r *http.Request, code string, 
 }
 
 func (s *Server) uiSSOStart(w http.ResponseWriter, r *http.Request) {
-	if s.cfg.OIDCIssuer == "" {
+	if s.conf().OIDCIssuer == "" {
 		http.NotFound(w, r)
 		return
 	}
@@ -503,7 +503,7 @@ func (s *Server) uiSSOStart(w http.ResponseWriter, r *http.Request) {
 }
 
 func (s *Server) uiSSOCallback(w http.ResponseWriter, r *http.Request) {
-	if s.cfg.OIDCIssuer == "" {
+	if s.conf().OIDCIssuer == "" {
 		http.NotFound(w, r)
 		return
 	}
@@ -568,7 +568,7 @@ func (s *Server) exchangeCode(ctx context.Context, code string, saved url.Values
 	if !ok {
 		return "", nil, errors.New("the token response has no id_token")
 	}
-	idt, err := p.Verifier(&oidc.Config{ClientID: s.cfg.OIDCClientID, Now: s.now}).Verify(octx, raw)
+	idt, err := p.Verifier(&oidc.Config{ClientID: s.conf().OIDCClientID, Now: s.now}).Verify(octx, raw)
 	if err != nil {
 		return "", nil, fmt.Errorf("verifying id_token: %w", err)
 	}
@@ -583,7 +583,7 @@ func (s *Server) exchangeCode(ctx context.Context, code string, saved url.Values
 	if err := idt.Claims(&claims); err != nil {
 		return "", nil, fmt.Errorf("reading claims: %w", err)
 	}
-	if claims.Email == "" || (!s.cfg.OIDCTrustEmail && (claims.Verified == nil || !*claims.Verified)) {
+	if claims.Email == "" || (!s.conf().OIDCTrustEmail && (claims.Verified == nil || !*claims.Verified)) {
 		return "", nil, errEmailUnverified
 	}
 	return strings.ToLower(claims.Email), claims.Groups, nil

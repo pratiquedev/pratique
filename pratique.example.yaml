@@ -26,6 +26,7 @@ server:
   trust_proxy: true                     # only when a proxy is really in front
   admin_token: ${PRATIQUE_ADMIN_TOKEN}  # break-glass sign-in; leave out to allow SSO only
   audit_key: ${PRATIQUE_AUDIT_KEY}      # from: pratique audit-keygen
+  # secrets_key: ${PRATIQUE_SECRETS_KEY} # encrypts secrets saved in the UI: openssl rand -hex 32
   metrics_token: ${PRATIQUE_METRICS_TOKEN}
   webhook_url: ${PRATIQUE_WEBHOOK_URL}
 

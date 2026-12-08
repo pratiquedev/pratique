@@ -370,7 +370,7 @@ func (s *Server) saveInventory(ctx context.Context, p principal, project, source
 	}
 	defer tx.Rollback()
 	now := s.now().Unix()
-	owner, err := claimName(ctx, tx, p, project, s.cfg.ClaimNeedsTeam)
+	owner, err := claimName(ctx, tx, p, project, s.conf().ClaimNeedsTeam)
 	var refused ownerError
 	if errors.As(err, &refused) {
 		tx.Rollback()

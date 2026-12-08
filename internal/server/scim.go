@@ -43,7 +43,7 @@ func scimFail(w http.ResponseWriter, code int, kind, detail string) {
 }
 
 func (s *Server) handleSCIM(w http.ResponseWriter, r *http.Request) {
-	if s.cfg.SCIMToken == "" {
+	if s.conf().SCIMToken == "" {
 		http.NotFound(w, r)
 		return
 	}
@@ -53,7 +53,7 @@ func (s *Server) handleSCIM(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	token, ok := strings.CutPrefix(r.Header.Get("Authorization"), "Bearer ")
-	if !ok || !tokenEqual(token, s.cfg.SCIMToken) {
+	if !ok || !tokenEqual(token, s.conf().SCIMToken) {
 		s.limiter.fail(ip, s.now())
 		scimFail(w, http.StatusUnauthorized, "", "a valid SCIM token is required")
 		return
@@ -758,7 +758,7 @@ func (s *Server) scimPatchGroup(w http.ResponseWriter, r *http.Request, id, name
 // scimAdmin says whether a group SCIM knows about makes this person an admin. It's read on every
 // request, so taking someone out of the group takes effect at once.
 func (s *Server) scimAdmin(ctx context.Context, email string) bool {
-	if len(s.cfg.AdminGroups) == 0 {
+	if len(s.conf().AdminGroups) == 0 {
 		return false
 	}
 	groups, err := s.personSCIMGroups(ctx, email)
@@ -828,20 +828,20 @@ func (s *Server) uiPeople(w http.ResponseWriter, r *http.Request) {
 		list[i].Groups = strings.Join(names, ", ")
 	}
 	var methods []string
-	if s.cfg.OIDCIssuer != "" {
+	if s.conf().OIDCIssuer != "" {
 		methods = append(methods, "OIDC")
 	}
-	if s.cfg.SAMLMetadata != "" {
+	if s.conf().SAMLMetadata != "" {
 		methods = append(methods, "SAML")
 	}
-	if s.cfg.LDAPURL != "" {
+	if s.conf().LDAPURL != "" {
 		methods = append(methods, "LDAP")
 	}
 	if s.cfg.AdminToken != "" {
 		methods = append(methods, "admin token")
 	}
 	s.render(w, r, http.StatusOK, "people", "People", map[string]any{
-		"List": list, "Pager": page, "Total": total, "Q": q, "Methods": methods, "SCIM": s.cfg.SCIMToken != "", "SCIMRequired": s.cfg.SCIMRequired,
-		"AdminGroups": s.cfg.AdminGroups, "ACS": s.cfg.PublicURL + "/auth/saml/acs", "SAMLMeta": s.cfg.PublicURL + "/auth/saml/metadata", "SCIMURL": s.cfg.PublicURL + "/scim/v2", "SAML": s.cfg.SAMLMetadata != "",
+		"List": list, "Pager": page, "Total": total, "Q": q, "Methods": methods, "SCIM": s.conf().SCIMToken != "", "SCIMRequired": s.conf().SCIMRequired,
+		"AdminGroups": s.conf().AdminGroups, "ACS": s.cfg.PublicURL + "/auth/saml/acs", "SAMLMeta": s.cfg.PublicURL + "/auth/saml/metadata", "SCIMURL": s.cfg.PublicURL + "/scim/v2", "SAML": s.conf().SAMLMetadata != "",
 	})
 }

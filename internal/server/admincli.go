@@ -55,6 +55,18 @@ func runRestore(args []string) error {
 	if err := copyFile(backup, target); err != nil {
 		return fmt.Errorf("copying database: %w", err)
 	}
+	// The secrets saved in the UI were encrypted with the backup's key, so it replaces the one here.
+	if key := filepath.Join(src, secretsKeyFile); fileExists(key) {
+		here := filepath.Join(dst, secretsKeyFile)
+		if fileExists(here) {
+			if err := os.Rename(here, here+".before-restore-"+time.Now().UTC().Format("20060102T150405Z")); err != nil {
+				return err
+			}
+		}
+		if err := copyFile(key, here); err != nil {
+			return fmt.Errorf("copying the secrets key: %w", err)
+		}
+	}
 	n, err := copyNewBlobs(filepath.Join(src, "blobs"), filepath.Join(dst, "blobs"))
 	if err != nil {
 		return fmt.Errorf("copying blobs: %w", err)
@@ -254,4 +266,9 @@ func dateOr(unix int64, none string) string {
 		return none
 	}
 	return time.Unix(unix, 0).UTC().Format("2006-01-02")
+}
+
+func fileExists(p string) bool {
+	_, err := os.Stat(p)
+	return err == nil
 }

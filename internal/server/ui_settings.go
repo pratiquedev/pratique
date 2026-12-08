@@ -153,13 +153,19 @@ func (s *Server) uiSettings(w http.ResponseWriter, r *http.Request) {
 	if cache%time.Hour == 0 {
 		cacheValue, cacheUnit = int(cache/time.Hour), "hours"
 	}
+	panels, err := s.settingPanels(ctx)
+	if err != nil {
+		s.serverError(w, r, err)
+		return
+	}
 	s.render(w, r, http.StatusOK, "settings", "Settings", map[string]any{
+		"Panels": panels, "SecretsKey": s.secretsKey != nil,
 		"CacheValue": cacheValue, "CacheUnit": cacheUnit, "CacheManaged": s.cfg.Managed != nil && s.cfg.Managed.MetadataCache > 0,
 		"RuleGroups": ruleGroups, "QuarantineRules": quarantineRules, "FeedAt": feedTime, "ConfigFile": configFile,
 		"Registries": regs, "Default": s.cfg.Quarantine,
-		"Reserved": s.cfg.Reserved, "SSO": s.cfg.OIDCIssuer != "", "Issuer": s.cfg.OIDCIssuer,
+		"Reserved": s.conf().Reserved, "SSO": s.conf().OIDCIssuer != "", "Issuer": s.conf().OIDCIssuer,
 		"AuditSigned": s.cfg.AuditKey != nil, "Database": databaseLabel(s.db), "Storage": storageLabel(s.store),
-		"Webhook": s.cfg.WebhookURL != "", "Metrics": s.cfg.MetricsToken != "", "Anonymous": s.cfg.AllowAnonymous,
+		"Webhook": s.conf().WebhookURL != "", "Metrics": s.conf().MetricsToken != "", "Anonymous": s.cfg.AllowAnonymous,
 		"AdminToken": s.cfg.AdminToken != "", "PublicURL": s.cfg.PublicURL,
 	})
 }
@@ -311,6 +317,6 @@ func (s *Server) uiConnect(w http.ResponseWriter, r *http.Request) {
 	}
 	s.render(w, r, http.StatusOK, "connect", "Connect", map[string]any{
 		"URL": s.cfg.PublicURL, "Host": u.Host, "TokensRequired": !s.cfg.AllowAnonymous,
-		"Insecure": u.Scheme == "http", "HostName": u.Hostname(), "Reserved": s.cfg.Reserved,
+		"Insecure": u.Scheme == "http", "HostName": u.Hostname(), "Reserved": s.conf().Reserved,
 	})
 }

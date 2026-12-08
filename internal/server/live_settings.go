@@ -1,0 +1,635 @@
+package server
+
+import (
+	"context"
+	"crypto/aes"
+	"crypto/cipher"
+	"crypto/rand"
+	"crypto/sha256"
+	"crypto/x509"
+	"encoding/base64"
+	"encoding/hex"
+	"errors"
+	"fmt"
+	"log/slog"
+	"net/http"
+	"net/url"
+	"os"
+	"path"
+	"path/filepath"
+	"slices"
+	"strconv"
+	"strings"
+	"time"
+
+	"github.com/coreos/go-oidc/v3/oidc"
+	"github.com/crewjam/saml/samlsp"
+)
+
+// Sign-in, access and integration settings can be set in three places. An environment variable or the
+// config file wins, and the UI shows it read-only. Otherwise the UI stores it in the config table, which
+// is in the database and so in every backup. Secrets in that table are encrypted with the secrets key.
+
+type settingKind int
+
+const (
+	kindText settingKind = iota
+	kindSecret
+	kindBool
+	kindList
+	kindPEM
+)
+
+type settingDef struct {
+	Name, Env, Section, Label, Help string
+	Kind                            settingKind
+	lower                           bool // list items are compared in lower case
+	str                             func(*Config) *string
+	flag                            func(*Config) *bool
+	list                            func(*Config) *[]string
+}
+
+type settingSection struct{ Name, Title, Intro string }
+
+var settingSections = []settingSection{
+	{"oidc", "Single sign-on (OIDC)", "Sign in with Microsoft Entra ID, Google, Okta, Keycloak or any OpenID Connect provider. Register Pratique there with the callback address below."},
+	{"saml", "Single sign-on (SAML)", "For identity providers that speak SAML. Give the provider the service provider metadata below."},
+	{"ldap", "LDAP directory", "Sign in with a directory username and password. Pratique only connects over TLS, unless the directory is on this machine."},
+	{"people", "Who may sign in", "Needed with any single sign-on, so that an account at a public provider isn't enough."},
+	{"scim", "Provisioning (SCIM)", "Lets your identity provider create and remove people, and end access when someone leaves."},
+	{"access", "Names and claims", "Internal names are never asked for upstream, so nobody can publish a lookalike there."},
+	{"integrations", "Alerts and metrics", "Where Pratique sends alerts, and the token Prometheus uses to scrape /metrics."},
+}
+
+var settingDefs = []settingDef{
+	{Name: "oidc_issuer", Env: "PRATIQUE_OIDC_ISSUER", Section: "oidc", Label: "Issuer URL", Help: "Such as https://login.microsoftonline.com/TENANT/v2.0", str: func(c *Config) *string { return &c.OIDCIssuer }},
+	{Name: "oidc_client_id", Env: "PRATIQUE_OIDC_CLIENT_ID", Section: "oidc", Label: "Client ID", str: func(c *Config) *string { return &c.OIDCClientID }},
+	{Name: "oidc_client_secret", Env: "PRATIQUE_OIDC_CLIENT_SECRET", Section: "oidc", Label: "Client secret", Kind: kindSecret, str: func(c *Config) *string { return &c.OIDCClientSecret }},
+	{Name: "oidc_trust_email", Env: "PRATIQUE_OIDC_TRUST_EMAIL", Section: "oidc", Label: "Trust the email without email_verified", Help: "Only for providers such as Entra ID that leave it out", Kind: kindBool, flag: func(c *Config) *bool { return &c.OIDCTrustEmail }},
+
+	{Name: "saml_metadata", Env: "PRATIQUE_SAML_METADATA", Section: "saml", Label: "Identity provider metadata URL", Help: "An https address", str: func(c *Config) *string { return &c.SAMLMetadata }},
+	{Name: "saml_entity_id", Env: "PRATIQUE_SAML_ENTITY_ID", Section: "saml", Label: "Entity ID", Help: "Leave empty to use the metadata address above", str: func(c *Config) *string { return &c.SAMLEntityID }},
+
+	{Name: "ldap_url", Env: "PRATIQUE_LDAP_URL", Section: "ldap", Label: "Directory URL", Help: "Such as ldaps://ldap.example.com", str: func(c *Config) *string { return &c.LDAPURL }},
+	{Name: "ldap_bind_dn", Env: "PRATIQUE_LDAP_BIND_DN", Section: "ldap", Label: "Bind DN", Help: "The account Pratique searches with. Empty binds anonymously", str: func(c *Config) *string { return &c.LDAPBindDN }},
+	{Name: "ldap_bind_password", Env: "PRATIQUE_LDAP_BIND_PASSWORD", Section: "ldap", Label: "Bind password", Kind: kindSecret, str: func(c *Config) *string { return &c.LDAPBindPassword }},
+	{Name: "ldap_user_base", Env: "PRATIQUE_LDAP_USER_BASE", Section: "ldap", Label: "User base", Help: "Such as ou=people,dc=example,dc=com", str: func(c *Config) *string { return &c.LDAPUserBase }},
+	{Name: "ldap_user_filter", Env: "PRATIQUE_LDAP_USER_FILTER", Section: "ldap", Label: "User filter", Help: "{login} is what the person types", str: func(c *Config) *string { return &c.LDAPUserFilter }},
+	{Name: "ldap_email_attr", Env: "PRATIQUE_LDAP_EMAIL_ATTR", Section: "ldap", Label: "Email attribute", str: func(c *Config) *string { return &c.LDAPEmailAttr }},
+	{Name: "ldap_ca", Env: "PRATIQUE_LDAP_CA", Section: "ldap", Label: "CA certificate", Help: "PEM, if the directory's certificate isn't publicly trusted", Kind: kindPEM, str: func(c *Config) *string { return &c.LDAPCAFile }},
+
+	{Name: "allowed", Env: "PRATIQUE_OIDC_ALLOWED", Section: "people", Label: "Allowed emails and domains", Help: "One per line: someone@example.com or @example.com", Kind: kindList, lower: true, list: func(c *Config) *[]string { return &c.Allowed }},
+	{Name: "admins", Env: "PRATIQUE_ADMINS", Section: "people", Label: "Admins", Help: "Emails, one per line", Kind: kindList, lower: true, list: func(c *Config) *[]string { return &c.Admins }},
+	{Name: "admin_groups", Env: "PRATIQUE_ADMIN_GROUPS", Section: "people", Label: "Admin groups", Help: "Groups from SAML, LDAP or SCIM whose members are admins", Kind: kindList, list: func(c *Config) *[]string { return &c.AdminGroups }},
+
+	{Name: "scim_token", Env: "PRATIQUE_SCIM_TOKEN", Section: "scim", Label: "SCIM token", Help: "At least 32 characters. Generate one with: openssl rand -hex 24", Kind: kindSecret, str: func(c *Config) *string { return &c.SCIMToken }},
+	{Name: "scim_required", Env: "PRATIQUE_SCIM_REQUIRED", Section: "scim", Label: "Only people SCIM has provisioned can sign in", Kind: kindBool, flag: func(c *Config) *bool { return &c.SCIMRequired }},
+
+	{Name: "reserved", Env: "PRATIQUE_RESERVED", Section: "access", Label: "Internal name patterns", Help: "One per line, such as @acme/* or acme-*", Kind: kindList, list: func(c *Config) *[]string { return &c.Reserved }},
+	{Name: "claim_needs_team", Env: "PRATIQUE_CLAIM_NEEDS_TEAM", Section: "access", Label: "Only people in a team can claim a new project or build name", Kind: kindBool, flag: func(c *Config) *bool { return &c.ClaimNeedsTeam }},
+
+	{Name: "webhook_url", Env: "PRATIQUE_WEBHOOK_URL", Section: "integrations", Label: "Alert webhook URL", Help: "Slack, Teams or any https endpoint. Kept secret, because the URL is the credential", Kind: kindSecret, str: func(c *Config) *string { return &c.WebhookURL }},
+	{Name: "metrics_token", Env: "PRATIQUE_METRICS_TOKEN", Section: "integrations", Label: "Metrics token", Help: "At least 16 characters. Empty turns /metrics off", Kind: kindSecret, str: func(c *Config) *string { return &c.MetricsToken }},
+}
+
+func settingDefByName(name string) (settingDef, bool) {
+	for _, d := range settingDefs {
+		if d.Name == name {
+			return d, true
+		}
+	}
+	return settingDef{}, false
+}
+
+// conf is the configuration as it is now. Use it for any setting in settingDefs, which can change while
+// the server runs; take it once per request, so one request sees one version.
+func (s *Server) conf() Config {
+	s.cfgMu.RLock()
+	defer s.cfgMu.RUnlock()
+	return s.cfg
+}
+
+// copySettings copies the editable settings from src to dst.
+func copySettings(dst, src *Config) {
+	for _, d := range settingDefs {
+		switch {
+		case d.str != nil:
+			*d.str(dst) = *d.str(src)
+		case d.flag != nil:
+			*d.flag(dst) = *d.flag(src)
+		default:
+			*d.list(dst) = slices.Clone(*d.list(src))
+		}
+	}
+}
+
+// encode turns a setting into the text stored in the config table, and decode back.
+func (d settingDef) encode(c *Config) string {
+	switch {
+	case d.str != nil:
+		return *d.str(c)
+	case d.flag != nil:
+		if *d.flag(c) {
+			return "true"
+		}
+		return "false"
+	}
+	return strings.Join(*d.list(c), "\n")
+}
+
+func (d settingDef) decode(c *Config, v string) {
+	switch {
+	case d.str != nil:
+		*d.str(c) = v
+	case d.flag != nil:
+		*d.flag(c) = v == "true"
+	default:
+		*d.list(c) = parseList(v, d.lower)
+	}
+}
+
+func parseList(v string, lower bool) []string {
+	var out []string
+	for _, item := range strings.FieldsFunc(v, func(r rune) bool { return r == '\n' || r == ',' || r == '\r' }) {
+		if item = strings.TrimSpace(item); item != "" {
+			if lower {
+				item = strings.ToLower(item)
+			}
+			if !slices.Contains(out, item) {
+				out = append(out, item)
+			}
+		}
+	}
+	return out
+}
+
+// --- secrets
+
+const sealedPrefix = "sealed:v1:"
+
+// loadSecretsKey returns the key for secrets kept in the database: PRATIQUE_SECRETS_KEY, or with SQLite a key
+// file next to the database, made on first start, so the backup command and a copy of the data directory
+// carry both. Replicas on Postgres don't share a directory, so there the variable is the only source.
+func loadSecretsKey(cfg Config) ([]byte, error) {
+	if cfg.SecretsKey != "" {
+		sum := sha256.Sum256([]byte(cfg.SecretsKey))
+		return sum[:], nil
+	}
+	if cfg.DatabaseURL != "" {
+		return nil, nil
+	}
+	file := filepath.Join(cfg.DataDir, secretsKeyFile)
+	raw, err := os.ReadFile(file)
+	if errors.Is(err, os.ErrNotExist) {
+		b := make([]byte, 32)
+		if _, err := rand.Read(b); err != nil {
+			return nil, err
+		}
+		raw = []byte(hex.EncodeToString(b) + "\n")
+		if err := os.WriteFile(file, raw, 0o600); err != nil {
+			return nil, fmt.Errorf("writing %s: %w", file, err)
+		}
+	} else if err != nil {
+		return nil, err
+	}
+	sum := sha256.Sum256([]byte(strings.TrimSpace(string(raw))))
+	return sum[:], nil
+}
+
+const secretsKeyFile = "secrets.key"
+
+func (s *Server) seal(plain string) (string, error) {
+	if s.secretsKey == nil {
+		return "", errNoSecretsKey
+	}
+	block, err := aes.NewCipher(s.secretsKey)
+	if err != nil {
+		return "", err
+	}
+	gcm, err := cipher.NewGCM(block)
+	if err != nil {
+		return "", err
+	}
+	nonce := make([]byte, gcm.NonceSize())
+	if _, err := rand.Read(nonce); err != nil {
+		return "", err
+	}
+	return sealedPrefix + base64.StdEncoding.EncodeToString(gcm.Seal(nonce, nonce, []byte(plain), nil)), nil
+}
+
+func (s *Server) unseal(stored string) (string, error) {
+	raw, err := base64.StdEncoding.DecodeString(strings.TrimPrefix(stored, sealedPrefix))
+	if err != nil || !strings.HasPrefix(stored, sealedPrefix) {
+		return "", errors.New("not a sealed value")
+	}
+	if s.secretsKey == nil {
+		return "", errNoSecretsKey
+	}
+	block, err := aes.NewCipher(s.secretsKey)
+	if err != nil {
+		return "", err
+	}
+	gcm, err := cipher.NewGCM(block)
+	if err != nil {
+		return "", err
+	}
+	if len(raw) < gcm.NonceSize() {
+		return "", errors.New("sealed value too short")
+	}
+	plain, err := gcm.Open(nil, raw[:gcm.NonceSize()], raw[gcm.NonceSize():], nil)
+	if err != nil {
+		return "", errors.New("it can't be read with the current secrets key")
+	}
+	return string(plain), nil
+}
+
+var errNoSecretsKey = errors.New("set PRATIQUE_SECRETS_KEY to keep secrets in the database")
+
+// --- loading
+
+type storedSetting struct {
+	Value, Actor string
+	UpdatedAt    time.Time
+}
+
+func (s *Server) storedSettings(ctx context.Context) (map[string]storedSetting, error) {
+	rows, err := s.db.QueryContext(ctx, `SELECT name, value, actor, updated_at FROM config`)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	out := map[string]storedSetting{}
+	for rows.Next() {
+		var name string
+		var st storedSetting
+		var ts int64
+		if err := rows.Scan(&name, &st.Value, &st.Actor, &ts); err != nil {
+			return nil, err
+		}
+		st.UpdatedAt = time.Unix(ts, 0)
+		out[name] = st
+	}
+	return out, rows.Err()
+}
+
+// withStored is the configuration from the environment with the stored settings on top, for the settings
+// nothing outside Pratique sets. A secret that can't be decrypted is left out, with a warning.
+func (s *Server) withStored(stored map[string]storedSetting) Config {
+	c := s.conf()
+	copySettings(&c, &s.base)
+	for _, d := range settingDefs {
+		st, ok := stored[d.Name]
+		if !ok || s.locked[d.Name] {
+			continue
+		}
+		v := st.Value
+		if d.Kind == kindSecret {
+			var err error
+			if v, err = s.unseal(v); err != nil {
+				slog.Warn("a stored setting was skipped", "setting", d.Name, "err", err)
+				continue
+			}
+		}
+		d.decode(&c, v)
+	}
+	return c
+}
+
+// applyStored makes the stored settings take effect, and forgets identity provider state built from old ones.
+func (s *Server) applyStored(ctx context.Context) error {
+	stored, err := s.storedSettings(ctx)
+	if err != nil {
+		return err
+	}
+	next := s.withStored(stored)
+	if err := validateSettings(next); err != nil {
+		return fmt.Errorf("the stored settings aren't valid, so the environment's are used: %w", err)
+	}
+	s.cfgMu.Lock()
+	prev := s.cfg
+	copySettings(&s.cfg, &next)
+	s.cfgMu.Unlock()
+	if prev.OIDCIssuer != next.OIDCIssuer {
+		s.oidcMu.Lock()
+		s.oidcProvider = nil
+		s.oidcMu.Unlock()
+	}
+	if prev.SAMLMetadata != next.SAMLMetadata || prev.SAMLEntityID != next.SAMLEntityID {
+		s.samlSP.mu.Lock()
+		s.samlSP.sp = nil
+		s.samlSP.mu.Unlock()
+	}
+	s.cfgMu.Lock()
+	s.settingsSig = settingsSignature(stored)
+	s.cfgMu.Unlock()
+	return nil
+}
+
+func settingsSignature(stored map[string]storedSetting) string {
+	keys := make([]string, 0, len(stored))
+	for k, v := range stored {
+		keys = append(keys, fmt.Sprintf("%s@%d:%x", k, v.UpdatedAt.Unix(), sha256.Sum256([]byte(v.Value))))
+	}
+	slices.Sort(keys)
+	return strings.Join(keys, ",")
+}
+
+// watchSettings picks up changes saved on another replica.
+func (s *Server) watchSettings(ctx context.Context, every time.Duration) {
+	t := time.NewTicker(every)
+	defer t.Stop()
+	for {
+		select {
+		case <-ctx.Done():
+			return
+		case <-t.C:
+			stored, err := s.storedSettings(ctx)
+			if err != nil {
+				continue
+			}
+			s.cfgMu.RLock()
+			changed := settingsSignature(stored) != s.settingsSig
+			s.cfgMu.RUnlock()
+			if changed {
+				if err := s.applyStored(ctx); err != nil {
+					slog.Warn("could not apply changed settings", "err", err)
+				}
+			}
+		}
+	}
+}
+
+// validateSettings checks what configFromEnv checks for these settings, in words for the UI.
+func validateSettings(c Config) error {
+	if c.OIDCIssuer != "" {
+		if !feedURLAllowed(c.OIDCIssuer) {
+			return errors.New("the OIDC issuer must be an https address")
+		}
+		if c.OIDCClientID == "" || c.OIDCClientSecret == "" {
+			return errors.New("OIDC sign-in also needs a client ID and a client secret")
+		}
+		if len(c.Allowed) == 0 {
+			return errors.New("with OIDC sign-in, list who may sign in, such as @example.com, or anyone with an account at the provider could")
+		}
+	}
+	if c.LDAPURL != "" {
+		u, err := url.Parse(c.LDAPURL)
+		if err != nil || (u.Scheme != "ldap" && u.Scheme != "ldaps") || u.Host == "" {
+			return errors.New("the directory URL must look like ldaps://ldap.example.com")
+		}
+		if c.LDAPUserBase == "" {
+			return errors.New("LDAP sign-in also needs a user base, such as ou=people,dc=example,dc=com")
+		}
+		if !strings.Contains(c.LDAPUserFilter, "{login}") {
+			return errors.New("the LDAP user filter must contain {login}")
+		}
+	}
+	if c.LDAPCAFile != "" && strings.HasPrefix(strings.TrimSpace(c.LDAPCAFile), "-----BEGIN") && !validPEM(c.LDAPCAFile) {
+		return errors.New("the CA certificate isn't a PEM certificate")
+	}
+	if c.SCIMToken != "" && len(c.SCIMToken) < 32 {
+		return errors.New("the SCIM token must be at least 32 characters")
+	}
+	if c.SCIMRequired && c.SCIMToken == "" {
+		return errors.New("requiring SCIM also needs a SCIM token, or nobody could ever sign in")
+	}
+	if c.MetricsToken != "" && len(c.MetricsToken) < 16 {
+		return errors.New("the metrics token must be at least 16 characters")
+	}
+	if c.WebhookURL != "" && !feedURLAllowed(c.WebhookURL) {
+		return errors.New("the webhook URL must be an https address")
+	}
+	for _, p := range c.Reserved {
+		if _, err := path.Match(p, ""); err != nil {
+			return fmt.Errorf("%q isn't a valid name pattern", p)
+		}
+	}
+	if c.AdminToken == "" && c.OIDCIssuer == "" && c.SAMLMetadata == "" && c.LDAPURL == "" {
+		return errors.New("that would leave no way to sign in. Keep one sign-in method, or set PRATIQUE_ADMIN_TOKEN")
+	}
+	return nil
+}
+
+func validPEM(text string) bool {
+	return x509.NewCertPool().AppendCertsFromPEM([]byte(text))
+}
+
+// --- the settings page
+
+type settingField struct {
+	Name, Label, Help, Kind, Value, Source, Changed string
+	Checked, Set, Locked                            bool
+}
+
+type settingPanel struct {
+	settingSection
+	Fields []settingField
+	Extra  []string // addresses to give the identity provider
+}
+
+func kindName(k settingKind) string {
+	return [...]string{"text", "secret", "bool", "list", "pem"}[k]
+}
+
+// settingPanels is what the settings page shows an admin. Secrets are never sent back, only whether one is set.
+func (s *Server) settingPanels(ctx context.Context) ([]settingPanel, error) {
+	stored, err := s.storedSettings(ctx)
+	if err != nil {
+		return nil, err
+	}
+	c := s.conf()
+	extra := map[string][]string{
+		"oidc": {"Callback (redirect) URL: " + c.PublicURL + "/auth/callback"},
+		"saml": {"Service provider metadata: " + c.PublicURL + "/auth/saml/metadata", "Assertion consumer service: " + c.PublicURL + "/auth/saml/acs"},
+		"scim": {"SCIM base URL: " + c.PublicURL + "/scim/v2"},
+	}
+	var out []settingPanel
+	for _, sec := range settingSections {
+		p := settingPanel{settingSection: sec, Extra: extra[sec.Name]}
+		for _, d := range settingDefs {
+			if d.Section != sec.Name {
+				continue
+			}
+			f := settingField{Name: d.Name, Label: d.Label, Help: d.Help, Kind: kindName(d.Kind), Locked: s.locked[d.Name]}
+			if f.Locked {
+				f.Source = "Set by " + d.Env + " on the server"
+			} else if st, ok := stored[d.Name]; ok {
+				f.Changed = "Changed by " + st.Actor + " " + st.UpdatedAt.UTC().Format("2 Jan 2006 15:04") + " UTC"
+			}
+			switch d.Kind {
+			case kindSecret:
+				f.Set = *d.str(&c) != ""
+			case kindBool:
+				f.Checked = *d.flag(&c)
+			default:
+				f.Value = d.encode(&c)
+			}
+			p.Fields = append(p.Fields, f)
+		}
+		out = append(out, p)
+	}
+	return out, nil
+}
+
+type settingChange struct {
+	def    settingDef
+	value  string // as stored; empty with remove
+	remove bool
+}
+
+func (s *Server) uiSetConfig(w http.ResponseWriter, r *http.Request) {
+	section := r.PostFormValue("section")
+	if !slices.ContainsFunc(settingSections, func(sec settingSection) bool { return sec.Name == section }) {
+		s.message(w, r, http.StatusBadRequest, "Nothing was saved", "That isn't a settings section.")
+		return
+	}
+	ctx := r.Context()
+	stored, err := s.storedSettings(ctx)
+	if err != nil {
+		s.serverError(w, r, err)
+		return
+	}
+	next := s.withStored(stored)
+	var changes []settingChange
+	for _, d := range settingDefs {
+		if d.Section != section || s.locked[d.Name] {
+			continue
+		}
+		var v string
+		switch d.Kind {
+		case kindSecret:
+			if r.PostFormValue("clear_"+d.Name) != "" {
+				if _, ok := stored[d.Name]; ok {
+					changes = append(changes, settingChange{def: d, remove: true})
+					d.decode(&next, d.encode(&s.base))
+				}
+				continue
+			}
+			if v = strings.TrimSpace(r.PostFormValue(d.Name)); v == "" {
+				continue // empty keeps the secret that's there
+			}
+		case kindBool:
+			v = strconv.FormatBool(r.PostFormValue(d.Name) != "")
+		case kindList:
+			v = strings.Join(parseList(r.PostFormValue(d.Name), d.lower), "\n")
+		case kindPEM:
+			v = strings.TrimSpace(strings.ReplaceAll(r.PostFormValue(d.Name), "\r\n", "\n"))
+		default:
+			v = strings.TrimSpace(r.PostFormValue(d.Name))
+		}
+		if d.Kind != kindSecret && v == d.encode(&s.base) {
+			// Back to what the server would use anyway, so keep no row.
+			if _, ok := stored[d.Name]; ok {
+				changes = append(changes, settingChange{def: d, remove: true})
+			}
+			d.decode(&next, v)
+			continue
+		}
+		if d.Kind != kindSecret && v == d.encode(&next) {
+			continue
+		}
+		changes = append(changes, settingChange{def: d, value: v})
+		d.decode(&next, v)
+	}
+	if len(changes) == 0 {
+		http.Redirect(w, r, "/settings?notice=config-unchanged#"+section, http.StatusSeeOther)
+		return
+	}
+	refuse := func(err error) {
+		s.message(w, r, http.StatusBadRequest, "That wasn't saved", strings.ToUpper(err.Error()[:1])+err.Error()[1:]+".")
+	}
+	if next.SAMLMetadata != "" && !strings.HasPrefix(next.SAMLMetadata, "https://") && !s.locked["saml_metadata"] {
+		refuse(errors.New("the SAML metadata must be an https address"))
+		return
+	}
+	if err := validateSettings(next); err != nil {
+		refuse(err)
+		return
+	}
+	// A setting that can't reach the identity provider would lock people out, so try it first.
+	if err := s.checkSignIn(ctx, section, next); err != nil {
+		refuse(err)
+		return
+	}
+	tx, err := s.db.BeginTx(ctx, nil)
+	if err != nil {
+		s.serverError(w, r, err)
+		return
+	}
+	defer tx.Rollback()
+	now, actor := s.now().Unix(), actorOf(r)
+	var logged []event
+	for _, ch := range changes {
+		detail := ch.def.Label + " "
+		switch {
+		case ch.remove:
+			_, err = tx.ExecContext(ctx, `DELETE FROM config WHERE name=?`, ch.def.Name)
+			detail += "reset"
+		default:
+			value := ch.value
+			if ch.def.Kind == kindSecret {
+				if value, err = s.seal(value); err != nil {
+					refuse(err)
+					return
+				}
+				detail += "changed"
+			} else if ch.def.Kind == kindPEM {
+				detail += "changed"
+			} else {
+				detail += "set to " + strings.ReplaceAll(ch.value, "\n", ", ")
+			}
+			_, err = tx.ExecContext(ctx, `INSERT INTO config (name, value, actor, updated_at) VALUES (?,?,?,?)
+				ON CONFLICT (name) DO UPDATE SET value=excluded.value, actor=excluded.actor, updated_at=excluded.updated_at`,
+				ch.def.Name, value, actor, now)
+		}
+		if err != nil {
+			s.serverError(w, r, err)
+			return
+		}
+		logged = append(logged, event{Actor: actor, IP: s.clientIP(r), Action: "setting", Rule: "config", Detail: detail})
+	}
+	if err := tx.Commit(); err != nil {
+		s.serverError(w, r, err)
+		return
+	}
+	for _, e := range logged {
+		s.logEvent(ctx, e)
+	}
+	if err := s.applyStored(ctx); err != nil {
+		s.serverError(w, r, err)
+		return
+	}
+	http.Redirect(w, r, "/settings?notice=config-saved#"+section, http.StatusSeeOther)
+}
+
+// checkSignIn tries a sign-in method's settings before they're saved.
+func (s *Server) checkSignIn(ctx context.Context, section string, c Config) error {
+	ctx, cancel := context.WithTimeout(ctx, 15*time.Second)
+	defer cancel()
+	switch {
+	case section == "oidc" && c.OIDCIssuer != "":
+		if _, err := oidc.NewProvider(oidc.ClientContext(ctx, s.plain), c.OIDCIssuer); err != nil {
+			return fmt.Errorf("Pratique couldn't read the issuer's configuration at %s: %v", c.OIDCIssuer, err)
+		}
+	case section == "saml" && c.SAMLMetadata != "":
+		raw, err := s.fetchSAMLMetadata(ctx, c.SAMLMetadata)
+		if err == nil {
+			_, err = samlsp.ParseMetadata(raw)
+		}
+		if err != nil {
+			return fmt.Errorf("Pratique couldn't read the identity provider's metadata: %v", err)
+		}
+	case section == "ldap" && c.LDAPURL != "":
+		conn, err := s.ldapConnectWith(c)
+		if err != nil {
+			return fmt.Errorf("Pratique couldn't connect to the directory: %v", err)
+		}
+		defer conn.Close()
+		if c.LDAPBindDN != "" {
+			if err := conn.Bind(c.LDAPBindDN, c.LDAPBindPassword); err != nil {
+				return fmt.Errorf("the directory refused the bind DN and password: %v", err)
+			}
+		}
+	}
+	return nil
+}

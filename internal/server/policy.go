@@ -50,7 +50,7 @@ func (s *Server) versionsInUse(ctx context.Context, eco, name string) (map[strin
 }
 
 func (s *Server) reserved(name string) bool {
-	for _, p := range s.cfg.Reserved {
+	for _, p := range s.conf().Reserved {
 		if reservedMatch(p, name) {
 			return true
 		}

@@ -242,7 +242,7 @@ func verifyChain(ctx context.Context, db *database.DB, pub ed25519.PublicKey, an
 // publishAnchor sends the chain head to the alert webhook, outside this server's control, so that
 // later truncation can be proven with verify-log --anchor.
 func (s *Server) publishAnchor(ctx context.Context) error {
-	if s.cfg.WebhookURL == "" {
+	if s.conf().WebhookURL == "" {
 		return nil
 	}
 	var head string

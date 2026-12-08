@@ -12,8 +12,8 @@ import (
 // existing databases different from new ones. A pull request that adds a migration raises
 // releasedMigrations and sets releasedHash to what the test prints.
 const (
-	releasedMigrations = 27
-	releasedHash       = "bb03a23d5203b475444073f0a503b576d55a717c8acf9ae81a6772282893332e"
+	releasedMigrations = 28
+	releasedHash       = "9337433d523f6304fe6ff71f1843909d59de8a0846c0ba29f13b41415433a877"
 	// The only-add rule applies from this migration on; the ones before it predate the rule.
 	onlyAddFrom = 26
 )
