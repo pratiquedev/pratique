@@ -564,6 +564,17 @@ func (s *Server) goSumDBProxy(w http.ResponseWriter, r *http.Request, rest strin
 		w.WriteHeader(http.StatusOK)
 		return
 	}
+	// The path goes into the upstream URL, so it must not be able to leave latest, tile and lookup.
+	if strings.ContainsAny(sub, "?#%\\") {
+		http.NotFound(w, r)
+		return
+	}
+	for _, seg := range strings.Split(sub, "/") {
+		if seg == "" || seg == "." || seg == ".." {
+			http.NotFound(w, r)
+			return
+		}
+	}
 	ctx := r.Context()
 	// A lookup names the module, so an internal one mustn't leave this way either.
 	if target, isLookup := strings.CutPrefix(sub, "lookup/"); isLookup {
