@@ -343,6 +343,10 @@ func (s *Server) ldapConnectWith(c Config) (*ldap.Conn, error) {
 		// From the UI it's the certificate itself; from the environment, a file holding it.
 		pem := []byte(ca)
 		if !strings.HasPrefix(strings.TrimSpace(ca), "-----BEGIN") {
+			// Only the operator's environment may name a file on the server.
+			if !s.locked["ldap_ca"] {
+				return nil, errors.New("the CA certificate isn't a PEM certificate")
+			}
 			if pem, err = os.ReadFile(ca); err != nil {
 				return nil, err
 			}
