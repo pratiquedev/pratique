@@ -259,6 +259,7 @@ func (s *Server) npmPublish(w http.ResponseWriter, r *http.Request, name string)
 	defer tx.Rollback()
 	inserted, err := s.insertPrivate(ctx, tx, principalOf(r), "npm", name, version, file, sum, size, metaOut)
 	if err != nil {
+		tx.Rollback() // publishFailed writes an audit event on another connection
 		s.publishFailed(w, r, err)
 		return
 	}
