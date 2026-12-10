@@ -433,7 +433,8 @@ func (s *Server) mavenArtifact(ctx context.Context, p mavenPath) (artifactReq, e
 // pinned, the pin is what it must match, so a checksum added upstream later isn't a change.
 func (s *Server) mavenDeclared(ctx context.Context, a artifactReq) (string, error) {
 	var pinned string
-	if s.db.QueryRowContext(ctx, `SELECT declared FROM artifacts WHERE eco='maven' AND name=? AND file=?`, a.Name, a.File).Scan(&pinned) == nil {
+	// Only a pin of this same version counts, so a file can't be asked for through another version's directory.
+	if s.db.QueryRowContext(ctx, `SELECT declared FROM artifacts WHERE eco='maven' AND name=? AND file=? AND version=?`, a.Name, a.File, a.Version).Scan(&pinned) == nil {
 		return pinned, nil
 	}
 	for _, algo := range []string{"sha512", "sha256", "sha1"} {
