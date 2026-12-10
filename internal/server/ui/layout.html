@@ -96,7 +96,7 @@
   <div class="panel-head"><h2>Owner</h2></div>
   <p class="muted">Belongs to {{.Label}}. {{if .Package}}Only its owner can publish new versions of it.{{else}}Only its owner or an admin can change what's reported under this name.{{end}}</p>
   {{if .Admin}}{{$team := .Team}}<form action="/ownership" method="post" class="row-form section-gap">
-    <input type="hidden" name="name" value="{{.Name}}">
+    <input type="hidden" name="name" value="{{.Name}}">{{if .Package}}<input type="hidden" name="eco" value="{{.Eco}}">{{end}}
     <label class="sr" for="owner-team">New owner</label>
     <select id="owner-team" name="team"><option value="">{{if .Package}}Whoever publishes next{{else}}Whoever reports next{{end}}</option>{{range .Teams}}<option value="{{.Name}}" {{if eq .Name $team}}selected{{end}}>{{.Name}}</option>{{end}}</select>
     <button type="submit" class="button">Change owner</button>

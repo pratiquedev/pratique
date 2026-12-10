@@ -248,7 +248,7 @@ func TestFreedPrivateNameBelongsToTheNextPublisher(t *testing.T) {
 	if got := up(b, "acme-core", "acme_core-1.1.0-py3-none-any.whl"); got != 403 {
 		t.Fatalf("before the free, bot b published: %d", got)
 	}
-	if code, _, _ := w.form(admin, "/ownership", url.Values{"name": {"acme-core"}, "team": {""}}); code != 303 {
+	if code, _, _ := w.form(admin, "/ownership", url.Values{"name": {"acme-core"}, "eco": {"pypi"}, "team": {""}}); code != 303 {
 		t.Fatalf("admin free: %d", code)
 	}
 	w.advance(time.Hour)
@@ -262,5 +262,74 @@ func TestFreedPrivateNameBelongsToTheNextPublisher(t *testing.T) {
 	t.Logf("RESULT bot a (former owner) publish after b claimed: %d (intended 403)", gotA)
 	if gotC != 403 || gotA != 403 {
 		t.Errorf("a token that is not the new owner published to the freed name (c=%d a=%d)", gotC, gotA)
+	}
+}
+
+// A project and a private package can share a name. An owner change made for the project must leave the package alone.
+func TestProjectOwnerChangeLeavesAPrivatePackageAlone(t *testing.T) {
+	w := newWorld(t)
+	w.s.cfg.AllowAnonymous = false
+	w.mapTeam("payments")
+	w.mapTeam("growth")
+	ctx := context.Background()
+	mk := func(name string, o tokenOptions) string {
+		plain, err := w.s.createToken(ctx, "admin", name, o, 0)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return plain
+	}
+	payCI := mk("pay-ci", tokenOptions{Bot: true, Publish: true, Team: "payments"})
+	growthCI := mk("growth-ci", tokenOptions{Bot: true, Publish: true, Team: "growth"})
+	growthDev := mk("growth-dev", tokenOptions{Bot: true}) // client token, no team, no publish
+	wheel := []byte("wheel bytes")
+	up := func(tok, name, version string) int {
+		return w.pypiUpload(tok, name, version, strings.ReplaceAll(name, "-", "_")+"-"+version+"-py3-none-any.whl", wheel, hexsum(wheel))
+	}
+	pkgOwner := func(name string) string {
+		var o string
+		if err := w.s.db.QueryRow(`SELECT owner FROM private_files WHERE eco='pypi' AND name=? ORDER BY published_at LIMIT 1`, name).Scan(&o); err != nil {
+			t.Fatal(err)
+		}
+		return o
+	}
+
+	// Team payments owns two private packages.
+	for _, n := range []string{"acme-core", "acme-other"} {
+		if code := up(payCI, n, "1.0.0"); code != 200 {
+			t.Fatalf("first publish of %s: %d", n, code)
+		}
+	}
+	// Intended behaviour: another team cannot publish, with either of its tokens.
+	if code := up(growthCI, "acme-core", "1.1.0"); code != 403 {
+		t.Fatalf("control: growth publish before = %d, want 403", code)
+	}
+	if code := up(growthDev, "acme-core", "1.1.0"); code == 200 {
+		t.Fatalf("control: a token with no publish access published: %d", code)
+	}
+	if o := pkgOwner("acme-core"); o != "team:payments" {
+		t.Fatalf("package owner before = %q", o)
+	}
+
+	// The no-team client token claims two project names. One equals the package name.
+	for _, n := range []string{"acme-core", "unrelated-project"} {
+		if code, _ := w.report(growthDev, n, projectPackage{"npm", "left-pad", "1.0.0"}); code != 200 {
+			t.Fatalf("project claim %s: %d", n, code)
+		}
+	}
+	if o := pkgOwner("acme-core"); o != "team:payments" {
+		t.Fatalf("the claim alone changed the package owner: %q", o)
+	}
+
+	admin := w.adminBrowser()
+
+	if code, _, _ := w.form(admin, "/ownership", url.Values{"name": {"acme-core"}, "team": {"growth"}}); code != 303 {
+		t.Fatalf("owner change for the project: %d", code)
+	}
+	if w.ownerOf("acme-core") != "team:growth" || pkgOwner("acme-core") != "team:payments" {
+		t.Errorf("after the project's owner change: project=%q package=%q, want team:growth and team:payments", w.ownerOf("acme-core"), pkgOwner("acme-core"))
+	}
+	if code := up(growthCI, "acme-core", "1.1.0"); code != 403 {
+		t.Errorf("growth publish after the project's owner change: %d, want 403", code)
 	}
 }
