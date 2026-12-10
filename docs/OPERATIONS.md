@@ -460,6 +460,8 @@ on under **Settings**, or with `security-fast-track: { action: fast-track, sever
 release then skips the rest of its quarantine only if all of these are true:
 
 - A vulnerability report at or above that severity names this exact version as the fix.
+- For PyPI, the file was published within a day of the version's first file. A file added to the fix
+  release later waits for its own quarantine.
 - You already use a version the report affects: a client received it through Pratique, or a project's
   lockfile lists it.
 - Nothing suggests an account takeover: no new publisher, newly added install script, dropped provenance,
