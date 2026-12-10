@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"net/http"
 	"net/url"
+	"regexp"
 	"strings"
 	"time"
 
@@ -146,6 +147,9 @@ func (s *Server) mcpServer(p principal) *mcp.Server {
 			if err != nil {
 				return nil, nil, err
 			}
+			for i := range items {
+				items[i].Why = hidePeople(p, items[i].Why)
+			}
 			return mcpText(map[string]any{"count": len(items), "items": items}, true)
 		})
 
@@ -170,6 +174,9 @@ func (s *Server) mcpServer(p principal) *mcp.Server {
 			out, err := s.mcpDiff(ctx, in.mcpReleaseArgs, in.From, in.Path)
 			if err != nil {
 				return nil, nil, err
+			}
+			if msg, ok := out["message"].(string); ok {
+				out["message"] = hidePeople(p, msg)
 			}
 			return mcpText(out, true)
 		})
@@ -240,6 +247,16 @@ func (s *Server) mcpServer(p principal) *mcp.Server {
 			}}, nil
 		})
 	return server
+}
+
+var emailAddress = regexp.MustCompile(`[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+`)
+
+// hidePeople takes a person's address out of a policy reason, unless the token may see who did what.
+func hidePeople(p principal, reason string) string {
+	if p.WhoPulled {
+		return reason
+	}
+	return emailAddress.ReplaceAllString(reason, "a person")
 }
 
 type triageItem struct {
@@ -369,14 +386,7 @@ func (s *Server) mcpRelease(ctx context.Context, p principal, in mcpReleaseArgs)
 		}
 	}
 	// Who approved something is identifying, so it needs the same permission as who pulled it.
-	reason := v.Reason
-	if !p.WhoPulled {
-		for _, o := range pol.Overrides {
-			if strings.Contains(o.Actor, "@") {
-				reason = strings.ReplaceAll(reason, o.Actor, "a person")
-			}
-		}
-	}
+	reason := hidePeople(p, v.Reason)
 	warnings := []map[string]string{}
 	for _, sig := range pol.SignalsFor(in.Version, info.Facts) {
 		warnings = append(warnings, map[string]string{"rule": policy.RuleLabel(sig.Code), "detail": sig.Detail})
