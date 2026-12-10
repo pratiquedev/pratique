@@ -8,6 +8,7 @@ import (
 	"net/url"
 	"strings"
 	"testing"
+	"time"
 )
 
 func TestAnotherTeamCantRewriteARecord(t *testing.T) {
@@ -214,5 +215,52 @@ func TestClaimNeedsTeam(t *testing.T) {
 	}
 	if code, _ := w.report(alone, "acme/old", pkg); code != 200 {
 		t.Fatalf("%d", code)
+	}
+}
+
+// After an admin frees a private name, the first publisher must become the only owner.
+func TestFreedPrivateNameBelongsToTheNextPublisher(t *testing.T) {
+	w := newWorld(t)
+	admin := w.adminBrowser()
+	bot := func(n string) string {
+		return w.mintToken(admin, url.Values{"name": {n}, "kind": {"bot"}, "publish": {"on"}, "expires_days": {"30"}})
+	}
+	a, b, c := bot("bot-a"), bot("bot-b"), bot("bot-c")
+	data := []byte("dummy wheel")
+	up := func(tok, name, file string) int {
+		v := pypiVersion(file)
+		return w.pypiUpload(tok, name, v, file, data, hexsum(data))
+	}
+	// Control: a name that was never freed refuses a different owner.
+	if got := up(a, "acme-ctl", "acme_ctl-1.0.0-py3-none-any.whl"); got != 200 {
+		t.Fatalf("control first publish: %d", got)
+	}
+	w.advance(10 * time.Minute)
+	if got := up(c, "acme-ctl", "acme_ctl-1.1.0-py3-none-any.whl"); got != 403 {
+		t.Fatalf("control: a different owner published to a name that was never freed: %d", got)
+	}
+
+	// Subject name.
+	if got := up(a, "acme-core", "acme_core-1.0.0-py3-none-any.whl"); got != 200 {
+		t.Fatalf("first publish: %d", got)
+	}
+	w.advance(20 * time.Minute)
+	if got := up(b, "acme-core", "acme_core-1.1.0-py3-none-any.whl"); got != 403 {
+		t.Fatalf("before the free, bot b published: %d", got)
+	}
+	if code, _, _ := w.form(admin, "/ownership", url.Values{"name": {"acme-core"}, "team": {""}}); code != 303 {
+		t.Fatalf("admin free: %d", code)
+	}
+	w.advance(time.Hour)
+	if got := up(b, "acme-core", "acme_core-1.1.0-py3-none-any.whl"); got != 200 {
+		t.Fatalf("after the free, bot b could not claim: %d", got)
+	}
+	w.advance(2 * time.Hour)
+	gotC := up(c, "acme-core", "acme_core-1.2.0-py3-none-any.whl")
+	w.advance(3 * time.Hour)
+	gotA := up(a, "acme-core", "acme_core-1.3.0-py3-none-any.whl")
+	t.Logf("RESULT bot a (former owner) publish after b claimed: %d (intended 403)", gotA)
+	if gotC != 403 || gotA != 403 {
+		t.Errorf("a token that is not the new owner published to the freed name (c=%d a=%d)", gotC, gotA)
 	}
 }
