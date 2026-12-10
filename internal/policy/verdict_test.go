@@ -28,6 +28,13 @@ func TestCheckOrder(t *testing.T) {
 		{"a person's block beats everything", func(p *Policy) {
 			p.Overrides["1.0.0"] = Override{Version: "1.0.0", Action: "block", Actor: "alice", Reason: "no"}
 		}, "1.0.0", old, Facts{}, false, "override"},
+		{"a block covers another spelling of the version", func(p *Policy) {
+			p.Overrides["1.0.0"] = Override{Version: "1.0.0", Action: "block", Actor: "alice", Reason: "no"}
+		}, "1.0", old, Facts{}, false, "override"},
+		{"an allow doesn't cover another spelling", func(p *Policy) {
+			p.Malware = []Advisory{{ID: "MAL-2", Summary: "Malicious code", Versions: []string{"1.0"}}}
+			p.Overrides["1.0.0"] = Override{Version: "1.0.0", Action: "allow", Actor: "alice", Reason: "false positive"}
+		}, "1.0", old, Facts{}, false, "malware"},
 		{"allowing a version beats malware", func(p *Policy) {
 			p.Malware = malware
 			p.Overrides["1.0.0"] = Override{Version: "1.0.0", Action: "allow", Actor: "alice", Reason: "false positive"}
