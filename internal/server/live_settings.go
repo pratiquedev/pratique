@@ -361,6 +361,9 @@ func (s *Server) watchSettings(ctx context.Context, every time.Duration) {
 
 // validateSettings checks what configFromEnv checks for these settings, in words for the UI.
 func validateSettings(c Config) error {
+	if strings.ContainsAny(c.OIDCIssuer, "?#") {
+		return errors.New("the OIDC issuer must be an address without a query")
+	}
 	if c.OIDCIssuer != "" {
 		if !feedURLAllowed(c.OIDCIssuer) {
 			return errors.New("the OIDC issuer must be an https address")
@@ -619,8 +622,18 @@ func (s *Server) checkSignIn(ctx context.Context, section string, c Config) erro
 	defer cancel()
 	switch {
 	case section == "oidc" && c.OIDCIssuer != "":
-		if _, err := oidc.NewProvider(oidc.ClientContext(ctx, s.plain), c.OIDCIssuer); err != nil {
-			return fmt.Errorf("Pratique couldn't read the issuer's configuration at %s: %v", c.OIDCIssuer, err)
+		// The library's error quotes the response, so it goes to the log and not to the page. A
+		// redirect to another address would make this a way to read from it.
+		client := *s.plain
+		client.CheckRedirect = func(next *http.Request, via []*http.Request) error {
+			if len(via) >= 5 || next.URL.Host != via[0].URL.Host || next.URL.Scheme != via[0].URL.Scheme {
+				return errors.New("the issuer redirects to another address")
+			}
+			return nil
+		}
+		if _, err := oidc.NewProvider(oidc.ClientContext(ctx, &client), c.OIDCIssuer); err != nil {
+			slog.Warn("issuer check failed", "issuer", c.OIDCIssuer, "err", err)
+			return fmt.Errorf("Pratique couldn't read the issuer's configuration at %s", c.OIDCIssuer)
 		}
 	case section == "saml" && c.SAMLMetadata != "":
 		raw, err := s.fetchSAMLMetadata(ctx, c.SAMLMetadata)
