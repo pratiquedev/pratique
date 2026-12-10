@@ -546,6 +546,17 @@ func (s *Server) uiSetConfig(w http.ResponseWriter, r *http.Request) {
 		refuse(err)
 		return
 	}
+	// The check below signs in to the address with the secret, so a new address needs the secret
+	// entered again. Otherwise a change of the address alone would send the kept secret to it.
+	prev := s.conf()
+	if next.LDAPURL != prev.LDAPURL && next.LDAPBindPassword != "" && (s.locked["ldap_bind_password"] || strings.TrimSpace(r.PostFormValue("ldap_bind_password")) == "") {
+		refuse(errors.New("enter the bind password again to change the directory URL. If the password is set in the environment, set the URL there too"))
+		return
+	}
+	if next.OIDCIssuer != prev.OIDCIssuer && next.OIDCClientSecret != "" && (s.locked["oidc_client_secret"] || strings.TrimSpace(r.PostFormValue("oidc_client_secret")) == "") {
+		refuse(errors.New("enter the client secret again to change the issuer. If the secret is set in the environment, set the issuer there too"))
+		return
+	}
 	// A setting that can't reach the identity provider would lock people out, so try it first.
 	if err := s.checkSignIn(ctx, section, next); err != nil {
 		refuse(err)
