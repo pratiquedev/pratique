@@ -72,6 +72,9 @@ func ldapSettingsForm(target, emailAttr string) url.Values {
 func TestDirectoryURLChangeNeedsTheBindPasswordAgain(t *testing.T) {
 	cleanConfigEnv(t)
 	w := newWorld(t)
+	if w.s.secretsKey == nil { // Postgres in CI: no key file, so give it the variable's worth
+		w.s.secretsKey = make([]byte, 32)
+	}
 	first, second := newBindRecorder(t), newBindRecorder(t)
 	admin := w.adminBrowser()
 	form := ldapSettingsForm(first.url(), "mail")
