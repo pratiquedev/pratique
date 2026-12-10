@@ -386,6 +386,10 @@ func (s *Server) offboard(ctx context.Context, r *http.Request, email string) {
 	if _, err := s.db.ExecContext(ctx, `DELETE FROM sessions WHERE email=?`, email); err != nil {
 		s.scimLogFailure(ctx, r, email, err)
 	}
+	// A device code approved before the removal must not become a token after it.
+	if _, err := s.db.ExecContext(ctx, `DELETE FROM device_codes WHERE owner=?`, email); err != nil {
+		s.scimLogFailure(ctx, r, email, err)
+	}
 	res, err := s.db.ExecContext(ctx, `DELETE FROM tokens WHERE owner=? AND bot=0`, email)
 	if err != nil {
 		s.scimLogFailure(ctx, r, email, err)
