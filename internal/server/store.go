@@ -315,24 +315,33 @@ func (s *Server) firstSeen(ctx context.Context, eco, name string, dates map[stri
 	now := s.now()
 	moved := map[string]time.Time{}
 	fresh := map[string]int64{}
-	var backdated []string
+	adopt := map[string]int64{} // rows from before the date was kept, which take it now
+	var backdated, redated []string
 	for key, at := range dates {
 		if key == "" || at.IsZero() {
 			continue // no date is already refused, and it mustn't gain one here
 		}
 		first, ok := known[key]
 		if !ok {
+			// The date at first sight is kept, so a later change of the registry's date can't end a hold.
+			first = at.Unix()
 			if tracked && at.Before(time.Unix(listed, 0).Add(-backdateGrace)) {
 				first = now.Unix()
 				backdated = append(backdated, key)
 			}
 			fresh[key] = first
+		} else if first == 0 {
+			first = at.Unix()
+			adopt[key] = first
 		}
 		if t := time.Unix(first, 0); first > 0 && t.After(at) {
 			moved[key] = t
+			if ok && t.After(at.Add(backdateGrace)) {
+				redated = append(redated, key)
+			}
 		}
 	}
-	if len(fresh) == 0 && tracked && now.Unix()-listed < int64(time.Hour/time.Second) {
+	if len(fresh) == 0 && len(adopt) == 0 && len(redated) == 0 && tracked && now.Unix()-listed < int64(time.Hour/time.Second) {
 		return moved, nil
 	}
 	// When the listing was fetched, not now: during an outage, a stale listing proves nothing new.
@@ -350,6 +359,11 @@ func (s *Server) firstSeen(ctx context.Context, eco, name string, dates map[stri
 			return nil, err
 		}
 	}
+	for key, first := range adopt {
+		if _, err := tx.ExecContext(ctx, `UPDATE seen_versions SET first_seen=? WHERE eco=? AND name=? AND version=? AND first_seen=0`, first, eco, name, key); err != nil {
+			return nil, err
+		}
+	}
 	if _, err := tx.ExecContext(ctx, `INSERT INTO seen_versions (eco, name, version, ref, first_seen) VALUES (?,?,'','',?)
 		ON CONFLICT (eco, name, version) DO UPDATE SET first_seen=excluded.first_seen`, eco, name, fetched); err != nil {
 		return nil, err
@@ -364,6 +378,18 @@ func (s *Server) firstSeen(ctx context.Context, eco, name string, dates map[stri
 			version = pypiVersion(key)
 		}
 		s.openIncident(ctx, "backdated", sourceEco(eco), name, version, key+" appeared with a date older than a listing that didn't include it, dated "+dates[key].UTC().Format(time.RFC3339))
+	}
+	sort.Strings(redated)
+	for _, key := range redated {
+		version := key
+		if eco == "pypi" {
+			version = pypiVersion(key)
+		}
+		// Once per version: a release that was back-dated at first sight already has its incident.
+		var n int
+		if s.db.QueryRowContext(ctx, `SELECT count(*) FROM incidents WHERE kind='backdated' AND eco=? AND name=? AND version=?`, sourceEco(eco), name, version).Scan(&n) == nil && n == 0 {
+			s.openIncident(ctx, "backdated", sourceEco(eco), name, version, key+" is now dated "+dates[key].UTC().Format(time.RFC3339)+", older than the date it first had, so the first date still counts")
+		}
 	}
 	return moved, nil
 }
