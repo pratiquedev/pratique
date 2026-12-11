@@ -141,6 +141,11 @@ func (s *Server) pruneEvents(ctx context.Context) error {
 	if err != nil || n == 0 {
 		return err
 	}
+	// The rows to remove must still be the ones that were written and signed. The cut comes from the
+	// stored ts, so a changed row stops the job instead of being removed and signed off.
+	if err := s.checkRowsToPrune(ctx, tx, keepFrom.Int64); err != nil {
+		return err
+	}
 	detail := fmt.Sprintf("removed %d events older than %d days, %s%s", n, s.cfg.EventsDays, retentionMarker, last)
 	if err := s.appendEventTx(ctx, tx, event{Actor: "pratique", Action: "setting", Rule: "retention", Detail: detail}); err != nil {
 		return err
@@ -153,6 +158,42 @@ func (s *Server) pruneEvents(ctx context.Context) error {
 	}
 	slog.Info("removed old audit events", "events", n, "days", s.cfg.EventsDays)
 	return nil
+}
+
+// checkRowsToPrune recomputes the hash of each chained event below the cut, and checks its signature
+// when this server signs.
+func (s *Server) checkRowsToPrune(ctx context.Context, tx *database.Tx, keepFrom int64) error {
+	rows, err := tx.QueryContext(ctx, `SELECT id, ts, actor, ip, eco, name, version, file, action, rule, detail, prev, hash, sig FROM events WHERE id<? ORDER BY id`, keepFrom)
+	if err != nil {
+		return err
+	}
+	defer rows.Close()
+	for rows.Next() {
+		var id, ts int64
+		var e event
+		var prev, hash, sig sql.NullString
+		if err := rows.Scan(&id, &ts, &e.Actor, &e.IP, &e.Eco, &e.Name, &e.Version, &e.File, &e.Action, &e.Rule, &e.Detail, &prev, &hash, &sig); err != nil {
+			return err
+		}
+		if !hash.Valid {
+			// A signing server must not sign off rows that it can't check. Without a key, these are
+			// the events from before the chain.
+			if s.cfg.AuditKey != nil {
+				return fmt.Errorf("retention stopped: event %d has no hash, so it can't be checked", id)
+			}
+			continue
+		}
+		if chainHash(prev.String, ts, e) != hash.String {
+			return fmt.Errorf("retention stopped: event %d doesn't match its hash, so the log was changed", id)
+		}
+		if s.cfg.AuditKey != nil {
+			raw, err := base64.StdEncoding.DecodeString(sig.String)
+			if err != nil || !ed25519.Verify(s.cfg.AuditKey.Public().(ed25519.PublicKey), []byte(hash.String), raw) {
+				return fmt.Errorf("retention stopped: event %d has no valid signature, so the log was changed", id)
+			}
+		}
+	}
+	return rows.Err()
 }
 
 type chainReport struct {

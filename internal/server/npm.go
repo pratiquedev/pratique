@@ -528,6 +528,14 @@ func (s *Server) npmTarball(w http.ResponseWriter, r *http.Request, name, file s
 			declared = "sha1-" + v.Dist.Shasum
 		}
 		release() // a download can take a long time
+		// An npm version has one tarball. The pin is kept by file name, so a new name for a pinned
+		// version would otherwise be served as a first download.
+		var other string
+		if s.db.QueryRowContext(ctx, `SELECT file FROM artifacts WHERE eco='npm' AND name=? AND version=? AND file<>? LIMIT 1`, name, ver, file).Scan(&other) == nil {
+			s.openIncident(ctx, "hash-changed", "npm", name, ver, fmt.Sprintf("%s: pinned as %s, registry now names another file", file, other))
+			s.refuse(w, r, event{Actor: actorOf(r), IP: s.clientIP(r), Eco: "npm", Name: name, Version: ver, File: file}, "hash-changed", "the registry changed the file of a published version")
+			return
+		}
 		s.serveArtifact(w, r, artifactReq{
 			Eco: "npm", Name: name, Version: ver, File: file,
 			UpstreamURL: v.Dist.Tarball, Declared: declared, Published: doc.published(ver), Facts: facts[ver],

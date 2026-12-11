@@ -180,6 +180,32 @@ type Policy struct {
 // the queue, even if it's named as a fix.
 var takeoverSignals = map[string]bool{"new-publisher": true, "install-script-added": true, "provenance-dropped": true, "dormant-release": true, "remote-dependency": true, ManifestMismatch: true, ProvenanceInvalid: true, ProvenanceRepo: true}
 
+// overrideFor finds the exception for one version. A block also covers each PEP 440 spelling of that
+// version, as a malware report does. An allow stays an exact match, so this can't widen one.
+// Order: a person's block in any spelling, then the exact row, then an AI hold in another spelling.
+func (p *Policy) overrideFor(version string) (Override, bool) {
+	exact, ok := p.Overrides[version]
+	var hold *Override
+	for k, c := range p.Overrides {
+		if k == "*" || c.Action != "block" || (k != version && !samePEP440(k, version)) {
+			continue
+		}
+		if !c.AIHold() {
+			return c, true
+		}
+		if k != version {
+			hold = &c
+		}
+	}
+	if !ok && hold != nil {
+		return *hold, true
+	}
+	return exact, ok
+}
+
+// lateFile is how long after a version's first file another file still counts as part of that release.
+const lateFile = 24 * time.Hour
+
 // SecurityFix returns the vulnerability that makes this held release urgent, if there is one: a report
 // at the rule's severity names it as the fix, and you already use a version that report affects.
 func (p *Policy) SecurityFix(version string, signals []Signal) string {
@@ -268,7 +294,7 @@ func (p *Policy) Explain(version string, published time.Time, facts Facts) (Verd
 			signals = append(signals, Signal{Code: ProvenanceRepo, Detail: "this package must be built from a required repository, and this release's build hasn't been checked yet. Try again in a few minutes"})
 		}
 	}
-	exact, hasExact := p.Overrides[version]
+	exact, hasExact := p.overrideFor(version)
 	wild, hasWild := p.Overrides["*"]
 	// A person's whole-package allow outranks an AI hold, because an AI can't override a person.
 	if hasExact && exact.Action == "block" && !(exact.AIHold() && hasWild && wild.Action == "allow") {
@@ -316,7 +342,8 @@ func (p *Policy) Explain(version string, published time.Time, facts Facts) (Verd
 	}
 	pass("none")
 	if until := published.Add(p.Quarantine); p.Now().Before(until) {
-		if id := p.SecurityFix(version, signals); id != "" {
+		late := !facts.FirstFile.IsZero() && published.After(facts.FirstFile.Add(lateFile))
+		if id := p.SecurityFix(version, signals); id != "" && !late {
 			return decide(Verdict{OK: true, Rule: FastTrackRule, Reason: "fast-tracked out of quarantine as the fix for " + id, Signals: signals}, "fast-tracked")
 		}
 		return decide(Verdict{Rule: "quarantine", Until: until, Reason: "in quarantine until " + until.UTC().Format("2006-01-02 15:04 UTC"), Signals: signals}, "until "+until.UTC().Format("2 Jan 15:04"))

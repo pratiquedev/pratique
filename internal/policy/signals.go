@@ -31,6 +31,9 @@ type Facts struct {
 	ReleaseGap  time.Duration // since the version before it, for a recent release
 	Idle        time.Duration // since the package's newest release
 	Deprecated  string        // what the maintainer says, if they've deprecated it
+	// FirstFile is when the version's first file was published, where a version has several (PyPI).
+	// A file added to a version long after that isn't the fix a report named.
+	FirstFile time.Time
 }
 
 // establishedAge and EstablishedReleases define a long history for typosquat checks.

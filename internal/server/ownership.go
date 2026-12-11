@@ -119,7 +119,8 @@ type ownership struct {
 	Name, Label, Team string
 	Teams             []team
 	Admin             bool
-	Package           bool // a private package's name, which owners publish under rather than report
+	Package           bool   // a private package's name, which owners publish under rather than report
+	Eco               string // set only for a private package
 }
 
 func (s *Server) ownershipOf(ctx context.Context, p principal, name string) (ownership, error) {
@@ -139,6 +140,7 @@ func (s *Server) packageOwnership(ctx context.Context, p principal, eco, name st
 	}
 	o, err := s.ownershipWith(ctx, p, name, owner)
 	o.Package = true
+	o.Eco = eco
 	return o, err
 }
 
@@ -180,9 +182,18 @@ func (s *Server) uiSetOwner(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	defer tx.Rollback()
+	// A project and a private package can share a name, so the form says which one it means: the
+	// package page sends the ecosystem, and a project or build page doesn't.
+	queries := []string{`UPDATE projects SET owner=? WHERE name=?`, `UPDATE builds SET owner=? WHERE name=?`}
+	args := []any{owner, name}
+	eco := r.PostFormValue("eco")
+	if eco != "" {
+		queries = []string{`UPDATE private_files SET owner=? WHERE name=? AND eco=?`}
+		args = append(args, eco)
+	}
 	var changed int64
-	for _, q := range []string{`UPDATE projects SET owner=? WHERE name=?`, `UPDATE builds SET owner=? WHERE name=?`, `UPDATE private_files SET owner=? WHERE name=?`} {
-		res, err := tx.ExecContext(ctx, q, owner, name)
+	for _, q := range queries {
+		res, err := tx.ExecContext(ctx, q, args...)
 		if err != nil {
 			s.serverError(w, r, err)
 			return
@@ -199,6 +210,10 @@ func (s *Server) uiSetOwner(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	s.logEvent(ctx, event{Actor: actorOf(r), IP: s.clientIP(r), Action: "setting", Rule: "owner", Detail: fmt.Sprintf("%s now belongs to %s", name, ownerLabel(owner))})
+	if eco != "" {
+		noticeRedirect(w, r, pkgPath(eco, name)+"?tab=policy", "owner-set-package")
+		return
+	}
 	var id int64
 	if err := s.db.QueryRowContext(ctx, `SELECT id FROM projects WHERE name=?`, name).Scan(&id); err == nil {
 		noticeRedirect(w, r, "/projects/"+strconv.FormatInt(id, 10), "owner-set")
@@ -208,11 +223,5 @@ func (s *Server) uiSetOwner(w http.ResponseWriter, r *http.Request) {
 		noticeRedirect(w, r, "/builds/"+strconv.FormatInt(id, 10), "owner-set")
 		return
 	}
-	// A name with only private packages has no project or build to return to.
-	var eco string
-	if err := s.db.QueryRowContext(ctx, `SELECT eco FROM private_files WHERE name=? LIMIT 1`, name).Scan(&eco); err != nil {
-		s.serverError(w, r, err)
-		return
-	}
-	noticeRedirect(w, r, pkgPath(eco, name)+"?tab=policy", "owner-set-package")
+	http.Redirect(w, r, "/", http.StatusSeeOther)
 }

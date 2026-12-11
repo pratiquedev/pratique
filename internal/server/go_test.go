@@ -163,6 +163,13 @@ func TestGoChecksumDatabaseProxy(t *testing.T) {
 			t.Errorf("%s: %d", bad, code)
 		}
 	}
+	// An encoded slash must not let a tile or lookup path reach another path upstream.
+	w.files["/latest"] = []byte("signed tree")
+	for _, bad := range []string{"/go/sumdb/sum.golang.org/tile/..%2F..%2Flatest", "/go/sumdb/sum.golang.org/tile/8/..%2f..%2flatest", "/go/sumdb/sum.golang.org/lookup/example.com/lib@v1.0.0%2F..%2F..%2Flatest", "/go/sumdb/sum.golang.org/tile/8/0/x%3Fa"} {
+		if code, body := w.get(bad); code != http.StatusNotFound {
+			t.Errorf("%s: %d %q, want 404", bad, code, body)
+		}
+	}
 }
 
 func TestGoThreatDataAndRules(t *testing.T) {

@@ -163,3 +163,34 @@ func TestDeviceStartIsCappedPerAddress(t *testing.T) {
 		t.Fatalf("over the cap: %d %v", code, out)
 	}
 }
+
+// SCIM removal ends an approved device code too: a poll after it must not give a token.
+func TestDeviceCodeEndsWhenSCIMRemovesThePerson(t *testing.T) {
+	const email = "leaver@example.com"
+	for _, how := range []string{"PUT", "DELETE"} {
+		t.Run(how, func(t *testing.T) {
+			w := newWorld(t)
+			w.s.cfg.SCIMToken = testSCIMToken
+			w.s.cfg.Allowed = []string{"@example.com"}
+			w.s.cfg.AllowAnonymous = false
+			id := w.scimUser(email)
+			device, user := w.deviceStart()
+			if code, _, _ := w.form(w.sessionFor(email), "/connect/device/decide", url.Values{"code": {user}, "decision": {"approve"}}); code != 200 {
+				t.Fatalf("approve: %d", code)
+			}
+			if how == "DELETE" {
+				if st, out := w.scim(http.MethodDelete, "/Users/"+id, ""); st != 204 {
+					t.Fatalf("delete: %d %v", st, out)
+				}
+			} else if st, out := w.scim(http.MethodPut, "/Users/"+id, `{"userName":"`+email+`","active":false}`); st != 200 {
+				t.Fatalf("deactivate: %d %v", st, out)
+			}
+			st, out := w.devicePoll(device)
+			var tokens int
+			w.s.db.QueryRow(`SELECT count(*) FROM tokens WHERE owner=?`, email).Scan(&tokens)
+			if st != 400 || out["token"] != nil || tokens != 0 {
+				t.Errorf("poll after removal: %d %v, %d tokens; want 400 and no token", st, out, tokens)
+			}
+		})
+	}
+}

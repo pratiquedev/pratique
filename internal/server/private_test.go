@@ -331,7 +331,7 @@ func TestPrivatePackageOwnerCanBeChanged(t *testing.T) {
 	if _, page := w.page(admin, "/packages/pypi/acme-core?tab=policy"); !strings.Contains(page, "Only its owner can publish new versions") {
 		t.Fatal("the private package page should show its owner")
 	}
-	code, _, resp := w.form(admin, "/ownership", url.Values{"name": {"acme-core"}, "team": {""}})
+	code, _, resp := w.form(admin, "/ownership", url.Values{"name": {"acme-core"}, "eco": {"pypi"}, "team": {""}})
 	if loc := resp.Header.Get("Location"); code != 303 || !strings.HasPrefix(loc, "/packages/pypi/acme-core?tab=policy") {
 		t.Fatalf("change owner: %d to %q", code, loc)
 	}

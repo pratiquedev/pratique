@@ -132,6 +132,11 @@ func (s *Server) deviceToken(w http.ResponseWriter, r *http.Request) {
 		s.unavailable(w, err)
 		return
 	}
+	// The approver may have lost access since the approval, so check again before a token exists.
+	if _, ok := s.userFor(ctx, owner, false); !ok {
+		writeJSON(w, http.StatusBadRequest, map[string]string{"error": "access_denied"})
+		return
+	}
 	tokenName := "connect: " + name
 	plain, err := s.createToken(ctx, owner, tokenName, tokenOptions{}, deviceTokenTTL)
 	if err != nil {

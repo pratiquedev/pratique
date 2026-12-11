@@ -234,6 +234,7 @@ func npmFacts(doc *npmDoc, now time.Time) map[string]policy.Facts {
 func pypiFacts(doc *pypiDoc, license string, now time.Time) map[string]policy.Facts {
 	type info struct {
 		at         time.Time
+		first      time.Time
 		provenance bool
 		files      int
 		allYanked  bool
@@ -256,8 +257,12 @@ func pypiFacts(doc *pypiDoc, license string, now time.Time) map[string]policy.Fa
 		} else {
 			e.allYanked = false
 		}
-		if t := f.uploaded(); t.After(e.at) {
+		t := f.uploaded()
+		if t.After(e.at) {
 			e.at = t
+		}
+		if !t.IsZero() && (e.first.IsZero() || t.Before(e.first)) {
+			e.first = t
 		}
 		if f.Provenance != nil {
 			e.provenance = true
@@ -274,7 +279,7 @@ func pypiFacts(doc *pypiDoc, license string, now time.Time) map[string]policy.Fa
 	var previousAt time.Time
 	for i, v := range versions {
 		e := byVersion[v]
-		f := policy.Facts{License: license, Established: established, Idle: now.Sub(byVersion[versions[len(versions)-1]].at)}
+		f := policy.Facts{License: license, Established: established, Idle: now.Sub(byVersion[versions[len(versions)-1]].at), FirstFile: e.first}
 		if e.allYanked && e.files > 0 {
 			f.Deprecated = "yanked by its maintainer"
 			if e.yankReason != "" {

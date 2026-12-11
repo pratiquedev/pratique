@@ -275,3 +275,39 @@ func TestEventRetentionKeepsTheChainCheckable(t *testing.T) {
 		}
 	})
 }
+
+// A database writer must not get the retention job to remove changed rows and sign the removal.
+func TestEventRetentionStopsOnAChangedRow(t *testing.T) {
+	ctx := context.Background()
+	setup := func(t *testing.T) *world {
+		w := newWorld(t)
+		_, priv := auditKeypair(t)
+		w.s.cfg.AuditKey = priv
+		w.s.cfg.EventsDays = 30
+		seedEvents(t, w, 3)
+		w.advance(40 * 24 * time.Hour)
+		seedEvents(t, w, 2)
+		return w
+	}
+	count := func(w *world) (n int) {
+		w.s.db.QueryRow(`SELECT count(*) FROM events`).Scan(&n)
+		return n
+	}
+	for name, c := range map[string]struct{ sql, want string }{
+		"back-dated recent rows":              {`UPDATE events SET ts=0 WHERE id < (SELECT max(id) FROM events)`, "doesn't match its hash"},
+		"old row without signature":           {`UPDATE events SET sig='' WHERE id=(SELECT min(id) FROM events)`, "no valid signature"},
+		"all rows back-dated, hashes cleared": {`UPDATE events SET ts=0, prev=NULL, hash=NULL, sig=NULL`, "has no hash"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			w := setup(t)
+			if _, err := w.s.db.Exec(c.sql); err != nil {
+				t.Fatal(err)
+			}
+			w.s.db.Exec(`UPDATE chain_head SET hash='' WHERE id=1 AND (SELECT count(*) FROM events WHERE hash IS NOT NULL)=0`)
+			err := w.s.pruneEvents(ctx)
+			if err == nil || !strings.Contains(err.Error(), c.want) || count(w) != 5 {
+				t.Errorf("prune: err=%v events=%d, want an error with %q and all 5 rows kept", err, count(w), c.want)
+			}
+		})
+	}
+}

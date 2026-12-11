@@ -119,6 +119,16 @@ func (s *Server) teamsOfPerson(ctx context.Context, email string, mapping map[st
 	if err != nil {
 		return nil, err
 	}
+	// For a person SCIM provisions, SCIM alone decides who is in a group that SCIM manages, so a
+	// group remembered from sign-in doesn't outlive a removal there.
+	managed, err := s.queryStrings(ctx, `SELECT name FROM people_groups WHERE EXISTS (SELECT 1 FROM people WHERE email=?)`, email)
+	if err != nil {
+		return nil, err
+	}
+	for i := range managed {
+		managed[i] = strings.ToLower(managed[i])
+	}
+	remembered = slices.DeleteFunc(remembered, func(g string) bool { return slices.Contains(managed, strings.ToLower(g)) })
 	var out []string
 	for _, g := range append(remembered, fromSCIM...) {
 		out = append(out, mapping[strings.ToLower(g)]...)

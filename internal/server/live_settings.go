@@ -361,6 +361,9 @@ func (s *Server) watchSettings(ctx context.Context, every time.Duration) {
 
 // validateSettings checks what configFromEnv checks for these settings, in words for the UI.
 func validateSettings(c Config) error {
+	if strings.ContainsAny(c.OIDCIssuer, "?#") {
+		return errors.New("the OIDC issuer must be an address without a query")
+	}
 	if c.OIDCIssuer != "" {
 		if !feedURLAllowed(c.OIDCIssuer) {
 			return errors.New("the OIDC issuer must be an https address")
@@ -546,6 +549,17 @@ func (s *Server) uiSetConfig(w http.ResponseWriter, r *http.Request) {
 		refuse(err)
 		return
 	}
+	// The check below signs in to the address with the secret, so a new address needs the secret
+	// entered again. Otherwise a change of the address alone would send the kept secret to it.
+	prev := s.conf()
+	if next.LDAPURL != prev.LDAPURL && next.LDAPBindPassword != "" && (s.locked["ldap_bind_password"] || strings.TrimSpace(r.PostFormValue("ldap_bind_password")) == "") {
+		refuse(errors.New("enter the bind password again to change the directory URL. If the password is set in the environment, set the URL there too"))
+		return
+	}
+	if next.OIDCIssuer != prev.OIDCIssuer && next.OIDCClientSecret != "" && (s.locked["oidc_client_secret"] || strings.TrimSpace(r.PostFormValue("oidc_client_secret")) == "") {
+		refuse(errors.New("enter the client secret again to change the issuer. If the secret is set in the environment, set the issuer there too"))
+		return
+	}
 	// A setting that can't reach the identity provider would lock people out, so try it first.
 	if err := s.checkSignIn(ctx, section, next); err != nil {
 		refuse(err)
@@ -608,8 +622,18 @@ func (s *Server) checkSignIn(ctx context.Context, section string, c Config) erro
 	defer cancel()
 	switch {
 	case section == "oidc" && c.OIDCIssuer != "":
-		if _, err := oidc.NewProvider(oidc.ClientContext(ctx, s.plain), c.OIDCIssuer); err != nil {
-			return fmt.Errorf("Pratique couldn't read the issuer's configuration at %s: %v", c.OIDCIssuer, err)
+		// The library's error quotes the response, so it goes to the log and not to the page. A
+		// redirect to another address would make this a way to read from it.
+		client := *s.plain
+		client.CheckRedirect = func(next *http.Request, via []*http.Request) error {
+			if len(via) >= 5 || next.URL.Host != via[0].URL.Host || next.URL.Scheme != via[0].URL.Scheme {
+				return errors.New("the issuer redirects to another address")
+			}
+			return nil
+		}
+		if _, err := oidc.NewProvider(oidc.ClientContext(ctx, &client), c.OIDCIssuer); err != nil {
+			slog.Warn("issuer check failed", "issuer", c.OIDCIssuer, "err", err)
+			return fmt.Errorf("Pratique couldn't read the issuer's configuration at %s", c.OIDCIssuer)
 		}
 	case section == "saml" && c.SAMLMetadata != "":
 		raw, err := s.fetchSAMLMetadata(ctx, c.SAMLMetadata)

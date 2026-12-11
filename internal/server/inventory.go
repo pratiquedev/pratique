@@ -92,7 +92,7 @@ func parseNPMLock(data []byte) ([]projectPackage, error) {
 			Version string `json:"version"`
 			Link    bool   `json:"link"`
 		} `json:"packages"`
-		Dependencies map[string]json.RawMessage `json:"dependencies"`
+		Dependencies json.RawMessage `json:"dependencies"`
 	}
 	if err := json.Unmarshal(data, &doc); err != nil {
 		return nil, fmt.Errorf("reading the lockfile: %w", err)
@@ -109,22 +109,27 @@ func parseNPMLock(data []byte) ([]projectPackage, error) {
 		}
 		out = append(out, projectPackage{"npm", name, p.Version})
 	}
-	if len(doc.Packages) == 0 {
-		out = walkNPMv1(doc.Dependencies, out)
+	if len(doc.Packages) == 0 && len(doc.Dependencies) > 0 {
+		// One decode builds the whole tree, so a deep file isn't copied once per level. An entry of
+		// the wrong type is skipped.
+		var deps map[string]npmV1Dep
+		var wrongType *json.UnmarshalTypeError
+		if err := json.Unmarshal(doc.Dependencies, &deps); err != nil && !errors.As(err, &wrongType) {
+			return nil, fmt.Errorf("reading the lockfile: %w", err)
+		}
+		out = walkNPMv1(deps, out)
 	}
 	return out, nil
 }
 
+type npmV1Dep struct {
+	Version      string              `json:"version"`
+	Dependencies map[string]npmV1Dep `json:"dependencies"`
+}
+
 // walkNPMv1 reads the older nested format, which lockfile version 1 uses.
-func walkNPMv1(deps map[string]json.RawMessage, out []projectPackage) []projectPackage {
-	for name, raw := range deps {
-		var d struct {
-			Version      string                     `json:"version"`
-			Dependencies map[string]json.RawMessage `json:"dependencies"`
-		}
-		if json.Unmarshal(raw, &d) != nil {
-			continue
-		}
+func walkNPMv1(deps map[string]npmV1Dep, out []projectPackage) []projectPackage {
+	for name, d := range deps {
 		if d.Version != "" && !strings.Contains(d.Version, ":") {
 			out = append(out, projectPackage{"npm", name, d.Version})
 		}

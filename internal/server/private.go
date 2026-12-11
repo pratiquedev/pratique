@@ -152,7 +152,17 @@ func (s *Server) insertPrivate(ctx context.Context, tx interface {
 		return false, err
 	}
 	n, err := res.RowsAffected()
-	return n > 0, err
+	if err != nil || n == 0 {
+		return false, err
+	}
+	if current == "" && owner != "" {
+		// A freed name: the first publisher after the free owns every row, so the claim holds.
+		// ponytail: not atomic with the insert outside a transaction; a crash between the two leaves the name free.
+		if _, err := tx.ExecContext(ctx, `UPDATE private_files SET owner=? WHERE eco=? AND name=? AND owner=''`, owner, eco, name); err != nil {
+			return false, err
+		}
+	}
+	return true, nil
 }
 
 // --- npm
@@ -249,6 +259,7 @@ func (s *Server) npmPublish(w http.ResponseWriter, r *http.Request, name string)
 	defer tx.Rollback()
 	inserted, err := s.insertPrivate(ctx, tx, principalOf(r), "npm", name, version, file, sum, size, metaOut)
 	if err != nil {
+		tx.Rollback() // publishFailed writes an audit event on another connection
 		s.publishFailed(w, r, err)
 		return
 	}
