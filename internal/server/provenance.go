@@ -187,12 +187,16 @@ var provenanceIncidentDetail = map[string]string{
 
 func (s *Server) reachedUs(ctx context.Context, eco, name, version string) bool {
 	var n int
-	err := s.db.QueryRowContext(ctx, `SELECT
-		EXISTS (SELECT 1 FROM events WHERE eco=? AND name=? AND version=? AND action='cleared') +
-		EXISTS (SELECT 1 FROM project_packages WHERE eco=? AND name=? AND version=?) +
-		EXISTS (SELECT 1 FROM build_items WHERE eco=? AND name=? AND version=?)`,
+	err := s.db.QueryRowContext(ctx, `SELECT count(*) FROM (
+		SELECT 1 AS x FROM events WHERE eco=? AND name=? AND version=? AND action='cleared'
+		UNION ALL SELECT 1 FROM project_packages WHERE eco=? AND name=? AND version=?
+		UNION ALL SELECT 1 FROM build_items WHERE eco=? AND name=? AND version=?) AS uses`,
 		eco, name, version, eco, name, version, eco, name, version).Scan(&n)
-	return err != nil || n > 0 // can't tell: flag it rather than miss it
+	if err != nil {
+		slog.Error("provenance incident check failed", "err", err, "name", name)
+		return true // can't tell: flag it rather than miss it
+	}
+	return n > 0
 }
 
 // checkProvenance returns a release's status. An error means the answer isn't known yet.
