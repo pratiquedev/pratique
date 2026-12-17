@@ -52,8 +52,14 @@ func TestForgedProvenanceIsFlagged(t *testing.T) {
 	if got := provenanceStatus(w, "forged", "1.0.0"); got != "invalid" {
 		t.Fatalf("status %q", got)
 	}
-	if w.incidents(policy.ProvenanceInvalid) == 0 {
-		t.Fatal("a failed signature should open an incident")
+	if w.incidents(policy.ProvenanceInvalid) != 0 {
+		t.Fatal("nothing downloaded it yet, so it's a warning, not an incident")
+	}
+	if code, _ := w.get("/npm/forged/-/forged-1.0.0.tgz"); code != 200 {
+		t.Fatalf("warn mode lets it through: %d", code)
+	}
+	if w.incidents(policy.ProvenanceInvalid) != 1 {
+		t.Fatal("downloading a release whose signature fails should open an incident")
 	}
 	v := w.verdictFor("npm", "forged", "1.0.0")
 	if !v.OK || !strings.Contains(signalCodes(v), policy.ProvenanceInvalid) {
@@ -113,8 +119,16 @@ func TestRepositoryChangesAreFlagged(t *testing.T) {
 	if !strings.Contains(signalCodes(v), policy.ProvenanceRepo) {
 		t.Fatalf("a new repository should be flagged: %q", signalCodes(v))
 	}
+	if w.incidents(policy.ProvenanceRepo) != 0 {
+		t.Fatal("nothing downloaded or uses 1.0.2, so it's a warning, not an incident")
+	}
+	// Downloaded before the check finished: now it's an incident.
+	w.s.logEvent(t.Context(), event{Actor: "dev", Eco: "npm", Name: "moved", Version: "1.0.2", Action: "cleared"})
+	if err := w.s.flagRepoChange(t.Context(), "npm", "moved", "1.0.2"); err != nil {
+		t.Fatal(err)
+	}
 	if w.incidents(policy.ProvenanceRepo) != 1 {
-		t.Fatal("it should open an incident")
+		t.Fatal("a downloaded release from a new repository should open an incident")
 	}
 }
 

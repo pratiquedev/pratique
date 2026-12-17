@@ -154,8 +154,8 @@ func (s *Server) runProvenanceChecks(ctx context.Context) error {
 			status, id.Repo, id.Workflow, id.Commit, detail, s.now().Unix(), it.eco, it.name, it.version); err != nil {
 			return err
 		}
-		if status == "invalid" {
-			s.openIncident(ctx, policy.ProvenanceInvalid, it.eco, it.name, it.version, "its build provenance doesn't verify")
+		if status == "invalid" && s.reachedUs(ctx, it.eco, it.name, it.version) {
+			s.openIncident(ctx, policy.ProvenanceInvalid, it.eco, it.name, it.version, provenanceIncidentDetail[policy.ProvenanceInvalid])
 		}
 		if status == "verified" {
 			if err := s.flagRepoChange(ctx, it.eco, it.name, it.version); err != nil {
@@ -171,10 +171,32 @@ func (s *Server) flagRepoChange(ctx context.Context, eco, name, version string) 
 	if err != nil {
 		return err
 	}
-	if r, ok := rows[version]; ok && (r.ChangedFrom != "" || r.PinMismatch) {
-		s.openIncident(ctx, policy.ProvenanceRepo, eco, name, version, "it was built from a different repository than expected")
+	if r, ok := rows[version]; ok && (r.ChangedFrom != "" || r.PinMismatch) && s.reachedUs(ctx, eco, name, version) {
+		s.openIncident(ctx, policy.ProvenanceRepo, eco, name, version, provenanceIncidentDetail[policy.ProvenanceRepo])
 	}
 	return nil
+}
+
+// A provenance warning is an incident only once the release has reached us: downloaded, or listed by a
+// project or build. Before that it's a signal on the package's page and in the policy, which holds the
+// release when the rule blocks; serveArtifact opens the incident if a warned release is downloaded later.
+var provenanceIncidentDetail = map[string]string{
+	policy.ProvenanceInvalid: "its build provenance doesn't verify",
+	policy.ProvenanceRepo:    "it was built from a different repository than expected",
+}
+
+func (s *Server) reachedUs(ctx context.Context, eco, name, version string) bool {
+	var n int
+	err := s.db.QueryRowContext(ctx, `SELECT count(*) FROM (
+		SELECT 1 AS x FROM events WHERE eco=? AND name=? AND version=? AND action='cleared'
+		UNION ALL SELECT 1 FROM project_packages WHERE eco=? AND name=? AND version=?
+		UNION ALL SELECT 1 FROM build_items WHERE eco=? AND name=? AND version=?) AS uses`,
+		eco, name, version, eco, name, version, eco, name, version).Scan(&n)
+	if err != nil {
+		slog.Error("provenance incident check failed", "err", err, "name", name)
+		return true // can't tell: flag it rather than miss it
+	}
+	return n > 0
 }
 
 // checkProvenance returns a release's status. An error means the answer isn't known yet.

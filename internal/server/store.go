@@ -455,6 +455,11 @@ func (s *Server) serveArtifact(w http.ResponseWriter, r *http.Request, a artifac
 		clientRefusal(w, r, http.StatusForbidden, fmt.Sprintf("pratique: %s %s@%s: %s.%s %s", v.Status(), a.Name, a.Version, v.Reason, refusalAdvice(v.Rule), s.exceptionHint(a.Eco, a.Name, a.Version)))
 		return
 	}
+	for _, sig := range v.Signals {
+		if detail, ok := provenanceIncidentDetail[sig.Code]; ok {
+			s.openIncident(ctx, sig.Code, a.Eco, a.Name, a.Version, detail) // let through with a warning
+		}
+	}
 	if a.Declared == "" {
 		s.refuse(w, r, base, "no-hash", "the registry declares no hash for this file")
 		return
