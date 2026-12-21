@@ -43,6 +43,8 @@ func (s *Server) packageVersions(ctx context.Context, eco, name string) (map[str
 		return s.mavenVersions(ctx, name)
 	case "nuget":
 		return s.nugetVersions(ctx, name)
+	case "terraform":
+		return s.terraformVersions(ctx, name)
 	case "npm":
 		doc, err := s.npmLoad(ctx, name)
 		if err != nil {
@@ -170,6 +172,11 @@ func (s *Server) artifactFor(ctx context.Context, eco, name, version string) (ar
 	}
 	if eco == "nuget" {
 		return s.nugetArtifact(ctx, name, version)
+	}
+	if eco == "terraform" {
+		// A provider has one archive a platform. The one most builds run on stands for the version.
+		a, _, err := s.terraformArtifact(ctx, name, version, "linux", "amd64")
+		return a, err
 	}
 	if g, a, ok := strings.Cut(name, ":"); ok && eco == "maven" {
 		return s.mavenArtifact(ctx, mavenPath{Group: g, Artifact: a, Version: version, File: a + "-" + version + ".jar"})

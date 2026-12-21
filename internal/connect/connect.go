@@ -78,6 +78,7 @@ type State struct {
 	Maven           bool `json:"maven,omitempty"`
 	Gradle          bool `json:"gradle,omitempty"`
 	NuGet           bool `json:"nuget,omitempty"`
+	Terraform       bool `json:"terraform,omitempty"`
 	// Created lists files login created, which logout deletes again once they are empty.
 	Created []string `json:"created,omitempty"`
 }
@@ -389,6 +390,20 @@ func (e *Env) prepare(server *url.URL) (*State, error) {
 			st.noteCreated(e.nugetConfigPath())
 		}
 	}
+	// Terraform only talks to a registry over HTTPS.
+	if server.Scheme == "https" && e.hasTerraform() {
+		config, err := readFile(e.terraformConfigPath())
+		if err != nil {
+			return nil, err
+		}
+		if _, err := setTerraformConfig(config, "", ""); err != nil {
+			return nil, fmt.Errorf("%s %w", e.terraformConfigPath(), err)
+		}
+		st.Terraform = true
+		if fresh {
+			st.noteCreated(e.terraformConfigPath())
+		}
+	}
 	return st, nil
 }
 
@@ -534,6 +549,20 @@ func (e *Env) Configure(server *url.URL, token string) error {
 			return err
 		}
 		e.printf("  nuget      %s\n", e.nugetConfigPath())
+	}
+
+	if st.Terraform {
+		config, err := readFile(e.terraformConfigPath())
+		if err != nil {
+			return err
+		}
+		if config, err = setTerraformConfig(config, base, token); err != nil {
+			return fmt.Errorf("%s %w", e.terraformConfigPath(), err)
+		}
+		if err := writeFile(e.terraformConfigPath(), []byte(config), 0o600); err != nil {
+			return err
+		}
+		e.printf("  terraform  %s\n", e.terraformConfigPath())
 	}
 
 	if old != "" && old != token {
@@ -682,6 +711,15 @@ func (e *Env) Disconnect() error {
 			return err
 		}
 	}
+	if st.Terraform {
+		config, err := readFile(e.terraformConfigPath())
+		if err != nil {
+			return err
+		}
+		if err := e.putBack(st, e.terraformConfigPath(), removeBlock(config), 0o600); err != nil {
+			return err
+		}
+	}
 	return os.Remove(e.statePath())
 }
 
@@ -759,6 +797,10 @@ func (e *Env) Doctor() bool {
 		script, _ := readFile(e.gradleInitPath())
 		check(strings.Contains(script, "'"+base+"/maven/'"), "gradle", "init script "+e.gradleInitPath())
 	}
+	if st.Terraform {
+		config, _ := readFile(e.terraformConfigPath())
+		check(strings.Contains(config, `"`+base+`/terraform/v1/providers/"`), "terraform", "registry in "+e.terraformConfigPath())
+	}
 	if st.NuGet {
 		config, _ := readFile(e.nugetConfigPath())
 		check(strings.Contains(config, `value="`+base+`/nuget/v3/index.json"`), "nuget", "source in "+e.nugetConfigPath())
@@ -805,7 +847,7 @@ func (e *Env) Status() error {
 	for _, t := range []struct {
 		on   bool
 		name string
-	}{{st.PipCommand != "", "pip"}, {st.UV, "uv"}, {st.GoProxySet, "go"}, {st.Composer, "composer"}, {st.Maven, "maven"}, {st.Gradle, "gradle"}, {st.NuGet, "nuget"}} {
+	}{{st.PipCommand != "", "pip"}, {st.UV, "uv"}, {st.GoProxySet, "go"}, {st.Composer, "composer"}, {st.Maven, "maven"}, {st.Gradle, "gradle"}, {st.NuGet, "nuget"}, {st.Terraform, "terraform"}} {
 		if t.on {
 			tools = append(tools, t.name)
 		}

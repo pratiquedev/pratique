@@ -67,6 +67,8 @@ upstreams:                              # these are the defaults
   gradle_plugins: https://plugins.gradle.org/m2
   nuget: https://api.nuget.org/v3/index.json        # a NuGet V3 service index
   composer_dist_hosts: [codeload.github.com, api.github.com, gitlab.com, bitbucket.org]
+  terraform: https://registry.terraform.io          # a registry that also has the v2 API, for dates
+  terraform_download_hosts: [releases.hashicorp.com, github.com, release-assets.githubusercontent.com, objects.githubusercontent.com]
 
 access:
   require_tokens: true                  # also require a token on a local address
@@ -96,6 +98,7 @@ quarantine:
   go: 7d
   maven: 7d
   nuget: 7d
+  terraform: 7d
   packages:
     - { registry: npm, name: typescript, hold: 1d }
     - { registry: python, name: some-risky-package, hold: 30d }

@@ -82,7 +82,23 @@ func parseLockfile(file string, data []byte) ([]projectPackage, bool, error) {
 		list, err := parseNuGetLock(data)
 		return list, true, err
 	}
+	if base == ".terraform.lock.hcl" {
+		return parseTerraformLock(data), true, nil
+	}
 	return nil, false, nil
+}
+
+var terraformLockRe = regexp.MustCompile(`(?m)^provider "registry\.terraform\.io/([^/"]+/[^/"]+)" \{\s*version\s*=\s*"([^"]+)"`)
+
+// parseTerraformLock reads the public registry's providers in .terraform.lock.hcl. A provider from
+// another registry is someone's own, and its name has no reason to be looked up outside. Modules
+// aren't in the file: Terraform keeps no lock file for them.
+func parseTerraformLock(data []byte) []projectPackage {
+	var out []projectPackage
+	for _, m := range terraformLockRe.FindAllSubmatch(data, -1) {
+		out = append(out, projectPackage{"terraform", strings.ToLower(string(m[1])), string(m[2])})
+	}
+	return out
 }
 
 func parseNPMLock(data []byte) ([]projectPackage, error) {
@@ -689,7 +705,7 @@ func (s *Server) uiUploadLockfile(w http.ResponseWriter, r *http.Request) {
 	}
 	list, known, err := parseLockfile(header.Filename, data)
 	if !known {
-		s.message(w, r, http.StatusBadRequest, "That lockfile wasn't added", "Pratique reads package-lock.json, npm-shrinkwrap.json, yarn.lock, pnpm-lock.yaml, composer.lock, uv.lock, poetry.lock, requirements.txt, go.sum, gradle.lockfile and packages.lock.json. Upload one with its usual name.")
+		s.message(w, r, http.StatusBadRequest, "That lockfile wasn't added", "Pratique reads package-lock.json, npm-shrinkwrap.json, yarn.lock, pnpm-lock.yaml, composer.lock, uv.lock, poetry.lock, requirements.txt, go.sum, gradle.lockfile, packages.lock.json and .terraform.lock.hcl. Upload one with its usual name.")
 		return
 	}
 	if err != nil {
@@ -845,7 +861,7 @@ func runInventory(args []string) error {
 // readLockfile reads a file if its name is one a lockfile could have.
 func readLockfile(p string) ([]byte, error) {
 	base := filepath.Base(p)
-	if _, known := lockfile.Sources[base]; !known && !lockfile.IsRequirements(base) && base != "go.sum" && base != "gradle.lockfile" && base != "packages.lock.json" {
+	if _, known := lockfile.Sources[base]; !known && !lockfile.IsRequirements(base) && base != "go.sum" && base != "gradle.lockfile" && base != "packages.lock.json" && base != ".terraform.lock.hcl" {
 		return nil, nil
 	}
 	return os.ReadFile(p)

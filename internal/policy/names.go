@@ -14,7 +14,7 @@ func NormalizeName(eco, name string) string {
 	switch eco {
 	case "pypi":
 		return NormalizePyPI(name)
-	case "composer", "nuget":
+	case "composer", "nuget", "terraform":
 		return strings.ToLower(name)
 	}
 	return name

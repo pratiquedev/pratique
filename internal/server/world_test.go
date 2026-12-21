@@ -33,6 +33,7 @@ type world struct {
 	docs     map[string]string
 	osv      map[string]string
 	modified map[string]time.Time // a Last-Modified header to send with a path
+	headers  map[string][2]string // one more header to send with a path
 	osvDown  atomic.Bool
 	upstream atomic.Int64
 }
@@ -70,6 +71,9 @@ func newWorld(t *testing.T) *world {
 		if at, ok := w.modified[r.URL.Path]; ok {
 			rw.Header().Set("Last-Modified", at.UTC().Format(http.TimeFormat))
 		}
+		if h, ok := w.headers[r.URL.Path]; ok {
+			rw.Header().Set(h[0], h[1])
+		}
 		if d, ok := w.docs[r.URL.EscapedPath()]; ok {
 			io.WriteString(rw, d)
 			return
@@ -87,6 +91,7 @@ func newWorld(t *testing.T) *world {
 		GoProxy: w.up.URL, GoSumDB: w.up.URL, NPMUpstream: w.up.URL, PyPIUpstream: w.up.URL, PyPIFiles: w.up.URL, OSVURL: w.up.URL,
 		OSVFeedURL: w.up.URL, PackagistURL: w.up.URL, PackagistAPI: w.up.URL,
 		MavenUpstream: w.up.URL + "/maven2", GradlePluginsUpstream: w.up.URL + "/m2", NuGetUpstream: w.up.URL + "/nuget-up/v3/index.json",
+		TerraformUpstream: w.up.URL + "/tf",
 	}
 	applyTestBackends(t, &cfg)
 	s, err := newServer(cfg)
@@ -96,6 +101,7 @@ func newWorld(t *testing.T) *world {
 	s.blockedMaxAge = 0 // tests change things and look straight away
 	t.Cleanup(func() { s.db.Close() })
 	s.now = func() time.Time { return clock }
+	s.githubArchives = w.up.URL + "/codeload"
 	w.s = s
 	w.front = httptest.NewServer(s.routes())
 	s.cfg.PublicURL = w.front.URL

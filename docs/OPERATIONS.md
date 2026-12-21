@@ -93,7 +93,7 @@ curl -fsSL https://pratique.example.com/connect/install.sh | sh
 ```
 
 It signs in through the browser with a short code, so it works over SSH too, then sets up npm, pnpm, Yarn, Bun,
-pip, uv, Go, Composer, Maven, Gradle and NuGet, whichever are installed. The token can't publish, lasts 90 days, and shows on the
+pip, uv, Go, Composer, Maven, Gradle, NuGet and Terraform, whichever are installed. The token can't publish, lasts 90 days, and shows on the
 person's **Tokens** page as `connect: <hostname>`. `pratique-connect doctor` checks every tool, including
 settings that override it, `status` shows the connection, `update` installs the server's current build, and
 `pratique-connect logout` revokes the token and undoes the changes. The Docker
@@ -677,6 +677,7 @@ plugins.gradle.org
 plugins-artifacts.gradle.org
 api.nuget.org
 www.nuget.org
+registry.terraform.io
 ```
 
 These registries sit behind CDNs with changing addresses, so blocking by IP is unreliable. It's
@@ -963,6 +964,79 @@ Know these limits:
 - **Registration leaf documents aren't served.** Clients read the index, where every leaf is inline.
 - **Typosquat, install script, publisher, license and provenance rules don't apply.** nuget.org prefix
   reservation guards popular names, and the rest isn't in the protocol.
+
+## Terraform
+
+Terraform uses `/terraform/v1/providers/` and `/terraform/v1/modules/`, the two services of the Terraform registry
+protocol. Upstream is [registry.terraform.io](https://registry.terraform.io). `PRATIQUE_TERRAFORM_UPSTREAM` points
+at another registry, which must also have the public registry's v2 API, because the dates come from there.
+
+Terraform has no mirror setting that covers modules. So send the two services of the public registry to Pratique
+in the CLI configuration file, `~/.terraformrc` on macOS and Linux and `%APPDATA%\terraform.rc` on Windows:
+
+```hcl
+host "registry.terraform.io" {
+  services = {
+    "providers.v1" = "https://pratique.example.com/terraform/v1/providers/"
+    "modules.v1"   = "https://pratique.example.com/terraform/v1/modules/"
+  }
+}
+credentials "registry.terraform.io" {
+  token = "YOUR_TOKEN"
+}
+```
+
+The `source` lines in `.tf` files and the provider addresses in `.terraform.lock.hcl` stay as they are, and a
+module that another module uses comes through Pratique too. Terraform sends the token as a Bearer token.
+Remove both blocks together: the `credentials` block on its own would send the Pratique token to the public
+registry. `pratique-connect` adds both as one marked block, in the file `TF_CLI_CONFIG_FILE` names when that is
+set. It refuses a file that already has settings for `registry.terraform.io`, and it skips Terraform for a
+server on plain HTTP, because Terraform only talks to a registry over HTTPS.
+
+How it works:
+
+- **A provider is named `hashicorp/aws` and a module `terraform-aws-modules/vpc/aws`,** as Terraform writes
+  them. The registry ignores case, and Pratique uses the lower-case form, so `Azure/naming/azurerm` is
+  `azure/naming/azurerm`.
+- **A version's date is the registry's `published-at`,** from its v2 API. The version list of the protocol has
+  no dates. A version with no date isn't offered.
+- **The registry dates every version of a module again when it reads the repository again,** and a tag can have
+  moved by then. So those versions wait again. A version whose archive Pratique already served keeps its first
+  date, because the pin proves it's still the same commit.
+- **The version lists have only cleared versions,** so a constraint such as `~> 5.0` picks a version that can be
+  downloaded. A held version asked for by a lock file gets a 403 at the file.
+- **A provider archive is checked against the SHA-256 the registry states,** and pinned when first seen. The
+  checksum file and its signature pass through, so Terraform still verifies the signature, and the lock file
+  gets the checksums of every platform, as without Pratique.
+- **A module has no hash anywhere.** The registry names a commit on GitHub. Pratique downloads that commit's
+  archive and pins it at first sight. In firewall mode, which keeps no files, the pin is the commit. A version
+  that later points at another commit opens a hash-changed incident.
+- **Download links are signed.** Terraform sends no token when it follows a link, so each link is good for one
+  file, for 15 minutes, and is logged as the client that asked. The signature uses the secrets key: with
+  Postgres, set `PRATIQUE_SECRETS_KEY`, or the files need a token that Terraform doesn't send.
+- **Provider files come from `releases.hashicorp.com` and GitHub releases.** Set
+  `PRATIQUE_TERRAFORM_DOWNLOAD_HOSTS` to change that. Module archives come from `codeload.github.com`.
+- **Reserved names never go upstream.**
+- **`.terraform.lock.hcl` works with `pratique inventory`,** for providers. Terraform keeps no lock file for modules.
+- **`/.well-known/terraform.json` is served,** so a module can also be addressed as
+  `pratique.example.com/namespace/name/provider`, with `credentials "pratique.example.com"`.
+
+Know these limits:
+
+- **A module with a `git::`, GitHub or HTTP source doesn't use a registry,** so it doesn't come through
+  Pratique. Only registry sources do.
+- **OpenTofu's own registry isn't mirrored.** `registry.opentofu.org` holds different builds of the HashiCorp
+  providers, and its dates are in another API, so it needs support of its own. OpenTofu's default sources don't
+  come through Pratique.
+- **OSV has no records for Terraform,** so the vulnerability and malware checks have nothing to match.
+  Quarantine, blocks and exceptions apply. Custom feeds, and the typosquat, install script, publisher, license
+  and provenance rules, don't.
+- **Terraform prints only the status,** such as `403 Forbidden`. The reason is on the package's page in Pratique.
+- **Only modules at a commit on GitHub are served,** which is every module on the public registry. A private
+  registry that names another host isn't.
+- **A repository renamed on GitHub** has an archive folder with its new name, so its modules aren't found until
+  the registry reads it again.
+- **Pratique doesn't host private providers or modules.**
 
 ## Build records
 

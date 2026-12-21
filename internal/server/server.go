@@ -93,6 +93,9 @@ type Config struct {
 	MavenUpstream         string
 	GradlePluginsUpstream string // asked only for artifacts Maven Central doesn't have
 	NuGetUpstream         string // a NuGet V3 service index
+
+	TerraformUpstream      string   // a Terraform registry that also has the v2 API, for dates
+	TerraformDownloadHosts []string // HTTPS hosts provider files may come from
 }
 
 type Server struct {
@@ -117,6 +120,7 @@ type Server struct {
 	verifyAttestation func(bundle []byte, algorithm string, digest []byte) (buildIdentity, error) // replaced in tests
 	npmDocs           npmDocCache
 	nuget             nugetService
+	githubArchives    string // where a Terraform module's commit is downloaded from; replaced in tests
 	now               func() time.Time
 	ui                *uiT
 	limiter           loginLimiter
@@ -196,6 +200,10 @@ func configFromEnv() (Config, error) {
 		MavenUpstream:         strings.TrimRight(env("PRATIQUE_MAVEN_UPSTREAM", "https://repo1.maven.org/maven2"), "/"),
 		GradlePluginsUpstream: strings.TrimRight(env("PRATIQUE_GRADLE_PLUGINS_UPSTREAM", "https://plugins.gradle.org/m2"), "/"),
 		NuGetUpstream:         env("PRATIQUE_NUGET_UPSTREAM", "https://api.nuget.org/v3/index.json"),
+
+		TerraformUpstream: strings.TrimRight(env("PRATIQUE_TERRAFORM_UPSTREAM", "https://registry.terraform.io"), "/"),
+		// HashiCorp's own providers, and GitHub releases for everyone else's, which redirect to a storage host.
+		TerraformDownloadHosts: csvList(env("PRATIQUE_TERRAFORM_DOWNLOAD_HOSTS", "releases.hashicorp.com,github.com,release-assets.githubusercontent.com,objects.githubusercontent.com")),
 	}
 
 	var err error
@@ -353,6 +361,7 @@ func newServer(cfg Config) (*Server, error) {
 		return nil, err
 	}
 	s := &Server{blockedMaxAge: 30 * time.Second, cfg: cfg, db: db, store: store, scratch: scratch, holder: holder, now: time.Now, ui: ui, plain: &http.Client{Timeout: 15 * time.Second}}
+	s.githubArchives = "https://codeload.github.com"
 	s.http = &http.Client{
 		Timeout: 10 * time.Minute,
 		// Metadata must not be able to walk Pratique to arbitrary hosts through a redirect.
@@ -395,6 +404,9 @@ func (s *Server) routes() http.Handler {
 	mux.Handle("/go/", s.clientAuth(http.HandlerFunc(s.handleGo)))
 	mux.Handle("/maven/", s.clientAuth(http.HandlerFunc(s.handleMaven)))
 	mux.Handle("/nuget/", s.clientAuth(http.HandlerFunc(s.handleNuGet)))
+	mux.Handle("/terraform/v1/", s.clientAuth(http.HandlerFunc(s.handleTerraform)))
+	mux.HandleFunc("/terraform/files/", s.handleTerraformFile) // a signed link, or a token
+	mux.HandleFunc("GET /.well-known/terraform.json", s.terraformDiscovery)
 	mux.Handle("/mcp", s.mcpEndpoint())
 	mux.Handle("/api/inventory", s.clientAuth(http.HandlerFunc(s.handleInventory)))
 	mux.Handle("/api/builds", s.clientAuth(http.HandlerFunc(s.handleBuildReport)))
