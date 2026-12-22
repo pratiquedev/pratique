@@ -202,6 +202,7 @@ func (s *Server) handleMetrics(w http.ResponseWriter, r *http.Request) {
 		}
 		fmt.Fprintf(&b, "pratique_events_total{action=%q} %d\n", action, n)
 	}
+	fmt.Fprintf(&b, "# HELP pratique_audit_write_failures_total Events this instance couldn't write to the audit log since it started.\n# TYPE pratique_audit_write_failures_total counter\npratique_audit_write_failures_total %d\n", s.auditFailures.Load())
 	gauge("pratique_incidents_open", "Incidents waiting for review.", scalar(`SELECT count(*) FROM incidents WHERE resolved_at IS NULL`))
 	gauge("pratique_requests_pending", "Exception requests waiting for a decision.", scalar(`SELECT count(*) FROM requests WHERE status='pending'`))
 	gauge("pratique_artifacts", "Cached upstream files.", scalar(`SELECT count(*) FROM artifacts WHERE evicted_at=0`))

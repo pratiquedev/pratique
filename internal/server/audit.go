@@ -60,8 +60,12 @@ func (s *Server) logEvent(ctx context.Context, e event) {
 	if e.Action == "refused" || e.Action == "held" {
 		s.blockedDirty.Store(true)
 	}
-	ctx = context.WithoutCancel(ctx)
+	// Every append waits for the same row. The limit is SQLite's busy timeout, so a writer that holds
+	// the row too long costs events, which the metric shows, instead of every database connection.
+	ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), auditWriteTimeout)
+	defer cancel()
 	if err := s.appendEvent(ctx, e); err != nil {
+		s.auditFailures.Add(1)
 		slog.Error("audit log write failed", "err", err, "action", e.Action, "name", e.Name)
 	}
 }
@@ -106,58 +110,79 @@ func (s *Server) appendEventTx(ctx context.Context, tx *database.Tx, e event) er
 // removed event, which is the prev of the oldest one kept, so verify-log can start the chain there.
 const retentionMarker = "through hash "
 
-// pruneEvents removes events older than PRATIQUE_EVENTS_DAYS. The chain stays checkable: in the same
-// transaction it appends a chained, signed event naming the hash of the last removed event, and
-// verify-log accepts a log that starts mid-chain only when such an event names where it starts.
+var auditWriteTimeout = 10 * time.Second // replaced in tests
+
+// pruneBatch is how many ids one transaction of pruneEvents covers. Appends on every replica wait while
+// it checks and deletes them, so it is small enough to take well under a second.
+var pruneBatch int64 = 5000
+
+// pruneEvents removes events older than PRATIQUE_EVENTS_DAYS, a batch at a time. The chain stays
+// checkable: in the same transaction as each batch it appends a chained, signed event naming the hash of
+// the last removed event, and verify-log accepts a log that starts mid-chain only when such an event
+// names where it starts. A large first run leaves one such event per batch.
 func (s *Server) pruneEvents(ctx context.Context) error {
 	if s.cfg.EventsDays <= 0 {
 		return nil
 	}
+	var total int64
+	for {
+		n, err := s.pruneEventsBatch(ctx)
+		total += n
+		if err != nil || n == 0 {
+			if total > 0 {
+				slog.Info("removed old audit events", "events", total, "days", s.cfg.EventsDays)
+			}
+			return err
+		}
+	}
+}
+
+func (s *Server) pruneEventsBatch(ctx context.Context) (int64, error) {
 	tx, err := s.db.BeginTx(ctx, nil)
 	if err != nil {
-		return err
+		return 0, err
 	}
 	defer tx.Rollback()
 	// The head lock keeps appends out until this commits, so ids below the cut stay a prefix.
-	// ponytail: one DELETE under the lock, so the first run on a large log stalls logEvent until it
-	// finishes; prune in batches if that matters.
 	if _, err := tx.ExecContext(ctx, `UPDATE chain_head SET hash=hash WHERE id=1`); err != nil {
-		return err
+		return 0, err
 	}
 	cutoff := s.now().AddDate(0, 0, -s.cfg.EventsDays).Unix()
-	var keepFrom sql.NullInt64
+	var keepFrom, oldest sql.NullInt64
 	if err := tx.QueryRowContext(ctx, `SELECT min(id) FROM events WHERE ts>=?`, cutoff).Scan(&keepFrom); err != nil {
-		return err
+		return 0, err
 	}
 	if !keepFrom.Valid {
 		if err := tx.QueryRowContext(ctx, `SELECT coalesce(max(id),0)+1 FROM events`).Scan(&keepFrom); err != nil {
-			return err
+			return 0, err
 		}
+	}
+	if err := tx.QueryRowContext(ctx, `SELECT min(id) FROM events`).Scan(&oldest); err != nil {
+		return 0, err
+	}
+	if oldest.Valid && keepFrom.Int64 > oldest.Int64+pruneBatch {
+		keepFrom.Int64 = oldest.Int64 + pruneBatch
 	}
 	var n int64
 	var last string
 	err = tx.QueryRowContext(ctx, `SELECT count(*), coalesce((SELECT hash FROM events WHERE id<? ORDER BY id DESC LIMIT 1),'') FROM events WHERE id<?`,
 		keepFrom.Int64, keepFrom.Int64).Scan(&n, &last)
 	if err != nil || n == 0 {
-		return err
+		return 0, err
 	}
 	// The rows to remove must still be the ones that were written and signed. The cut comes from the
 	// stored ts, so a changed row stops the job instead of being removed and signed off.
 	if err := s.checkRowsToPrune(ctx, tx, keepFrom.Int64); err != nil {
-		return err
+		return 0, err
 	}
 	detail := fmt.Sprintf("removed %d events older than %d days, %s%s", n, s.cfg.EventsDays, retentionMarker, last)
 	if err := s.appendEventTx(ctx, tx, event{Actor: "pratique", Action: "setting", Rule: "retention", Detail: detail}); err != nil {
-		return err
+		return 0, err
 	}
 	if _, err := tx.ExecContext(ctx, `DELETE FROM events WHERE id<?`, keepFrom.Int64); err != nil {
-		return err
+		return 0, err
 	}
-	if err := tx.Commit(); err != nil {
-		return err
-	}
-	slog.Info("removed old audit events", "events", n, "days", s.cfg.EventsDays)
-	return nil
+	return n, tx.Commit()
 }
 
 // checkRowsToPrune recomputes the hash of each chained event below the cut, and checks its signature

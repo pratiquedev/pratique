@@ -647,8 +647,8 @@ checks the chain from there. A log that was cut without that record still fails.
 when you turn it on:
 
 - An `--anchor` older than the cut can't be found anymore, so use one newer than the retention period.
-- The first run on a large log removes many rows at once, and new events wait until it finishes. Turn
-  it on at a quiet time.
+- The first run on a large log removes them 5,000 at a time, and leaves one signed removal event per
+  batch. New events wait for a batch, not for the whole run.
 - Who-pulled, incidents and "malware after pull" use the downloads in this log. A package reported
   after its download events were removed won't show who pulled it or open that incident. Keep the
   period longer than you'd want to look back, and export the log first if you need it longer.
@@ -1222,6 +1222,10 @@ scrape_configs:
 Alert on `pratique_incidents_open > 0`, on `/readyz` failing, and on
 `pratique_feed_last_sync_timestamp_seconds` going stale. If the feed stops, the hourly recheck still
 runs, but new malware reports take longer to arrive.
+
+Alert on `pratique_audit_write_failures_total` rising too. An install isn't refused because its audit
+event couldn't be written, so this counter is how you learn the log has a gap. It counts per instance,
+from when that instance started.
 
 ## Firewall mode
 
