@@ -1000,9 +1000,7 @@ How it works:
   `azure/naming/azurerm`.
 - **A version's date is the registry's `published-at`,** from its v2 API. The version list of the protocol has
   no dates. A version with no date isn't offered.
-- **The registry dates every version of a module again when it reads the repository again,** and a tag can have
-  moved by then. So those versions wait again. A version whose archive Pratique already served keeps its first
-  date, because the pin proves it's still the same commit.
+- **A module's date isn't only the registry's.** See [How old a module version is](#how-old-a-module-version-is).
 - **The version lists have only cleared versions,** so a constraint such as `~> 5.0` picks a version that can be
   downloaded. A held version asked for by a lock file gets a 403 at the file.
 - **A provider archive is checked against the SHA-256 the registry states,** and pinned when first seen. The
@@ -1012,25 +1010,64 @@ How it works:
   archive and pins it at first sight. In firewall mode, which keeps no files, the pin is the commit. A version
   that later points at another commit opens a hash-changed incident.
 - **Download links are signed.** Terraform sends no token when it follows a link, so each link is good for one
-  file, for 15 minutes, and is logged as the client that asked. The signature uses the secrets key: with
-  Postgres, set `PRATIQUE_SECRETS_KEY`, or the files need a token that Terraform doesn't send.
+  file, for 15 minutes, and is logged as the client that asked. The signing key is made on first start and kept
+  in the database, so every replica uses the same one and there is nothing to set.
 - **Provider files come from `releases.hashicorp.com` and GitHub releases.** Set
   `PRATIQUE_TERRAFORM_DOWNLOAD_HOSTS` to change that. Module archives come from `codeload.github.com`.
 - **Reserved names never go upstream.**
-- **`.terraform.lock.hcl` works with `pratique inventory`,** for providers. Terraform keeps no lock file for modules.
+- **`pratique inventory` reads `.terraform.lock.hcl`** for providers, and `.terraform/modules/modules.json` for
+  modules. Terraform keeps no lock file for modules, and `terraform init` writes that list, so run the command
+  after it.
+- **`pratique lockcheck` reads the same list** and fails for a module that came from a git repository, an
+  archive or another registry. See the limits below.
+- **A custom threat feed can name a provider or a module.** In a blocklist, write
+  `terraform hashicorp/null 3.2.3 reason`. In an OSV feed, use the ecosystem `Terraform`.
 - **`/.well-known/terraform.json` is served,** so a module can also be addressed as
   `pratique.example.com/namespace/name/provider`, with `credentials "pratique.example.com"`.
+
+### How old a module version is
+
+The registry dates a module's versions when it reads the repository, and it reads it again from time to time.
+Every version then has a new date, although nothing was published. A tag can also have moved by then. So
+Pratique keeps its own record of which commit each version is, and uses the oldest date it can stand behind:
+
+- **The registry's date,** when nothing else is known.
+- **The first time Pratique saw the version at this commit.** When a module is first listed, Pratique asks the
+  registry for the commit of every version, in the background. A later new date from the registry then changes
+  nothing, as long as the commit is the same.
+- **The date the commit was merged into the default branch on GitHub.** GitHub sets that date, and a
+  repository's owner can't choose it. Pratique asks only for versions that are still in quarantine, once for
+  each commit. A commit that a release bot pushed without a pull request has no such date.
+
+A version that names another commit than before is a moved tag. It waits out quarantine again, whatever the
+registry's date says, and an exception granted for the old commit ends.
+
+The merge date changes what age means: a version clears when its code has been on the default branch for the
+quarantine time, even if the tag is new. To use only the registry's date and Pratique's own record, set
+`PRATIQUE_MODULE_COMMIT_AGE=false`, or `quarantine.module_commit_age: false` in the config file.
+
+GitHub allows 60 questions an hour without a token. A module with many versions that the registry just dated
+again needs more. Set `PRATIQUE_GITHUB_TOKEN`, or `upstreams.github_token`, to a token with no scopes for 5,000
+an hour. The token is only sent to `api.github.com`. When the limit is reached, Pratique stops asking for 15
+minutes, and the versions keep the registry's date meanwhile.
+
+When versions are held for a date the registry gave three or more of them together, the package page says so.
+An admin can then allow those versions in one step. The allow covers them at the commits they are now, and
+ends when their quarantine would have ended. A version published later still waits.
 
 Know these limits:
 
 - **A module with a `git::`, GitHub or HTTP source doesn't use a registry,** so it doesn't come through
-  Pratique. Only registry sources do.
+  Pratique. Only registry sources do. `pratique lockcheck` finds them after `terraform init`.
+- **Runs on HCP Terraform's own workers don't read your CLI configuration,** so they fetch from the public
+  registry directly. Use an HCP Terraform agent in your network, or run Terraform in your own CI, and set up
+  the CLI configuration there.
 - **OpenTofu's own registry isn't mirrored.** `registry.opentofu.org` holds different builds of the HashiCorp
   providers, and its dates are in another API, so it needs support of its own. OpenTofu's default sources don't
   come through Pratique.
-- **OSV has no records for Terraform,** so the vulnerability and malware checks have nothing to match.
-  Quarantine, blocks and exceptions apply. Custom feeds, and the typosquat, install script, publisher, license
-  and provenance rules, don't.
+- **OSV has no records for Terraform,** so the vulnerability and malware checks have nothing to match unless
+  a custom feed names the package. Quarantine, blocks and exceptions apply. The typosquat, install script,
+  publisher, license and provenance rules don't.
 - **Terraform prints only the status,** such as `403 Forbidden`. The reason is on the package's page in Pratique.
 - **Only modules at a commit on GitHub are served,** which is every module on the public registry. A private
   registry that names another host isn't.

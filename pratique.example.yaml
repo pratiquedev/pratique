@@ -69,6 +69,7 @@ upstreams:                              # these are the defaults
   composer_dist_hosts: [codeload.github.com, api.github.com, gitlab.com, bitbucket.org]
   terraform: https://registry.terraform.io          # a registry that also has the v2 API, for dates
   terraform_download_hosts: [releases.hashicorp.com, github.com, release-assets.githubusercontent.com, objects.githubusercontent.com]
+  # github_token: ${GITHUB_TOKEN}                    # optional, no scopes: a higher limit for module merge dates
 
 access:
   require_tokens: true                  # also require a token on a local address
@@ -99,6 +100,7 @@ quarantine:
   maven: 7d
   nuget: 7d
   terraform: 7d
+  # module_commit_age: false   # date a Terraform module version only by the registry and Pratique's own record
   packages:
     - { registry: npm, name: typescript, hold: 1d }
     - { registry: python, name: some-risky-package, hold: 30d }

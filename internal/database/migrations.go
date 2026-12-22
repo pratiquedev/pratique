@@ -197,4 +197,10 @@ CREATE TABLE maven_versions (
 `, `
 CREATE TABLE config (
   name TEXT PRIMARY KEY, value TEXT NOT NULL, actor TEXT NOT NULL, updated_at INTEGER NOT NULL);
+`, `
+CREATE TABLE module_commits (
+  eco TEXT NOT NULL, name TEXT NOT NULL, version TEXT NOT NULL, repo TEXT NOT NULL, commit_sha TEXT NOT NULL,
+  seen_at INTEGER NOT NULL, merged_at INTEGER NOT NULL DEFAULT 0, checked INTEGER NOT NULL DEFAULT 0,
+  moved INTEGER NOT NULL DEFAULT 0, PRIMARY KEY (eco, name, version));
+CREATE TABLE server_keys (name TEXT PRIMARY KEY, value TEXT NOT NULL);
 `}

@@ -299,6 +299,8 @@ in the UI. Environment variables override the file.
 | `PRATIQUE_OSV_URL`, `PRATIQUE_OSV_FEED_URL` | OSV | Use a different OSV service |
 | `PRATIQUE_COMPOSER_DIST_HOSTS` | GitHub, GitLab, Bitbucket | Hosts Composer archives may come from |
 | `PRATIQUE_TERRAFORM_DOWNLOAD_HOSTS` | HashiCorp releases, GitHub releases | Hosts Terraform provider files may come from |
+| `PRATIQUE_MODULE_COMMIT_AGE` | `true` | A Terraform module version is as old as its commit's merge on GitHub. `false` uses only the registry's date and Pratique's own record |
+| `PRATIQUE_GITHUB_TOKEN` | none | Optional token with no scopes, for GitHub's higher rate limit when Pratique asks for merge dates |
 
 </details>
 

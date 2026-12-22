@@ -351,6 +351,7 @@ func (s *Server) uiRoutes() http.Handler {
 	mux.HandleFunc("POST /overrides", admin(s.uiSetOverride))
 	mux.HandleFunc("POST /overrides/delete", admin(s.uiDeleteOverride))
 	mux.HandleFunc("POST /overrides/renew", admin(s.uiRenewOverride))
+	mux.HandleFunc("POST /overrides/accept-redated", admin(s.uiAcceptRedated))
 	mux.HandleFunc("POST /packages/required-repo", admin(s.uiPinRepo))
 	mux.HandleFunc("POST /incidents/{id}/resolve", admin(s.uiResolveIncident))
 	mux.HandleFunc("POST /requests/{id}/approve", admin(s.uiApproveRequest))
@@ -375,6 +376,7 @@ func (s *Server) uiRoutes() http.Handler {
 // notices are fixed strings chosen by code, so a crafted link can't put words in the UI.
 var notices = map[string]string{
 	"exception-saved":    "Exception saved. It applies to the next request.",
+	"versions-accepted":  "Those versions are allowed until their quarantine would have ended.",
 	"exception-removed":  "Exception removed.",
 	"exception-renewed":  "Exception renewed.",
 	"request-sent":       "Exception request sent. An admin will review it.",

@@ -7,6 +7,8 @@ import (
 	"fmt"
 	"net/http"
 	"net/url"
+	"os"
+	"path/filepath"
 	"strings"
 	"testing"
 	"time"
@@ -53,9 +55,6 @@ func (w *world) addTerraform(name string, ages map[string]int) {
 func terraformWorld(t *testing.T) *world {
 	w := newWorld(t)
 	w.headers = map[string][2]string{}
-	if w.s.secretsKey == nil { // Postgres in CI: no key file, so give it the variable's worth
-		w.s.secretsKey = make([]byte, 32)
-	}
 	w.addTerraform("hashicorp/null", map[string]int{"3.2.2": 60, "3.2.3": 30, "3.2.4": 1})
 	w.addTerraform("acme/thing/aws", map[string]int{"1.0.0": 60, "1.1.0": 1})
 	w.files["/codeload/acme/terraform-thing/tar.gz/"+terraformCommit] = []byte("module archive")
@@ -142,12 +141,12 @@ func TestTerraformModule(t *testing.T) {
 	if code, body = w.get(pathOf(t, link)); code != 200 || body != "module archive" {
 		t.Fatalf("module archive: %d %s", code, body)
 	}
-	// The registry dates every version again when it reads the repository again. A version that was
-	// never served waits again, because its tag can have moved. One that was served keeps its pin.
+	// The registry dates every version again when it reads the repository again. A version that is
+	// still the commit Pratique first saw keeps the date of that first sight. A new one waits.
 	w.s.now = func() time.Time { return clock.Add(30 * 24 * time.Hour) }
 	w.addTerraform("acme/thing/aws", map[string]int{"1.0.0": -29, "1.1.0": -29, "0.9.0": -29}) // a day before the new now
 	w.s.db.Exec(`DELETE FROM meta`)
-	if code, body = w.get("/terraform/v1/modules/acme/thing/aws/versions"); code != 200 || !strings.Contains(body, `"1.0.0"`) || strings.Contains(body, `"0.9.0"`) {
+	if code, body = w.get("/terraform/v1/modules/acme/thing/aws/versions"); code != 200 || !strings.Contains(body, `"1.0.0"`) || !strings.Contains(body, `"1.1.0"`) || strings.Contains(body, `"0.9.0"`) {
 		t.Fatalf("after the registry dated the versions again: %d %s", code, body)
 	}
 	if code, _ = w.get(pathOf(t, link)); code != 200 {
@@ -161,14 +160,19 @@ func TestTerraformModule(t *testing.T) {
 		t.Fatalf("a module archive that changed: %d, %d incidents", code, w.incidents("hash-changed"))
 	}
 	w.s.db.Exec(`UPDATE artifacts SET evicted_at=0 WHERE eco='terraform'`)
-	if code, _ = w.get("/terraform/files/modules/acme/thing/aws/1.1.0/module.tar.gz"); code != 403 {
+	if code, _ = w.get("/terraform/files/modules/acme/thing/aws/0.9.0/module.tar.gz"); code != 403 {
 		t.Fatalf("a held module version: %d", code)
 	}
-	// The same version at another commit is a tag that moved.
+	// The same version at another commit is a tag that moved. It waits again, although the registry's
+	// date didn't change, and an exception for the old commit doesn't cover the new one.
+	w.s.db.Exec(`INSERT INTO overrides (eco, name, version, action, reason, actor, created_at) VALUES ('terraform','acme/thing/aws','1.0.0','allow','x','a',1)`)
 	at := "/tf/v1/modules/acme/thing/aws/1.0.0/download"
 	w.headers[at] = [2]string{"X-Terraform-Get", "git::https://github.com/acme/terraform-thing?ref=" + strings.Repeat("f", 40)}
 	if code, _ = w.get(pathOf(t, link)); code != 403 || w.incidents("hash-changed") != 1 {
 		t.Fatalf("a version that moved to another commit: %d", code)
+	}
+	if code, body = w.get("/terraform/v1/modules/acme/thing/aws/versions"); code != 200 || strings.Contains(body, `"1.0.0"`) {
+		t.Fatalf("a moved version must leave the list: %d %s", code, body)
 	}
 	// A module that isn't a commit on GitHub has no archive Pratique knows how to fetch.
 	w.headers["/tf/v1/modules/acme/thing/aws/1.0.0/download"] = [2]string{"X-Terraform-Get", "git::https://evil.example/x?ref=main"}
@@ -242,5 +246,154 @@ provider "app.terraform.io/acme/internal" {
 	want := []projectPackage{{"terraform", "hashicorp/null", "3.2.3"}, {"terraform", "hetznercloud/hcloud", "1.50.0"}}
 	if err != nil || !known || fmt.Sprint(list) != fmt.Sprint(want) {
 		t.Fatalf("got %v %v %v", list, known, err)
+	}
+}
+
+// The registry dated every version of this module yesterday. GitHub says when each commit was merged
+// into the default branch, which the repository's owner can't choose.
+func TestTerraformModuleAgeFromGitHub(t *testing.T) {
+	w := terraformWorld(t)
+	w.status = map[string]int{}
+	ages := map[string]int{"1.0.0": 1, "1.1.0": 1, "1.2.0": 1, "1.3.0": 1}
+	w.addTerraform("acme/old/aws", ages)
+	pulls := func(version, commit, mergeCommit, base string, age int) string {
+		w.headers["/tf/v1/modules/acme/old/aws/"+version+"/download"] = [2]string{"X-Terraform-Get", "git::https://github.com/acme/terraform-thing?ref=" + commit}
+		at := "/github/repos/acme/terraform-thing/commits/" + commit + "/pulls"
+		w.docs[at] = fmt.Sprintf(`[{"merged_at":%q,"merge_commit_sha":%q,"base":{"ref":%q,"repo":{"default_branch":"main"}}}]`,
+			clock.Add(-time.Duration(age)*24*time.Hour).Format(time.RFC3339), mergeCommit, base)
+		return at
+	}
+	a, b, c, d := strings.Repeat("a", 40), strings.Repeat("b", 40), strings.Repeat("c", 40), strings.Repeat("d", 40)
+	pulls("1.0.0", a, a, "main", 400)                       // merged long ago: old
+	pulls("1.1.0", b, strings.Repeat("9", 40), "main", 400) // only part of a pull request: no proof
+	pulls("1.2.0", c, c, "release", 400)                    // merged, but not into the default branch
+	pulls("1.3.0", d, d, "main", 2)                         // merged two days ago: still new
+	code, body := w.get("/terraform/v1/modules/acme/old/aws/versions")
+	if code != 200 || body != `{"modules":[{"versions":[{"version":"1.0.0"}]}]}`+"\n" {
+		t.Fatalf("only the version with a proven old merge should be offered: %d %s", code, body)
+	}
+	// GitHub's rate limit pauses the questions, and the version keeps the registry's date meanwhile.
+	ages["1.4.0"] = 1
+	w.addTerraform("acme/old/aws", ages)
+	w.s.db.Exec(`DELETE FROM meta`)
+	pulls("1.0.0", a, a, "main", 400)
+	pulls("1.1.0", b, strings.Repeat("9", 40), "main", 400)
+	pulls("1.2.0", c, c, "release", 400)
+	pulls("1.3.0", d, d, "main", 2)
+	limited := pulls("1.4.0", strings.Repeat("e", 40), strings.Repeat("e", 40), "main", 400)
+	w.status[limited] = http.StatusForbidden
+	if _, body = w.get("/terraform/v1/modules/acme/old/aws/versions"); strings.Contains(body, `"1.4.0"`) || w.s.githubLimited.Load() <= clock.Unix() {
+		t.Fatalf("a refusal from GitHub should pause the questions: %s", body)
+	}
+	// Once GitHub answers again, the version it refused is asked about again.
+	delete(w.status, limited)
+	w.s.githubLimited.Store(0)
+	if _, body = w.get("/terraform/v1/modules/acme/old/aws/versions"); !strings.Contains(body, `"1.4.0"`) || strings.Contains(body, `"1.1.0"`) {
+		t.Fatalf("after GitHub's limit: %s", body)
+	}
+	// Each answer is kept, so GitHub is asked once for each commit.
+	before := w.upstream.Load()
+	w.get("/terraform/v1/modules/acme/old/aws/versions")
+	if n := w.upstream.Load() - before; n != 0 {
+		t.Fatalf("a second list asked upstream %d more times", n)
+	}
+
+	// The switch turns the proof off.
+	off := terraformWorld(t)
+	off.s.cfg.ModuleCommitAge = false
+	off.addTerraform("acme/old/aws", map[string]int{"1.0.0": 1})
+	off.docs["/github/repos/acme/terraform-thing/commits/"+terraformCommit+"/pulls"] = w.docs["/github/repos/acme/terraform-thing/commits/"+a+"/pulls"]
+	if code, _ := off.get("/terraform/v1/modules/acme/old/aws/versions"); code != 403 {
+		t.Fatalf("with the proof off, the registry's date decides: %d", code)
+	}
+}
+
+// With no proof from GitHub, an admin can allow the versions the registry dated together, in one step.
+func TestTerraformAcceptRedatedVersions(t *testing.T) {
+	w := terraformWorld(t)
+	w.addTerraform("acme/bot/aws", map[string]int{"1.0.0": 1, "1.1.0": 1, "1.2.0": 1})
+	if code, _ := w.get("/terraform/v1/modules/acme/bot/aws/versions"); code != 403 {
+		t.Fatalf("no version has a proven age: %d", code)
+	}
+	admin := w.adminBrowser()
+	if _, page := w.page(admin, "/packages/terraform/acme/bot/aws"); !strings.Contains(page, "gave 3 versions of this module a new date") {
+		t.Fatal("the page should say why they are held")
+	}
+	if code, body, _ := w.form(admin, "/overrides/accept-redated", url.Values{"eco": {"terraform"}, "name": {"acme/bot/aws"}, "reason": {"checked against the repository"}}); code != http.StatusSeeOther {
+		t.Fatalf("accept: %d %s", code, body)
+	}
+	if code, body := w.get("/terraform/v1/modules/acme/bot/aws/versions"); code != 200 || !strings.Contains(body, `"1.2.0"`) {
+		t.Fatalf("after the admin allowed them: %d %s", code, body)
+	}
+	// The allow ends with the quarantine, and a later version still waits.
+	var n int
+	w.s.db.QueryRow(`SELECT count(*) FROM overrides WHERE name='acme/bot/aws' AND action='allow' AND expires_at=?`, clock.Add(6*24*time.Hour).Unix()).Scan(&n)
+	if n != 3 {
+		t.Fatalf("allows that end with the quarantine: %d", n)
+	}
+	w.addTerraform("acme/bot/aws", map[string]int{"1.0.0": 1, "1.1.0": 1, "1.2.0": 1, "2.0.0": 0})
+	w.s.db.Exec(`DELETE FROM meta`)
+	if _, body := w.get("/terraform/v1/modules/acme/bot/aws/versions"); strings.Contains(body, `"2.0.0"`) {
+		t.Fatalf("a version published later must wait: %s", body)
+	}
+}
+
+func TestTerraformModulesInInventory(t *testing.T) {
+	list, known, err := parseLockfile(".terraform/modules/modules.json", []byte(`{"Modules":[{"Key":"","Source":"","Dir":"."},
+{"Key":"label","Source":"registry.terraform.io/CloudPosse/label/null","Version":"0.25.0","Dir":".terraform/modules/label"},
+{"Key":"user","Source":"registry.terraform.io/terraform-aws-modules/iam/aws//modules/iam-user","Version":"5.0.0","Dir":"x"},
+{"Key":"git","Source":"git::https://github.com/acme/mod.git?ref=v1","Dir":"y"},
+{"Key":"other","Source":"app.terraform.io/acme/vpc/aws","Version":"1.0.0","Dir":"z"}]}`))
+	want := []projectPackage{{"terraform", "cloudposse/label/null", "0.25.0"}, {"terraform", "terraform-aws-modules/iam/aws", "5.0.0"}}
+	if err != nil || !known || fmt.Sprint(list) != fmt.Sprint(want) {
+		t.Fatalf("modules: %v %v %v", list, known, err)
+	}
+}
+
+// OSV has no Terraform data, so a custom feed is how a known-bad provider or module gets refused.
+func TestTerraformCustomFeeds(t *testing.T) {
+	w := terraformWorld(t)
+	list := "terraform acme/thing/aws 1.0.0 Reported by the platform team\n"
+	osv := `[{"id":"VEND-9","summary":"Backdoored build","affected":[{"package":{"name":"HashiCorp/null","ecosystem":"Terraform"},"versions":["3.2.3"]}]}]`
+	status := 200
+	listSrv, osvSrv := feedServer(t, &list, &status), feedServer(t, &osv, &status)
+	w.s.cfg.Managed = &managedSettings{File: "pratique.yaml", Feeds: []customFeed{
+		{Name: "team", URL: listSrv.URL, Format: "blocklist"}, {Name: "vendor", URL: osvSrv.URL, Format: "osv"},
+	}}
+	if err := w.s.syncCustomFeeds(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	if code, body := w.get("/terraform/v1/modules/acme/thing/aws/versions"); code != 403 {
+		t.Fatalf("the only old version of the module is listed: %d %s", code, body)
+	}
+	code, body := w.get("/terraform/v1/providers/hashicorp/null/versions")
+	if code != 200 || strings.Contains(body, `"3.2.3"`) || !strings.Contains(body, `"3.2.2"`) {
+		t.Fatalf("the provider version in the OSV feed should be left out: %d %s", code, body)
+	}
+	if code, body = w.get("/terraform/files/providers/hashicorp/null/3.2.3/linux_amd64/terraform-provider-null_3.2.3_linux_amd64.zip"); code != 403 || !strings.Contains(body, "vendor:VEND-9") {
+		t.Fatalf("its file: %d %s", code, body)
+	}
+}
+
+func TestTerraformLockcheckReadsInstalledModules(t *testing.T) {
+	dir := t.TempDir()
+	write := func(p, content string) {
+		full := filepath.Join(dir, p)
+		if err := os.MkdirAll(filepath.Dir(full), 0o700); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(full, []byte(content), 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	// A module's own files under .terraform aren't this project's lockfiles.
+	write(".terraform/modules/label/test/package-lock.json", `"resolved":"https://evil.example/x.tgz"`)
+	write(".terraform/modules/modules.json", `{"Modules":[{"Key":"label","Source":"registry.terraform.io/cloudposse/label/null","Version":"0.25.0","Dir":"x"}]}`)
+	if err := runLockcheck([]string{"--registry=https://pratique.example.com", dir}); err != nil {
+		t.Fatalf("registry modules only: %v", err)
+	}
+	write(".terraform/modules/modules.json", `{"Modules":[{"Key":"git","Source":"git::https://github.com/acme/mod.git?ref=v1","Dir":"y"}]}`)
+	if err := runLockcheck([]string{"--registry=https://pratique.example.com", dir}); err == nil {
+		t.Fatal("a module from git passed")
 	}
 }

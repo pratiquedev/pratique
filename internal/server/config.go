@@ -92,6 +92,7 @@ type fileConfig struct {
 		Terraform              string   `yaml:"terraform,omitempty"`
 		ComposerDistHosts      []string `yaml:"composer_dist_hosts,omitempty"`
 		TerraformDownloadHosts []string `yaml:"terraform_download_hosts,omitempty"`
+		GitHubToken            string   `yaml:"github_token,omitempty"`
 	} `yaml:"upstreams,omitempty"`
 	Access struct {
 		RequireTokens  *bool             `yaml:"require_tokens,omitempty"`
@@ -100,15 +101,17 @@ type fileConfig struct {
 		ClientTokens   map[string]string `yaml:"client_tokens,omitempty"`
 	} `yaml:"access,omitempty"`
 	Quarantine struct {
-		Default   string            `yaml:"default,omitempty"`
-		NPM       string            `yaml:"npm,omitempty"`
-		Python    string            `yaml:"python,omitempty"`
-		Composer  string            `yaml:"composer,omitempty"`
-		Go        string            `yaml:"go,omitempty"`
-		Maven     string            `yaml:"maven,omitempty"`
-		NuGet     string            `yaml:"nuget,omitempty"`
-		Terraform string            `yaml:"terraform,omitempty"`
-		Packages  []quarantineEntry `yaml:"packages,omitempty"`
+		Default   string `yaml:"default,omitempty"`
+		NPM       string `yaml:"npm,omitempty"`
+		Python    string `yaml:"python,omitempty"`
+		Composer  string `yaml:"composer,omitempty"`
+		Go        string `yaml:"go,omitempty"`
+		Maven     string `yaml:"maven,omitempty"`
+		NuGet     string `yaml:"nuget,omitempty"`
+		Terraform string `yaml:"terraform,omitempty"`
+		// A module version is as old as its commit's merge on GitHub. On unless this says false.
+		ModuleCommitAge *bool             `yaml:"module_commit_age,omitempty"`
+		Packages        []quarantineEntry `yaml:"packages,omitempty"`
 	} `yaml:"quarantine,omitempty"`
 	MetadataCache  string               `yaml:"metadata_cache,omitempty"`
 	StorageCleanup *cleanupYAML         `yaml:"storage_cleanup,omitempty"`
@@ -517,6 +520,8 @@ func applyConfigToEnv(f *fileConfig) error {
 		"PRATIQUE_GRADLE_PLUGINS_UPSTREAM": f.Upstreams.GradlePlugins,
 		"PRATIQUE_NUGET_UPSTREAM":          f.Upstreams.NuGet,
 		"PRATIQUE_TERRAFORM_UPSTREAM":      f.Upstreams.Terraform,
+		"PRATIQUE_GITHUB_TOKEN":            f.Upstreams.GitHubToken,
+		"PRATIQUE_MODULE_COMMIT_AGE":       boolSetting(f.Quarantine.ModuleCommitAge),
 	} {
 		if os.Getenv(key) != "" {
 			continue
@@ -830,4 +835,12 @@ func ecoYAML(eco string) string {
 		return "python"
 	}
 	return eco
+}
+
+// boolSetting turns an optional yaml switch into its variable's value. Unset stays unset.
+func boolSetting(b *bool) string {
+	if b == nil {
+		return ""
+	}
+	return strconv.FormatBool(*b)
 }

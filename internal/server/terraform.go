@@ -121,36 +121,22 @@ func (s *Server) terraformVersions(ctx context.Context, name string) (map[string
 			dates[in.Attributes.Version] = at
 		}
 	}
-	if terraformIsModule(name) {
-		// The registry dates every version of a module again when it reads the repository again, and a
-		// tag can have moved by then. So a new date starts the wait again, except for an archive that
-		// was already served: its pin proves it's still the commit it was.
-		rows, err := s.db.QueryContext(ctx, `SELECT version, first_seen FROM artifacts WHERE eco='terraform' AND name=?`, name)
-		if err != nil {
-			return nil, err
-		}
-		for rows.Next() {
-			var v string
-			var first int64
-			if err := rows.Scan(&v, &first); err != nil {
-				rows.Close()
-				return nil, err
-			}
-			if at, ok := dates[v]; ok && time.Unix(first, 0).Before(at) {
-				dates[v] = time.Unix(first, 0)
-			}
-		}
-		rows.Close()
-		if err := rows.Err(); err != nil {
-			return nil, err
-		}
-	}
 	moved, err := s.firstSeen(ctx, "terraform", name, dates)
 	if err != nil {
 		return nil, err
 	}
 	for v, at := range moved {
 		dates[v] = at
+	}
+	if terraformIsModule(name) {
+		// The registry's date of a module version isn't the last word: see terraform_age.go.
+		source := func(ctx context.Context, name, version string) (string, string, error) {
+			owner, repo, commit, _, err := s.terraformModuleSource(ctx, name, version)
+			return owner + "/" + repo, commit, err
+		}
+		if err := s.moduleDates(ctx, "terraform", name, dates, source); err != nil {
+			return nil, err
+		}
 	}
 	return goFacts(dates, s.now()), nil
 }
@@ -166,14 +152,6 @@ type terraformGrant struct {
 // terraformLink is the address of one file, signed for the client that asked. Terraform and OpenTofu
 // send no credentials when they follow a download link, so the link says who asked and until when.
 func (s *Server) terraformLink(r *http.Request, path, query string) string {
-	if s.secretsKey == nil {
-		// Only Postgres without PRATIQUE_SECRETS_KEY. The file then needs a token of its own, which
-		// Terraform takes from .netrc and OpenTofu doesn't send for a provider.
-		if !s.cfg.AllowAnonymous {
-			slog.Warn("Terraform download links aren't signed, so clients may be refused: set PRATIQUE_SECRETS_KEY")
-		}
-		return s.cfg.PublicURL + path + query
-	}
 	p := principalOf(r)
 	who, _ := json.Marshal(terraformGrant{p.Actor, p.Team, s.now().Add(terraformLinkTTL).Unix()})
 	grant := base64.RawURLEncoding.EncodeToString(who)
@@ -185,7 +163,7 @@ func (s *Server) terraformLink(r *http.Request, path, query string) string {
 }
 
 func (s *Server) terraformMAC(path, grant string) string {
-	m := hmac.New(sha256.New, s.secretsKey)
+	m := hmac.New(sha256.New, s.linkKey)
 	m.Write([]byte("terraform download link\n" + path + "\n" + grant))
 	return hex.EncodeToString(m.Sum(nil))
 }
@@ -193,7 +171,7 @@ func (s *Server) terraformMAC(path, grant string) string {
 // terraformGranted reads a link's signature. It's good for the one path it was made for.
 func (s *Server) terraformGranted(r *http.Request) (principal, bool) {
 	grant, mac, ok := strings.Cut(r.URL.Query().Get("grant"), ".")
-	if !ok || s.secretsKey == nil || !hmac.Equal([]byte(mac), []byte(s.terraformMAC(r.URL.Path, grant))) {
+	if !ok || !hmac.Equal([]byte(mac), []byte(s.terraformMAC(r.URL.Path, grant))) {
 		return principal{}, false
 	}
 	raw, err := base64.RawURLEncoding.DecodeString(grant)
@@ -376,19 +354,21 @@ func (s *Server) terraformProviderDownload(w http.ResponseWriter, r *http.Reques
 	writeJSON(w, http.StatusOK, doc)
 }
 
-// terraformModuleSource asks the registry which commit a module version is.
-func (s *Server) terraformModuleSource(ctx context.Context, name, version string) (owner, repo, commit string, err error) {
+// terraformModuleSource asks the registry which commit a module version is, and keeps the answer.
+// moved says the version named another commit before.
+func (s *Server) terraformModuleSource(ctx context.Context, name, version string) (owner, repo, commit string, moved bool, err error) {
 	_, hdr, err := s.terraformSmall(ctx, s.cfg.TerraformUpstream+"/v1/modules/"+name+"/"+version+"/download")
 	if err != nil {
-		return "", "", "", err
+		return "", "", "", false, err
 	}
 	m := terraformGitRe.FindStringSubmatch(hdr.Get("X-Terraform-Get"))
 	if m == nil {
 		// ponytail: GitHub at a commit is all the public registry lists. A private registry that names
 		// another host or a tag needs its own archive address here.
-		return "", "", "", fmt.Errorf("the registry's source of %s %s isn't a commit on GitHub: %q", name, version, hdr.Get("X-Terraform-Get"))
+		return "", "", "", false, fmt.Errorf("the registry's source of %s %s isn't a commit on GitHub: %q", name, version, hdr.Get("X-Terraform-Get"))
 	}
-	return m[1], m[2], m[3], nil
+	moved, err = s.recordModuleCommit(ctx, "terraform", name, version, m[1]+"/"+m[2], m[3])
+	return m[1], m[2], m[3], moved, err
 }
 
 // terraformModuleDownload answers with where the module's archive is: here. GitHub's archive holds
@@ -396,7 +376,7 @@ func (s *Server) terraformModuleSource(ctx context.Context, name, version string
 // ponytail: a repository renamed on GitHub has a folder with its new name, so the module isn't found.
 // Reading the folder's name from the archive would fix that.
 func (s *Server) terraformModuleDownload(w http.ResponseWriter, r *http.Request, name, version string) {
-	_, repo, commit, err := s.terraformModuleSource(r.Context(), name, version)
+	_, repo, commit, _, err := s.terraformModuleSource(r.Context(), name, version)
 	if err != nil {
 		s.metaError(w, err)
 		return
@@ -433,9 +413,12 @@ func (s *Server) terraformArtifact(ctx context.Context, name, version, os, arch 
 		return a, terraformPackage{}, nil // refused before the placeholder hash is used
 	}
 	if terraformIsModule(name) {
-		owner, repo, commit, err := s.terraformModuleSource(ctx, name, version)
+		owner, repo, commit, moved, err := s.terraformModuleSource(ctx, name, version)
 		if err != nil {
 			return artifactReq{}, terraformPackage{}, err
+		}
+		if moved {
+			a.Published = s.now() // the hard stop holds it
 		}
 		a.UpstreamURL, a.Declared = s.githubArchives+"/"+owner+"/"+repo+"/tar.gz/"+commit, "ref-"+commit
 		return a, terraformPackage{}, nil

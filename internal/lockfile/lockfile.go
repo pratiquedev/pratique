@@ -56,8 +56,11 @@ func redactSource(source string) string {
 		u.User = url.User("REDACTED")
 		return u.String()
 	}
-	return source
+	// A Terraform source such as git::https://user:secret@host/repo isn't a URL as a whole.
+	return credentialsRe.ReplaceAllString(source, "://REDACTED@")
 }
+
+var credentialsRe = regexp.MustCompile(`://[^/@\s]+@`)
 
 func IsRequirements(base string) bool {
 	return strings.HasSuffix(base, ".txt") && strings.Contains(base, "requirements")
@@ -96,10 +99,45 @@ func scanComposerLock(r io.Reader, file, host string) ([]Finding, error) {
 	return out, nil
 }
 
+// TerraformModules is where "terraform init" writes the modules it installed, under a project's
+// .terraform folder. Terraform has no lock file for modules, so this is the only list of them.
+var TerraformModules = filepath.Join("modules", "modules.json")
+
+// TerraformRegistry is the registry whose modules and providers Pratique serves.
+const TerraformRegistry = "registry.terraform.io/"
+
+// scanTerraformModules reports the modules that Terraform downloaded from anywhere but the public
+// registry: a git repository, an archive, or another registry. Those never pass through Pratique.
+func scanTerraformModules(r io.Reader, file string) ([]Finding, error) {
+	raw, err := io.ReadAll(r)
+	if err != nil {
+		return nil, err
+	}
+	var doc struct {
+		Modules []struct{ Source string }
+	}
+	if err := json.Unmarshal(raw, &doc); err != nil {
+		return nil, fmt.Errorf("modules.json isn't valid JSON: %w", err)
+	}
+	var out []Finding
+	for _, m := range doc.Modules {
+		if m.Source == "" || strings.HasPrefix(m.Source, ".") || strings.HasPrefix(m.Source, "/") || strings.HasPrefix(m.Source, TerraformRegistry) {
+			continue
+		}
+		escaped, _ := json.Marshal(m.Source)
+		line := 1 + bytes.Count(raw[:max(bytes.Index(raw, escaped), 0)], []byte("\n"))
+		out = append(out, Finding{File: file, Line: line, Source: redactSource(m.Source)})
+	}
+	return out, nil
+}
+
 func Scan(r io.Reader, file, host string) ([]Finding, error) {
 	base := filepath.Base(file)
 	if base == "composer.lock" {
 		return scanComposerLock(r, file, host)
+	}
+	if base == "modules.json" {
+		return scanTerraformModules(r, file)
 	}
 	patterns := Sources[base]
 	var out []Finding
