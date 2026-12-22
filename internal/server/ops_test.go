@@ -1,7 +1,9 @@
 package server
 
 import (
+	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"net/http"
@@ -270,5 +272,69 @@ func TestDrainingFailsReadinessButKeepsServing(t *testing.T) {
 	}
 	if code, _ := w.get("/npm/demo/-/demo-1.0.0.tgz"); code != 200 {
 		t.Fatalf("a download while draining: %d", code)
+	}
+}
+
+// A daily job that failed must not wait a day: any replica runs it again within jobRetry.
+func TestAFailedJobRunsAgainSoon(t *testing.T) {
+	w := newWorld(t)
+	ctx := t.Context()
+	runs := 0
+	job := func(_ context.Context) error {
+		runs++
+		if runs == 1 {
+			return errors.New("storage is down")
+		}
+		return nil
+	}
+	w.s.runJobOnce(ctx, "daily-test", 24*time.Hour, job)
+	w.s.runJobOnce(ctx, "daily-test", 24*time.Hour, job)
+	if runs != 1 {
+		t.Fatalf("a failed job ran again at once: %d runs", runs)
+	}
+	w.advance(jobRetry)
+	w.s.runJobOnce(ctx, "daily-test", 24*time.Hour, job)
+	if runs != 2 {
+		t.Fatalf("a failed job didn't run again after %s: %d runs", jobRetry, runs)
+	}
+	w.advance(jobRetry + 23*time.Hour)
+	w.s.runJobOnce(ctx, "daily-test", 24*time.Hour, job)
+	if runs != 2 {
+		t.Fatalf("a job that succeeded ran again before its schedule: %d runs", runs)
+	}
+}
+
+// A replica that crashes in the middle of a daily job must not hold it for a day.
+func TestAJobWhoseReplicaCrashedIsTakenOver(t *testing.T) {
+	w := newWorld(t)
+	ctx := t.Context()
+	started, crashed := make(chan struct{}), make(chan struct{})
+	done := make(chan struct{})
+	go func() {
+		defer close(done)
+		w.s.runJobOnce(ctx, "daily-test", 24*time.Hour, func(_ context.Context) error {
+			close(started)
+			<-crashed // never finishes while the other replica looks
+			return nil
+		})
+	}()
+	<-started
+	later := w.s.now().Add(jobRetry)
+	other := &Server{db: w.s.db, holder: "another-instance", now: func() time.Time { return later }}
+	ran := false
+	other.runJobOnce(ctx, "daily-test", 24*time.Hour, func(_ context.Context) error { ran = true; return nil })
+	if !ran {
+		t.Fatalf("the job wasn't taken over %s after its replica stopped answering", jobRetry)
+	}
+	// The first replica finishing late must not move the lease the other one now holds.
+	close(crashed)
+	<-done
+	var holder string
+	var expires int64
+	if err := w.s.db.QueryRow(`SELECT holder, expires_at FROM leases WHERE name='daily-test'`).Scan(&holder, &expires); err != nil {
+		t.Fatal(err)
+	}
+	if holder != "another-instance" || expires != later.Add(24*time.Hour).Unix() {
+		t.Fatalf("lease is held by %q until %d", holder, expires)
 	}
 }
