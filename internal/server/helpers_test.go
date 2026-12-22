@@ -981,6 +981,15 @@ func (c fakeRemoteStore) Open(ctx context.Context, sum string) (io.ReadCloser, i
 
 type failingStore struct{ blobstore.Store }
 
+// testClockStore dates every stored file at the tests' clock. The real store reports the real
+// write time, and a test that moves the server's clock forward would compare the two: it then
+// passes or fails by the day it runs.
+type testClockStore struct{ blobstore.Store }
+
+func (c testClockStore) List(ctx context.Context, visit func(string, time.Time) error) error {
+	return c.Store.List(ctx, func(sum string, _ time.Time) error { return visit(sum, clock) })
+}
+
 func makeTgz(t *testing.T, files map[string]string) []byte {
 	t.Helper()
 	var buf bytes.Buffer
