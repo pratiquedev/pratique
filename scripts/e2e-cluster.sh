@@ -9,7 +9,7 @@ ADMIN=cluster-admin-token-0123456789
 PG_URL="postgres://postgres:test@pratique-e2e-pg:5432/pratique?sslmode=disable"
 A_PORT=18601
 B_PORT=18602
-work=$(mktemp -d)
+work=$(mktemp -d "${TMPDIR:-/tmp}/pratique-e2e.XXXXXX")
 chmod 777 "$work"
 
 cleanup() {
@@ -19,7 +19,7 @@ cleanup() {
 }
 trap cleanup EXIT
 cleanup >/dev/null 2>&1
-work=$(mktemp -d)
+work=$(mktemp -d "${TMPDIR:-/tmp}/pratique-e2e.XXXXXX")
 chmod 777 "$work"
 
 fails=0
@@ -28,6 +28,12 @@ fail() { echo "FAIL  $1"; [ -n "${2:-}" ] && echo "$2" | tail -8 | sed 's/^/    
 pause() { perl -e "select(undef,undef,undef,$1)"; }
 
 docker build -q -t pratique:e2e . >/dev/null || exit 1
+# The clients run in containers on files made here. With Docker in a VM (Colima, Docker Desktop) the temp
+# directory may not be shared with it, and every client check would fail without saying why.
+touch "$work/shared"
+if docker run --rm -v "$work:/w" pratique:e2e config check /w/shared 2>&1 | grep -q "no such file"; then
+  echo "Docker can't see $work. Set TMPDIR to a directory Docker shares, such as one under \$HOME."; exit 1
+fi
 docker network create "$NET" >/dev/null || exit 1
 
 docker run -d --name pratique-e2e-pg --network "$NET" -e POSTGRES_PASSWORD=test -e POSTGRES_DB=pratique postgres:16-alpine >/dev/null || exit 1
@@ -181,10 +187,28 @@ leases=$(docker exec pratique-e2e-pg psql -At -U postgres -d pratique -c "SELECT
 holders=$(docker exec pratique-e2e-pg psql -At -U postgres -d pratique -c "SELECT count(*) FROM (SELECT name FROM leases GROUP BY name HAVING count(DISTINCT holder)=1) x")
 if [ "$(echo "$leases" | cut -d'|' -f1)" = 3 ] && [ "$holders" -ge 3 ]; then pass "each background job has exactly one replica holding it"; else fail "job leases" "$leases"; fi
 feeds=$(docker exec pratique-e2e-pg psql -At -U postgres -d pratique -c "SELECT count(*) FROM feed_cursor")
-if [ "$feeds" = 3 ]; then pass "the OSV feed synced from the replica holding the lease"; else fail "feed synced" "$feeds of 3"; fi
+if [ "$feeds" = 6 ]; then pass "the OSV feed synced from the replica holding the lease"; else fail "feed synced" "$feeds of 6"; fi
 
-docker stop -t 5 pratique-a >/dev/null
-if code=$(node -e "fetch('http://127.0.0.1:$B_PORT/npm/chalk',{headers:{Authorization:'Bearer $READ'}}).then(r=>console.log(r.status))") && [ "$code" = 200 ]; then pass "replica B keeps serving with replica A stopped"; else fail "failover" "$code"; fi
+echo "--- Failures"
+serves() { node -e "fetch('http://127.0.0.1:$1/npm/chalk',{headers:{Authorization:'Bearer $READ'}}).then(r=>console.log(r.status)).catch(()=>console.log('refused'))"; }
+docker restart pratique-e2e-pg >/dev/null
+for _ in $(seq 60); do docker exec pratique-e2e-pg pg_isready -q -U postgres 2>/dev/null && break; pause 0.5; done
+if node "$work/ready.mjs" "$A_PORT" && node "$work/ready.mjs" "$B_PORT"; then pass "both replicas are ready again after Postgres restarts"; else fail "ready after a Postgres restart" "$(docker logs pratique-a 2>&1 | tail -5)"; fi
+a=$(serves "$A_PORT"); b=$(serves "$B_PORT")
+if [ "$a" = 200 ] && [ "$b" = 200 ]; then pass "both replicas serve after Postgres restarts"; else fail "serving after a Postgres restart" "A $a, B $b"; fi
+
+# A replica that crashed holding a lease: nothing releases it, so another takes the job when it expires.
+sql "UPDATE leases SET holder='crashed-replica', expires_at=extract(epoch from now())::bigint+20 WHERE name='feed'"
+taken=0
+for _ in $(seq 100); do
+  taken=$(docker exec pratique-e2e-pg psql -At -U postgres -d pratique -c "SELECT count(*) FROM leases WHERE name='feed' AND holder<>'crashed-replica' AND expires_at>extract(epoch from now())")
+  [ "$taken" = 1 ] && break; pause 1
+done
+if [ "$taken" = 1 ]; then pass "a job whose holder crashed is taken over when its lease expires"; else fail "lease takeover" "$(docker exec pratique-e2e-pg psql -At -U postgres -d pratique -c "SELECT * FROM leases WHERE name='feed'")"; fi
+
+docker kill pratique-a >/dev/null
+code=$(serves "$B_PORT")
+if [ "$code" = 200 ]; then pass "replica B keeps serving with replica A killed"; else fail "failover" "$code"; fi
 
 echo
 if [ "$fails" -gt 0 ]; then echo "$fails check(s) failed"; exit 1; fi
