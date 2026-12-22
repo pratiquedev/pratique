@@ -30,12 +30,15 @@ func runLockcheck(args []string) error {
 	}
 	var findings []lockfile.Finding
 	scanned := 0
-	scan := func(p string) error {
+	scan := func(p string, terraform bool) error {
 		base := filepath.Base(p)
-		if _, known := lockfile.Sources[base]; !known && !lockfile.IsRequirements(base) {
+		if _, known := lockfile.Sources[base]; !known && !lockfile.IsRequirements(base) && !terraform {
 			return nil
 		}
 		f, err := os.Open(p)
+		if terraform && os.IsNotExist(err) {
+			return nil // "terraform init" hasn't run here, or the project has no modules
+		}
 		if err != nil {
 			return err
 		}
@@ -57,9 +60,16 @@ func runLockcheck(args []string) error {
 				if p != root && slices.Contains(lockfile.SkipDirs, d.Name()) {
 					return filepath.SkipDir
 				}
+				if d.Name() == ".terraform" {
+					// Only the list of installed modules. The modules' own files aren't this project's lockfiles.
+					if err := scan(filepath.Join(p, lockfile.TerraformModules), true); err != nil {
+						return err
+					}
+					return filepath.SkipDir
+				}
 				return nil
 			}
-			return scan(p)
+			return scan(p, false)
 		})
 		if err != nil {
 			return err

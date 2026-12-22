@@ -42,6 +42,23 @@
   <a class="button button-small" href="{{$base}}?d=held&amp;d=refused">Show them</a>
 </div>
 {{end}}
+{{if .Redated}}
+<div class="alert alert-held" role="status">
+  {{template "icon" "alert"}}
+  <div class="alert-text">
+    <p><strong>The registry gave {{plural .Redated "version"}} of this module a new date on {{.RedatedAt.UTC.Format "2 Jan 2006"}}.</strong>
+    It does that when it reads the repository again, so the date doesn't say how old they are. Pratique found no proof of their age, and they wait in quarantine.</p>
+    {{if $admin}}
+    <form action="/overrides/accept-redated" method="post" class="why-fields">
+      <input type="hidden" name="eco" value="{{.Eco}}"><input type="hidden" name="name" value="{{.Name}}">
+      <div class="field field-grow"><label for="redated-reason">Why you trust them</label><input id="redated-reason" name="reason" required maxlength="400" placeholder="For example: the versions and commits match the repository"></div>
+      <button type="submit" class="button">Allow these {{plural .Redated "version"}}</button>
+    </form>
+    <p class="muted small">This allows them at the commits they are now, until their quarantine would have ended. A version published later still waits, and one that moves to another commit is held again.</p>
+    {{else}}<p class="muted small">Ask an admin to allow them, or open a version and request an exception.</p>{{end}}
+  </div>
+</div>
+{{end}}
 <nav class="tabs" aria-label="Package sections">
   {{range (tabs .Tab "overview:Overview" "versions:Versions" "policy:Policy" "provenance:Provenance" "dependents:Dependents" "builds:Builds" "audit:Audit log")}}
   <a href="{{$base}}?tab={{.Key}}" {{if .Current}}aria-current="page"{{end}}>{{.Label}}{{if eq .Key "versions"}} <span class="count">{{$.Data.Total}}</span>{{else if eq .Key "dependents"}}{{with $.Data.UsedBy}} <span class="count">{{len .}}</span>{{end}}{{else if eq .Key "builds"}}{{with $.Data.Builds}} <span class="count">{{len .}}</span>{{end}}{{end}}</a>

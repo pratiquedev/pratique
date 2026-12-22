@@ -57,3 +57,22 @@ func TestLockcheckReadsYarnBerry(t *testing.T) {
 		t.Fatalf("%+v", got)
 	}
 }
+
+func TestLockcheckTerraformModules(t *testing.T) {
+	doc := `{"Modules":[
+{"Key":"","Source":"","Dir":"."},
+{"Key":"label","Source":"registry.terraform.io/cloudposse/label/null","Version":"0.25.0","Dir":".terraform/modules/label"},
+{"Key":"local","Source":"./modules/x","Dir":"modules/x"},
+{"Key":"git","Source":"git::https://user:secret@github.com/acme/mod.git?ref=v1","Dir":".terraform/modules/git"},
+{"Key":"other","Source":"app.terraform.io/acme/vpc/aws","Version":"1.0.0","Dir":".terraform/modules/other"}]}`
+	got, err := Scan(strings.NewReader(doc), ".terraform/modules/modules.json", "pratique.example.com")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(got) != 2 || got[0].Line != 5 || strings.Contains(got[0].Source, "secret") || got[1].Source != "app.terraform.io/acme/vpc/aws" {
+		t.Fatalf("findings: %+v", got)
+	}
+	if _, err := Scan(strings.NewReader("not json"), "modules.json", "x"); err == nil {
+		t.Fatal("an unreadable list must fail, not pass")
+	}
+}

@@ -234,7 +234,7 @@ func (s *Server) malware(ctx context.Context, eco, name string, force bool) ([]p
 // intel returns a package's OSV records. A stale copy is preferred to an outage, up to intelMaxStale,
 // but a package with no threat data, or only data older than that, is not served.
 func (s *Server) intel(ctx context.Context, eco, name string, force bool) (policy.Intel, error) {
-	// OSV has no records for Terraform providers or modules. Blocks and exceptions still apply.
+	// OSV has no records for Terraform providers or modules. Custom feeds, blocks and exceptions still apply.
 	if s.cfg.Managed != nil && s.cfg.Managed.OSVDisabled || eco == "terraform" {
 		return policy.Intel{}, nil
 	}

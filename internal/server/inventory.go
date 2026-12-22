@@ -85,10 +85,34 @@ func parseLockfile(file string, data []byte) ([]projectPackage, bool, error) {
 	if base == ".terraform.lock.hcl" {
 		return parseTerraformLock(data), true, nil
 	}
+	if base == "modules.json" {
+		list, err := parseTerraformModules(data)
+		return list, true, err
+	}
 	return nil, false, nil
 }
 
 var terraformLockRe = regexp.MustCompile(`(?m)^provider "registry\.terraform\.io/([^/"]+/[^/"]+)" \{\s*version\s*=\s*"([^"]+)"`)
+
+// parseTerraformModules reads the registry modules in .terraform/modules/modules.json, which
+// "terraform init" writes. A module from a git repository or another registry isn't one Pratique serves.
+func parseTerraformModules(data []byte) ([]projectPackage, error) {
+	var doc struct {
+		Modules []struct{ Source, Version string }
+	}
+	if err := json.Unmarshal(data, &doc); err != nil {
+		return nil, fmt.Errorf("modules.json isn't valid JSON: %w", err)
+	}
+	var out []projectPackage
+	for _, m := range doc.Modules {
+		name, ok := strings.CutPrefix(m.Source, lockfile.TerraformRegistry)
+		name, _, _ = strings.Cut(name, "//") // a module inside another one
+		if ok && m.Version != "" && strings.Count(name, "/") == 2 {
+			out = append(out, projectPackage{"terraform", strings.ToLower(name), m.Version})
+		}
+	}
+	return out, nil
+}
 
 // parseTerraformLock reads the public registry's providers in .terraform.lock.hcl. A provider from
 // another registry is someone's own, and its name has no reason to be looked up outside. Modules
@@ -705,7 +729,7 @@ func (s *Server) uiUploadLockfile(w http.ResponseWriter, r *http.Request) {
 	}
 	list, known, err := parseLockfile(header.Filename, data)
 	if !known {
-		s.message(w, r, http.StatusBadRequest, "That lockfile wasn't added", "Pratique reads package-lock.json, npm-shrinkwrap.json, yarn.lock, pnpm-lock.yaml, composer.lock, uv.lock, poetry.lock, requirements.txt, go.sum, gradle.lockfile, packages.lock.json and .terraform.lock.hcl. Upload one with its usual name.")
+		s.message(w, r, http.StatusBadRequest, "That lockfile wasn't added", "Pratique reads package-lock.json, npm-shrinkwrap.json, yarn.lock, pnpm-lock.yaml, composer.lock, uv.lock, poetry.lock, requirements.txt, go.sum, gradle.lockfile, packages.lock.json, .terraform.lock.hcl and Terraform's modules.json. Upload one with its usual name.")
 		return
 	}
 	if err != nil {
@@ -786,6 +810,18 @@ func runInventory(args []string) error {
 	}
 	var all []projectPackage
 	var files []string
+	add := func(p string, data []byte) error {
+		list, known, err := parseLockfile(p, data)
+		if !known {
+			return nil
+		}
+		if err != nil {
+			return fmt.Errorf("%s: %w", p, err)
+		}
+		all = append(all, list...)
+		files = append(files, p)
+		return nil
+	}
 	for _, root := range roots {
 		err := filepath.WalkDir(root, func(p string, d fs.DirEntry, err error) error {
 			if err != nil {
@@ -795,22 +831,23 @@ func runInventory(args []string) error {
 				if p != root && slices.Contains(lockfile.SkipDirs, d.Name()) {
 					return filepath.SkipDir
 				}
+				if d.Name() == ".terraform" {
+					// Only the list of installed modules. The modules' own files aren't this project's lockfiles.
+					mods := filepath.Join(p, lockfile.TerraformModules)
+					if data, err := os.ReadFile(mods); err == nil {
+						if err := add(mods, data); err != nil {
+							return err
+						}
+					}
+					return filepath.SkipDir
+				}
 				return nil
 			}
 			data, err := readLockfile(p)
 			if err != nil || data == nil {
 				return err
 			}
-			list, known, err := parseLockfile(p, data)
-			if !known {
-				return nil
-			}
-			if err != nil {
-				return fmt.Errorf("%s: %w", p, err)
-			}
-			all = append(all, list...)
-			files = append(files, p)
-			return nil
+			return add(p, data)
 		})
 		if err != nil {
 			return err

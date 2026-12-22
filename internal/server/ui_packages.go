@@ -455,6 +455,7 @@ func (s *Server) uiPackage(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 	exposedClients = len(exposedBy)
+	redatedHeld, redatedAt := redated(eco, name, rels)
 	allRels := rels
 	facets := versionFacets(rels, q0)
 	rels = facets.apply(rels)
@@ -533,6 +534,7 @@ func (s *Server) uiPackage(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 	s.render(w, r, http.StatusOK, "package", name, map[string]any{
+		"Redated": len(redatedHeld), "RedatedAt": redatedAt,
 		"Removable": removableExceptions(ovs), "ExposedVersions": exposedVersions, "ExposedClients": exposedClients, "Tab": tab, "Selected": selected, "VPager": vpage, "Matched": matched, "Why": why, "Facets": facets, "PkgPath": pkgPath(eco, name),
 		"UsedBy": usedBy, "Builds": builds, "RepeatedSignals": repeated, "Vulns": vulns, "VulnVersions": vulnVersions,
 		"Teams": teams, "ViewTeam": viewTeam,

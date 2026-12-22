@@ -96,6 +96,8 @@ type Config struct {
 
 	TerraformUpstream      string   // a Terraform registry that also has the v2 API, for dates
 	TerraformDownloadHosts []string // HTTPS hosts provider files may come from
+	ModuleCommitAge        bool     // a module version is as old as its commit's merge on GitHub
+	GitHubToken            string   // optional, for GitHub's higher rate limit
 }
 
 type Server struct {
@@ -120,7 +122,11 @@ type Server struct {
 	verifyAttestation func(bundle []byte, algorithm string, digest []byte) (buildIdentity, error) // replaced in tests
 	npmDocs           npmDocCache
 	nuget             nugetService
-	githubArchives    string // where a Terraform module's commit is downloaded from; replaced in tests
+	githubArchives    string       // where a Terraform module's commit is downloaded from; replaced in tests
+	githubAPI         string       // replaced in tests
+	githubLimited     atomic.Int64 // until when GitHub's API isn't asked
+	watching          sync.Map     // modules whose commits are being recorded
+	linkKey           []byte       // signs download links
 	now               func() time.Time
 	ui                *uiT
 	limiter           loginLimiter
@@ -203,6 +209,8 @@ func configFromEnv() (Config, error) {
 
 		TerraformUpstream: strings.TrimRight(env("PRATIQUE_TERRAFORM_UPSTREAM", "https://registry.terraform.io"), "/"),
 		// HashiCorp's own providers, and GitHub releases for everyone else's, which redirect to a storage host.
+		ModuleCommitAge:        os.Getenv("PRATIQUE_MODULE_COMMIT_AGE") != "false",
+		GitHubToken:            os.Getenv("PRATIQUE_GITHUB_TOKEN"),
 		TerraformDownloadHosts: csvList(env("PRATIQUE_TERRAFORM_DOWNLOAD_HOSTS", "releases.hashicorp.com,github.com,release-assets.githubusercontent.com,objects.githubusercontent.com")),
 	}
 
@@ -361,7 +369,7 @@ func newServer(cfg Config) (*Server, error) {
 		return nil, err
 	}
 	s := &Server{blockedMaxAge: 30 * time.Second, cfg: cfg, db: db, store: store, scratch: scratch, holder: holder, now: time.Now, ui: ui, plain: &http.Client{Timeout: 15 * time.Second}}
-	s.githubArchives = "https://codeload.github.com"
+	s.githubArchives, s.githubAPI = "https://codeload.github.com", "https://api.github.com"
 	s.http = &http.Client{
 		Timeout: 10 * time.Minute,
 		// Metadata must not be able to walk Pratique to arbitrary hosts through a redirect.
@@ -381,6 +389,9 @@ func newServer(cfg Config) (*Server, error) {
 		}
 	}
 	if s.secretsKey, err = loadSecretsKey(cfg); err != nil {
+		return nil, err
+	}
+	if s.linkKey, err = s.loadLinkKey(context.Background()); err != nil {
 		return nil, err
 	}
 	s.base, s.locked = cfg, map[string]bool{}
