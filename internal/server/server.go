@@ -118,6 +118,7 @@ type Server struct {
 	blockedMaxAge     time.Duration // how long the blocked list is reused; 0 always works it out
 	blockedDirty      atomic.Bool   // a refusal or hold was logged since the blocked list was worked out
 	draining          atomic.Bool   // shutting down: /readyz fails so a load balancer stops sending requests
+	auditFailures     atomic.Int64  // events that weren't written to the audit log
 	provenanceQueued  sync.Map      // releases already asked about, to spare the database
 	sigstore          sigstoreVerifier
 	verifyAttestation func(bundle []byte, algorithm string, digest []byte) (buildIdentity, error) // replaced in tests
