@@ -234,6 +234,10 @@ func TestReadyChecksStorage(t *testing.T) {
 		t.Fatal("ready")
 	}
 	w.s.store = failingStore{w.s.store}
+	if code, _ := w.get("/readyz"); code != 200 {
+		t.Fatalf("storage that just answered must not fail every replica at once: %d", code)
+	}
+	w.advance(storageOKFor)
 	if code, _ := w.get("/readyz"); code != 503 {
 		t.Fatalf("storage down: %d", code)
 	}
@@ -337,4 +341,28 @@ func TestAJobWhoseReplicaCrashedIsTakenOver(t *testing.T) {
 	if holder != "another-instance" || expires != later.Add(24*time.Hour).Unix() {
 		t.Fatalf("lease is held by %q until %d", holder, expires)
 	}
+}
+
+// A job that runs for longer than its claim keeps it, so another replica doesn't start the job too.
+func TestARunningJobKeepsItsLease(t *testing.T) {
+	w := newWorld(t)
+	ctx := t.Context()
+	// Real clocks: the renewal runs on a timer.
+	first := &Server{db: w.s.db, holder: "first", now: time.Now}
+	other := &Server{db: w.s.db, holder: "another-instance", now: time.Now}
+	started, done := make(chan struct{}), make(chan struct{})
+	go func() {
+		defer close(done)
+		first.runJobOnce(ctx, "long-job", 2*time.Second, func(_ context.Context) error {
+			close(started)
+			time.Sleep(3200 * time.Millisecond)
+			return nil
+		})
+	}()
+	<-started
+	time.Sleep(2200 * time.Millisecond) // past the first claim, which ended 2 seconds after the start at the latest
+	if ok, err := other.acquireLease(ctx, "long-job", 2*time.Second); err != nil || ok {
+		t.Fatalf("another replica took a job that was still running: %v %v", ok, err)
+	}
+	<-done
 }

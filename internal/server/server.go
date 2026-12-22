@@ -118,6 +118,7 @@ type Server struct {
 	blockedMaxAge     time.Duration // how long the blocked list is reused; 0 always works it out
 	blockedDirty      atomic.Bool   // a refusal or hold was logged since the blocked list was worked out
 	draining          atomic.Bool   // shutting down: /readyz fails so a load balancer stops sending requests
+	storageOK         atomic.Int64  // when /readyz last found the storage working, in Unix nanoseconds
 	auditFailures     atomic.Int64  // events that weren't written to the audit log
 	provenanceQueued  sync.Map      // releases already asked about, to spare the database
 	sigstore          sigstoreVerifier
@@ -524,15 +525,13 @@ func (s *Server) runJob(ctx context.Context, name string, every time.Duration, j
 
 // jobRetry is how soon a job runs again after it failed, or after the replica that ran it crashed, when
 // its schedule would make it wait longer.
-// ponytail: the claim isn't renewed while a job runs, so a job that takes longer than this can start on
-// a second replica. The jobs are safe to run twice; renew the claim from the job if one stops being so.
 const jobRetry = time.Hour
 
 func (s *Server) runJobOnce(ctx context.Context, name string, every time.Duration, job func(context.Context) error) {
-	// The lease is claimed for jobRetry at most, and only moved to the next scheduled run once the job
-	// has succeeded. A failure or a crash leaves the short claim to expire.
-	start := s.now()
-	ok, err := s.acquireLease(ctx, name, min(every, jobRetry))
+	// The lease is claimed for jobRetry at most, renewed while the job runs, and only moved to the next
+	// scheduled run once the job has succeeded. A failure or a crash leaves the short claim to expire.
+	start, claim := s.now(), min(every, jobRetry)
+	ok, err := s.acquireLease(ctx, name, claim)
 	if err != nil {
 		if ctx.Err() == nil {
 			slog.Warn("could not check a job lease", "job", name, "err", err)
@@ -542,16 +541,36 @@ func (s *Server) runJobOnce(ctx context.Context, name string, every time.Duratio
 	if !ok {
 		return
 	}
-	if err := job(ctx); err != nil {
+	// ponytail: if the database can't be reached for a whole claim, the lease lapses and another replica
+	// starts the job too. The jobs are safe to run twice.
+	running, finished := context.WithCancel(ctx)
+	renewing := make(chan struct{})
+	go func() {
+		defer close(renewing)
+		t := time.NewTicker(claim / 2)
+		defer t.Stop()
+		for {
+			select {
+			case <-running.Done():
+				return
+			case <-t.C:
+				if _, err := s.db.ExecContext(running, `UPDATE leases SET expires_at=? WHERE name=? AND holder=?`, s.now().Add(claim).Unix(), name, s.holder); err != nil && running.Err() == nil {
+					slog.Warn("could not renew a job lease", "job", name, "err", err)
+				}
+			}
+		}
+	}()
+	err = job(ctx)
+	finished()
+	<-renewing
+	if err != nil {
 		if ctx.Err() == nil {
 			slog.Warn("background job failed, will retry", "job", name, "err", err)
 		}
 		return
 	}
-	if every > jobRetry {
-		if _, err := s.db.ExecContext(ctx, `UPDATE leases SET expires_at=? WHERE name=? AND holder=?`, start.Add(every).Unix(), name, s.holder); err != nil && ctx.Err() == nil {
-			slog.Warn("could not schedule a job's next run, so it runs again sooner", "job", name, "err", err)
-		}
+	if _, err := s.db.ExecContext(ctx, `UPDATE leases SET expires_at=? WHERE name=? AND holder=?`, start.Add(every).Unix(), name, s.holder); err != nil && ctx.Err() == nil {
+		slog.Warn("could not schedule a job's next run", "job", name, "err", err)
 	}
 }
 
@@ -708,6 +727,9 @@ func run(configPath string) error {
 		}
 		s.releaseLeases()
 	}()
+	if cfg.DatabaseURL != "" && cfg.DrainDelay == 0 {
+		slog.Warn("PRATIQUE_DRAIN_DELAY is 0s: behind a load balancer, requests are refused while this server restarts. Set it to a bit more than the load balancer needs to notice a failed health check, such as 15s")
+	}
 	slog.Info("pratique listening", "url", cfg.PublicURL, "quarantine", cfg.Quarantine.String(), "sso", cfg.OIDCIssuer != "")
 	if cfg.TLSCert != "" {
 		srv.TLSConfig, err = tlsreload.Config(cfg.TLSCert, cfg.TLSKey)
