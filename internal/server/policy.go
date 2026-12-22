@@ -235,7 +235,7 @@ func (s *Server) malware(ctx context.Context, eco, name string, force bool) ([]p
 // but a package with no threat data, or only data older than that, is not served.
 func (s *Server) intel(ctx context.Context, eco, name string, force bool) (policy.Intel, error) {
 	// OSV has no records for Terraform providers or modules. Custom feeds, blocks and exceptions still apply.
-	if s.cfg.Managed != nil && s.cfg.Managed.OSVDisabled || eco == "terraform" {
+	if s.cfg.Managed != nil && s.cfg.Managed.OSVDisabled || tfEco(eco) {
 		return policy.Intel{}, nil
 	}
 	// An internal name is never sent outside, and public reports about that name aren't about this package.

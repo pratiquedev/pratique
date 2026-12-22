@@ -397,3 +397,97 @@ func TestTerraformLockcheckReadsInstalledModules(t *testing.T) {
 		t.Fatal("a module from git passed")
 	}
 }
+
+// addTofu publishes versions, as "version" to age in days, on a fake OpenTofu registry. Its version
+// lists say when each version was discovered, and a module's commit comes in a small document.
+func (w *world) addTofu(name string, ages map[string]int) {
+	var listed []any
+	for v, age := range ages {
+		listed = append(listed, map[string]any{"version": v, "discovered": clock.Add(-time.Duration(age) * 24 * time.Hour).Format(time.RFC3339Nano),
+			"protocols": []string{"5.0"}, "platforms": []any{map[string]string{"os": "linux", "arch": "amd64"}}})
+		if terraformIsModule(name) {
+			w.docs["/tofu/v1/modules/"+name+"/"+v+"/download"] = `{"location":"git::https://github.com/acme/terraform-thing?ref=` + terraformCommit + `"}`
+			continue
+		}
+		file := "terraform-provider-" + name[strings.Index(name, "/")+1:] + "_" + v + "_linux_amd64.zip"
+		body := []byte("tofu build of " + name + v)
+		w.files["/tofu/files/"+file] = body
+		b, _ := json.Marshal(map[string]any{"filename": file, "download_url": w.up.URL + "/tofu/files/" + file, "shasum": hexsum(body),
+			"shasums_url": w.up.URL + "/tofu/files/" + v + "_SHA256SUMS", "shasums_signature_url": w.up.URL + "/tofu/files/" + v + "_SHA256SUMS.sig"})
+		w.docs["/tofu/v1/providers/"+name+"/"+v+"/download/linux/amd64"] = string(b)
+	}
+	if terraformIsModule(name) {
+		b, _ := json.Marshal(map[string]any{"modules": []any{map[string]any{"versions": listed}}})
+		w.docs["/tofu/v1/modules/"+name+"/versions"] = string(b)
+		return
+	}
+	b, _ := json.Marshal(map[string]any{"versions": listed})
+	w.docs["/tofu/v1/providers/"+name+"/versions"] = string(b)
+}
+
+// OpenTofu's registry is its own registry: the same provider name there is OpenTofu's own build.
+func TestOpenTofu(t *testing.T) {
+	w := terraformWorld(t)
+	w.addTofu("hashicorp/null", map[string]int{"3.2.3": 30, "3.2.4": 1})
+	w.addTofu("acme/thing/aws", map[string]int{"1.0.0": 60, "1.1.0": 1})
+	code, body := w.get("/opentofu/v1/providers/HashiCorp/null/versions")
+	if code != 200 || !strings.Contains(body, `"3.2.3"`) || !strings.Contains(body, `"platforms"`) || strings.Contains(body, `"3.2.4"`) {
+		t.Fatalf("the list should have the old version with its platforms, and not the new one: %d %s", code, body)
+	}
+	code, body = w.get("/opentofu/v1/providers/hashicorp/null/3.2.3/download/linux/amd64")
+	var doc struct {
+		Download string `json:"download_url"`
+	}
+	if code != 200 || json.Unmarshal([]byte(body), &doc) != nil || !strings.HasPrefix(doc.Download, w.front.URL+"/opentofu/files/providers/hashicorp/null/3.2.3/linux_amd64/") {
+		t.Fatalf("package document: %d %s", code, body)
+	}
+	if code, body = w.get(pathOf(t, doc.Download)); code != 200 || body != "tofu build of hashicorp/null3.2.3" {
+		t.Fatalf("archive: %d %s", code, body)
+	}
+	// Terraform's build of the same name and version is another file, with its own pin.
+	if code, body = w.get("/terraform/files/providers/hashicorp/null/3.2.3/linux_amd64/terraform-provider-null_3.2.3_linux_amd64.zip"); code != 200 || body != "zip hashicorp/null3.2.3" {
+		t.Fatalf("Terraform's build: %d %s", code, body)
+	}
+	if n := w.incidents("hash-changed") + w.incidents("hash-mismatch"); n != 0 {
+		t.Fatalf("two registries, two pins: %d incidents", n)
+	}
+	if code, _ = w.get("/opentofu/files/providers/hashicorp/null/3.2.4/linux_amd64/terraform-provider-null_3.2.4_linux_amd64.zip"); code != 403 {
+		t.Fatalf("a held version: %d", code)
+	}
+	// A link signed for one registry's file isn't good for the other's.
+	_, grant, _ := strings.Cut(pathOf(t, doc.Download), "?")
+	w.s.cfg.AllowAnonymous = false
+	if code, _ = w.get("/terraform/files/providers/hashicorp/null/3.2.3/linux_amd64/terraform-provider-null_3.2.3_linux_amd64.zip?" + grant); code != 401 {
+		t.Fatalf("a link for the other registry: %d", code)
+	}
+	w.s.cfg.AllowAnonymous = true
+
+	if code, body = w.get("/opentofu/v1/modules/acme/thing/aws/versions"); code != 200 || !strings.Contains(body, `"1.0.0"`) || strings.Contains(body, `"1.1.0"`) {
+		t.Fatalf("module versions: %d %s", code, body)
+	}
+	req, _ := http.NewRequest("GET", w.front.URL+"/opentofu/v1/modules/acme/thing/aws/1.0.0/download", nil)
+	resp, err := http.DefaultClient.Do(req)
+	if err != nil {
+		t.Fatal(err)
+	}
+	resp.Body.Close()
+	get := resp.Header.Get("X-Terraform-Get")
+	if resp.StatusCode != 204 || !strings.HasPrefix(get, w.front.URL+"/opentofu/files/modules/acme/thing/aws/1.0.0/module.tar.gz//terraform-thing-"+terraformCommit+"?archive=tar.gz&grant=") {
+		t.Fatalf("module location: %d %q", resp.StatusCode, get)
+	}
+	link := strings.Replace(strings.Replace(get, "//terraform-thing-"+terraformCommit, "", 1), "archive=tar.gz&", "", 1)
+	if code, body = w.get(pathOf(t, link)); code != 200 || body != "module archive" {
+		t.Fatalf("module archive: %d %s", code, body)
+	}
+	if code, _ := w.page(w.adminBrowser(), "/packages/opentofu/hashicorp/null"); code != 200 {
+		t.Fatalf("package page: %d", code)
+	}
+
+	// Lock files and the module list name the registry, and each goes to its own.
+	list, _, _ := parseLockfile(".terraform.lock.hcl", []byte("provider \"registry.opentofu.org/HashiCorp/null\" {\n  version = \"3.2.3\"\n}\nprovider \"registry.terraform.io/hashicorp/null\" {\n  version = \"3.2.2\"\n}\n"))
+	mods, _, _ := parseLockfile("modules.json", []byte(`{"Modules":[{"Key":"a","Source":"registry.opentofu.org/acme/thing/aws","Version":"1.0.0"}]}`))
+	want := []projectPackage{{"opentofu", "hashicorp/null", "3.2.3"}, {"terraform", "hashicorp/null", "3.2.2"}, {"opentofu", "acme/thing/aws", "1.0.0"}}
+	if got := append(list, mods...); fmt.Sprint(got) != fmt.Sprint(want) {
+		t.Fatalf("inventory: %v", got)
+	}
+}

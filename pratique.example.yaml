@@ -68,6 +68,7 @@ upstreams:                              # these are the defaults
   nuget: https://api.nuget.org/v3/index.json        # a NuGet V3 service index
   composer_dist_hosts: [codeload.github.com, api.github.com, gitlab.com, bitbucket.org]
   terraform: https://registry.terraform.io          # a registry that also has the v2 API, for dates
+  opentofu: https://registry.opentofu.org
   terraform_download_hosts: [releases.hashicorp.com, github.com, release-assets.githubusercontent.com, objects.githubusercontent.com]
   # github_token: ${GITHUB_TOKEN}                    # optional, no scopes: a higher limit for module merge dates
 
@@ -100,6 +101,7 @@ quarantine:
   maven: 7d
   nuget: 7d
   terraform: 7d
+  opentofu: 7d
   # module_commit_age: false   # date a Terraform module version only by the registry and Pratique's own record
   packages:
     - { registry: npm, name: typescript, hold: 1d }

@@ -295,7 +295,7 @@ func (s *Server) loadLinkKey(ctx context.Context) ([]byte, error) {
 // One release has one date. Three or more versions dated within the same hour is the registry reading
 // the repository again, and those dates say nothing about how old the versions are.
 func redated(eco, name string, rels []release) (held []release, at time.Time) {
-	if eco != "terraform" || !terraformIsModule(name) {
+	if !tfEco(eco) || !terraformIsModule(name) {
 		return nil, time.Time{}
 	}
 	groups := map[time.Time][]release{}

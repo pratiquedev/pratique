@@ -90,6 +90,7 @@ type fileConfig struct {
 		GradlePlugins          string   `yaml:"gradle_plugins,omitempty"`
 		NuGet                  string   `yaml:"nuget,omitempty"`
 		Terraform              string   `yaml:"terraform,omitempty"`
+		OpenTofu               string   `yaml:"opentofu,omitempty"`
 		ComposerDistHosts      []string `yaml:"composer_dist_hosts,omitempty"`
 		TerraformDownloadHosts []string `yaml:"terraform_download_hosts,omitempty"`
 		GitHubToken            string   `yaml:"github_token,omitempty"`
@@ -109,6 +110,7 @@ type fileConfig struct {
 		Maven     string `yaml:"maven,omitempty"`
 		NuGet     string `yaml:"nuget,omitempty"`
 		Terraform string `yaml:"terraform,omitempty"`
+		OpenTofu  string `yaml:"opentofu,omitempty"`
 		// A module version is as old as its commit's merge on GitHub. On unless this says false.
 		ModuleCommitAge *bool             `yaml:"module_commit_age,omitempty"`
 		Packages        []quarantineEntry `yaml:"packages,omitempty"`
@@ -196,6 +198,8 @@ func registryToEco(r string) (string, bool) {
 		return "nuget", true
 	case "terraform":
 		return "terraform", true
+	case "opentofu", "tofu":
+		return "opentofu", true
 	}
 	return "", false
 }
@@ -270,7 +274,7 @@ func parseConfigFile(path string) (*fileConfig, *managedSettings, error) {
 		}
 		m.MetadataCache = d
 	}
-	for eco, v := range map[string]string{"npm": f.Quarantine.NPM, "pypi": f.Quarantine.Python, "composer": f.Quarantine.Composer, "go": f.Quarantine.Go, "maven": f.Quarantine.Maven, "nuget": f.Quarantine.NuGet, "terraform": f.Quarantine.Terraform} {
+	for eco, v := range map[string]string{"npm": f.Quarantine.NPM, "pypi": f.Quarantine.Python, "composer": f.Quarantine.Composer, "go": f.Quarantine.Go, "maven": f.Quarantine.Maven, "nuget": f.Quarantine.NuGet, "terraform": f.Quarantine.Terraform, "opentofu": f.Quarantine.OpenTofu} {
 		if v == "" {
 			continue
 		}
@@ -520,6 +524,7 @@ func applyConfigToEnv(f *fileConfig) error {
 		"PRATIQUE_GRADLE_PLUGINS_UPSTREAM": f.Upstreams.GradlePlugins,
 		"PRATIQUE_NUGET_UPSTREAM":          f.Upstreams.NuGet,
 		"PRATIQUE_TERRAFORM_UPSTREAM":      f.Upstreams.Terraform,
+		"PRATIQUE_OPENTOFU_UPSTREAM":       f.Upstreams.OpenTofu,
 		"PRATIQUE_GITHUB_TOKEN":            f.Upstreams.GitHubToken,
 		"PRATIQUE_MODULE_COMMIT_AGE":       boolSetting(f.Quarantine.ModuleCommitAge),
 	} {
@@ -754,6 +759,8 @@ func runConfigExport() error {
 			f.Quarantine.NuGet = hold
 		case eco == "terraform":
 			f.Quarantine.Terraform = hold
+		case eco == "opentofu":
+			f.Quarantine.OpenTofu = hold
 		}
 	}
 	rows.Close()

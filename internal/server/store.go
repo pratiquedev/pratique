@@ -106,6 +106,11 @@ func (s *Server) metaURL(eco, name string) (string, string) {
 		return s.cfg.TerraformUpstream + "/v2/providers/" + name + "?include=provider-versions", "application/json"
 	case "terraform-platforms":
 		return s.cfg.TerraformUpstream + "/v1/providers/" + name + "/versions", "application/json"
+	case "opentofu":
+		if terraformIsModule(name) {
+			return s.cfg.OpenTofuUpstream + "/v1/modules/" + name + "/versions", "application/json"
+		}
+		return s.cfg.OpenTofuUpstream + "/v1/providers/" + name + "/versions", "application/json"
 	case "pypi-json":
 		return s.cfg.PyPIUpstream + "/pypi/" + name + "/json", "application/json"
 	}
@@ -409,7 +414,7 @@ func (s *Server) upstreamAllowed(raw string) bool {
 	if err != nil || u.User != nil {
 		return false
 	}
-	for _, base := range []string{s.cfg.GoProxy, s.cfg.MavenUpstream, s.cfg.GradlePluginsUpstream, s.cfg.NuGetUpstream, s.cfg.TerraformUpstream, s.githubArchives, s.githubAPI, s.cfg.NPMUpstream, s.cfg.PyPIUpstream, s.cfg.PyPIFiles, s.cfg.PackagistURL, s.cfg.PackagistAPI} {
+	for _, base := range []string{s.cfg.GoProxy, s.cfg.MavenUpstream, s.cfg.GradlePluginsUpstream, s.cfg.NuGetUpstream, s.cfg.TerraformUpstream, s.cfg.OpenTofuUpstream, s.githubArchives, s.githubAPI, s.cfg.NPMUpstream, s.cfg.PyPIUpstream, s.cfg.PyPIFiles, s.cfg.PackagistURL, s.cfg.PackagistAPI} {
 		b, err := url.Parse(base)
 		if err == nil && u.Scheme == b.Scheme && u.Host == b.Host {
 			return true

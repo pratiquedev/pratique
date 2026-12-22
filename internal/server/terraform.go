@@ -27,8 +27,9 @@ import (
 // The version list has no dates, so those come from the registry's v2 API, one document a package.
 // A provider archive must match the sha256 the registry states. A module has no hash anywhere: the
 // registry names a commit on GitHub, so its archive is pinned at first sight, like a Composer one.
-// ponytail: one upstream registry, and its v2 API for dates. OpenTofu's registry has no such API (its
-// dates are at api.opentofu.org), so a second date source is what OpenTofu's own registry needs.
+//
+// OpenTofu's own registry is served the same way under /opentofu/, as its own registry: it holds its
+// own builds of some providers, so the same name there is another file with another hash.
 
 const (
 	maxTerraformSmall = 8 << 20
@@ -91,18 +92,24 @@ func (s *Server) terraformSmall(ctx context.Context, u string) ([]byte, http.Hea
 	return b, resp.Header, err
 }
 
-// terraformVersions dates every version of a provider or a module. A version with no date is left
-// out, because its age can't be verified.
-func (s *Server) terraformVersions(ctx context.Context, name string) (map[string]versionInfo, error) {
-	release, err := s.metaGate(ctx, "terraform", name)
-	if err != nil {
-		return nil, err
+// tfEco says whether a registry speaks the Terraform registry protocol.
+func tfEco(eco string) bool { return eco == "terraform" || eco == "opentofu" }
+
+func (s *Server) tfUpstream(eco string) string {
+	if eco == "opentofu" {
+		return s.cfg.OpenTofuUpstream
 	}
-	defer release()
-	body, err := s.fetchMeta(ctx, "terraform", name)
-	if err != nil {
-		return nil, err
-	}
+	return s.cfg.TerraformUpstream
+}
+
+type tofuVersion struct {
+	Version    string `json:"version"`
+	Discovered string `json:"discovered"`
+}
+
+// terraformDates reads each version's date from a registry's document. The Terraform registry has
+// them in its v2 API. OpenTofu's registry puts the day it discovered a version in the version list.
+func terraformDates(eco string, body []byte) (map[string]time.Time, error) {
 	var doc struct {
 		Included []struct {
 			Attributes struct {
@@ -110,18 +117,53 @@ func (s *Server) terraformVersions(ctx context.Context, name string) (map[string
 				Published string `json:"published-at"`
 			} `json:"attributes"`
 		} `json:"included"`
+		Versions []tofuVersion `json:"versions"`
+		Modules  []struct {
+			Versions []tofuVersion `json:"versions"`
+		} `json:"modules"`
 	}
 	if err := json.Unmarshal(body, &doc); err != nil {
-		return nil, fmt.Errorf("reading the Terraform registry's versions of %s: %w", name, err)
+		return nil, err
 	}
 	dates := map[string]time.Time{}
-	for _, in := range doc.Included {
-		at, err := time.Parse(time.RFC3339, in.Attributes.Published)
-		if err == nil && terraformVersionRe.MatchString(in.Attributes.Version) {
-			dates[in.Attributes.Version] = at
+	add := func(version, date string) {
+		at, err := time.Parse(time.RFC3339, date)
+		if err == nil && terraformVersionRe.MatchString(version) {
+			dates[version] = at
 		}
 	}
-	moved, err := s.firstSeen(ctx, "terraform", name, dates)
+	if eco == "terraform" {
+		for _, in := range doc.Included {
+			add(in.Attributes.Version, in.Attributes.Published)
+		}
+		return dates, nil
+	}
+	for _, m := range doc.Modules {
+		doc.Versions = append(doc.Versions, m.Versions...)
+	}
+	for _, v := range doc.Versions {
+		add(v.Version, v.Discovered)
+	}
+	return dates, nil
+}
+
+// terraformVersions dates every version of a provider or a module. A version with no date is left
+// out, because its age can't be verified.
+func (s *Server) terraformVersions(ctx context.Context, eco, name string) (map[string]versionInfo, error) {
+	release, err := s.metaGate(ctx, eco, name)
+	if err != nil {
+		return nil, err
+	}
+	defer release()
+	body, err := s.fetchMeta(ctx, eco, name)
+	if err != nil {
+		return nil, err
+	}
+	dates, err := terraformDates(eco, body)
+	if err != nil {
+		return nil, fmt.Errorf("reading the registry's versions of %s: %w", name, err)
+	}
+	moved, err := s.firstSeen(ctx, eco, name, dates)
 	if err != nil {
 		return nil, err
 	}
@@ -131,10 +173,10 @@ func (s *Server) terraformVersions(ctx context.Context, name string) (map[string
 	if terraformIsModule(name) {
 		// The registry's date of a module version isn't the last word: see terraform_age.go.
 		source := func(ctx context.Context, name, version string) (string, string, error) {
-			owner, repo, commit, _, err := s.terraformModuleSource(ctx, name, version)
+			owner, repo, commit, _, err := s.terraformModuleSource(ctx, eco, name, version)
 			return owner + "/" + repo, commit, err
 		}
-		if err := s.moduleDates(ctx, "terraform", name, dates, source); err != nil {
+		if err := s.moduleDates(ctx, eco, name, dates, source); err != nil {
 			return nil, err
 		}
 	}
@@ -211,13 +253,13 @@ func terraformRequest(rest string) (name string, tail []string, ok bool) {
 	return name, segs[1+n:], terraformName(name)
 }
 
-func (s *Server) terraformAllowed(w http.ResponseWriter, r *http.Request, name string) bool {
+func (s *Server) terraformAllowed(w http.ResponseWriter, r *http.Request, eco, name string) bool {
 	if r.Method != http.MethodGet && r.Method != http.MethodHead {
 		w.Header().Set("Allow", "GET, HEAD")
 		http.Error(w, "pratique: this registry is read-only", http.StatusMethodNotAllowed)
 		return false
 	}
-	private, err := s.isPrivate(r.Context(), "terraform", name)
+	private, err := s.isPrivate(r.Context(), eco, name)
 	if err != nil {
 		s.unavailable(w, err)
 		return false
@@ -230,23 +272,24 @@ func (s *Server) terraformAllowed(w http.ResponseWriter, r *http.Request, name s
 }
 
 func (s *Server) handleTerraform(w http.ResponseWriter, r *http.Request) {
-	name, tail, ok := terraformRequest(strings.TrimPrefix(r.URL.Path, "/terraform/v1/"))
-	if !ok {
+	eco, rest, _ := strings.Cut(strings.TrimPrefix(r.URL.Path, "/"), "/v1/")
+	name, tail, ok := terraformRequest(rest)
+	if !ok || !tfEco(eco) {
 		http.NotFound(w, r)
 		return
 	}
-	if !s.terraformAllowed(w, r, name) {
+	if !s.terraformAllowed(w, r, eco, name) {
 		return
 	}
 	module := terraformIsModule(name)
 	switch {
 	case len(tail) == 1 && tail[0] == "versions":
-		s.terraformListing(w, r, name)
+		s.terraformListing(w, r, eco, name)
 	case module && len(tail) == 2 && tail[1] == "download" && terraformVersionRe.MatchString(tail[0]):
-		s.terraformModuleDownload(w, r, name, tail[0])
+		s.terraformModuleDownload(w, r, eco, name, tail[0])
 	case !module && len(tail) == 4 && tail[1] == "download" && terraformVersionRe.MatchString(tail[0]) &&
 		terraformPartRe.MatchString(tail[2]) && terraformPartRe.MatchString(tail[3]):
-		s.terraformProviderDownload(w, r, name, tail[0], tail[2], tail[3])
+		s.terraformProviderDownload(w, r, eco, name, tail[0], tail[2], tail[3])
 	default:
 		http.NotFound(w, r)
 	}
@@ -254,21 +297,21 @@ func (s *Server) handleTerraform(w http.ResponseWriter, r *http.Request) {
 
 // terraformListing serves the version list with only the cleared versions, so a version constraint
 // resolves to one the client can download.
-func (s *Server) terraformListing(w http.ResponseWriter, r *http.Request, name string) {
+func (s *Server) terraformListing(w http.ResponseWriter, r *http.Request, eco, name string) {
 	ctx := r.Context()
-	versions, err := s.terraformVersions(ctx, name)
+	versions, err := s.terraformVersions(ctx, eco, name)
 	if err != nil {
 		s.metaError(w, err)
 		return
 	}
-	pol, err := s.policyFor(ctx, "terraform", name)
+	pol, err := s.policyFor(ctx, eco, name)
 	if err != nil {
 		s.unavailable(w, err)
 		return
 	}
-	cleared := s.listingFilter(r, "terraform", name, versions, pol)
+	cleared := s.listingFilter(r, eco, name, versions, pol)
 	if len(cleared) == 0 {
-		http.Error(w, "pratique: no version of "+name+" is cleared. "+s.exceptionHint("terraform", name, ""), http.StatusForbidden)
+		http.Error(w, "pratique: no version of "+name+" is cleared. "+s.exceptionHint(eco, name, ""), http.StatusForbidden)
 		return
 	}
 	w.Header().Set("Cache-Control", "no-store")
@@ -283,7 +326,11 @@ func (s *Server) terraformListing(w http.ResponseWriter, r *http.Request, name s
 	}
 	// A provider's list also says which platforms and plugin protocols each version has, which the
 	// client needs. Those come from the registry's own list, without the versions that are held.
-	body, err := s.fetchMeta(ctx, "terraform-platforms", name)
+	platforms := eco // OpenTofu's version list is also where its dates are
+	if eco == "terraform" {
+		platforms = "terraform-platforms"
+	}
+	body, err := s.fetchMeta(ctx, platforms, name)
 	if err != nil {
 		s.metaError(w, err)
 		return
@@ -292,7 +339,7 @@ func (s *Server) terraformListing(w http.ResponseWriter, r *http.Request, name s
 		Versions []json.RawMessage `json:"versions"`
 	}
 	if err := json.Unmarshal(body, &doc); err != nil {
-		s.metaError(w, fmt.Errorf("reading the Terraform registry's list of %s: %w", name, err))
+		s.metaError(w, fmt.Errorf("reading the registry's list of %s: %w", name, err))
 		return
 	}
 	ok := map[string]bool{}
@@ -321,32 +368,32 @@ type terraformPackage struct {
 	raw          []byte
 }
 
-func (s *Server) terraformProviderPackage(ctx context.Context, name, version, os, arch string) (terraformPackage, error) {
-	body, _, err := s.terraformSmall(ctx, s.cfg.TerraformUpstream+"/v1/providers/"+name+"/"+version+"/download/"+os+"/"+arch)
+func (s *Server) terraformProviderPackage(ctx context.Context, eco, name, version, os, arch string) (terraformPackage, error) {
+	body, _, err := s.terraformSmall(ctx, s.tfUpstream(eco)+"/v1/providers/"+name+"/"+version+"/download/"+os+"/"+arch)
 	if err != nil {
 		return terraformPackage{}, err
 	}
 	p := terraformPackage{raw: body}
 	if err := json.Unmarshal(body, &p); err != nil {
-		return terraformPackage{}, fmt.Errorf("reading the Terraform registry's package of %s: %w", name, err)
+		return terraformPackage{}, fmt.Errorf("reading the registry's package of %s: %w", name, err)
 	}
 	return p, nil
 }
 
 // terraformProviderDownload serves the registry's package document with its three links pointed here.
 // The client checks the archive against the signed checksum file, as it does without Pratique.
-func (s *Server) terraformProviderDownload(w http.ResponseWriter, r *http.Request, name, version, os, arch string) {
-	p, err := s.terraformProviderPackage(r.Context(), name, version, os, arch)
+func (s *Server) terraformProviderDownload(w http.ResponseWriter, r *http.Request, eco, name, version, os, arch string) {
+	p, err := s.terraformProviderPackage(r.Context(), eco, name, version, os, arch)
 	if err != nil {
 		s.metaError(w, err)
 		return
 	}
 	var doc map[string]any
 	if json.Unmarshal(p.raw, &doc) != nil || !terraformFileRe.MatchString(p.Filename) {
-		s.metaError(w, errors.New("the Terraform registry's package of "+name+" can't be read"))
+		s.metaError(w, errors.New("the registry's package of "+name+" can't be read"))
 		return
 	}
-	base := "/terraform/files/providers/" + name + "/" + version + "/" + os + "_" + arch + "/"
+	base := "/" + eco + "/files/providers/" + name + "/" + version + "/" + os + "_" + arch + "/"
 	doc["download_url"] = s.terraformLink(r, base+p.Filename, "")
 	doc["shasums_url"] = s.terraformLink(r, base+"SHA256SUMS", "")
 	doc["shasums_signature_url"] = s.terraformLink(r, base+"SHA256SUMS.sig", "")
@@ -356,18 +403,27 @@ func (s *Server) terraformProviderDownload(w http.ResponseWriter, r *http.Reques
 
 // terraformModuleSource asks the registry which commit a module version is, and keeps the answer.
 // moved says the version named another commit before.
-func (s *Server) terraformModuleSource(ctx context.Context, name, version string) (owner, repo, commit string, moved bool, err error) {
-	_, hdr, err := s.terraformSmall(ctx, s.cfg.TerraformUpstream+"/v1/modules/"+name+"/"+version+"/download")
+func (s *Server) terraformModuleSource(ctx context.Context, eco, name, version string) (owner, repo, commit string, moved bool, err error) {
+	body, hdr, err := s.terraformSmall(ctx, s.tfUpstream(eco)+"/v1/modules/"+name+"/"+version+"/download")
 	if err != nil {
 		return "", "", "", false, err
 	}
-	m := terraformGitRe.FindStringSubmatch(hdr.Get("X-Terraform-Get"))
+	// The Terraform registry answers in a header, and OpenTofu's in a small document.
+	get := hdr.Get("X-Terraform-Get")
+	if get == "" {
+		var doc struct {
+			Location string `json:"location"`
+		}
+		json.Unmarshal(body, &doc)
+		get = doc.Location
+	}
+	m := terraformGitRe.FindStringSubmatch(get)
 	if m == nil {
 		// ponytail: GitHub at a commit is all the public registry lists. A private registry that names
 		// another host or a tag needs its own archive address here.
-		return "", "", "", false, fmt.Errorf("the registry's source of %s %s isn't a commit on GitHub: %q", name, version, hdr.Get("X-Terraform-Get"))
+		return "", "", "", false, fmt.Errorf("the registry's source of %s %s isn't a commit on GitHub: %q", name, version, get)
 	}
-	moved, err = s.recordModuleCommit(ctx, "terraform", name, version, m[1]+"/"+m[2], m[3])
+	moved, err = s.recordModuleCommit(ctx, eco, name, version, m[1]+"/"+m[2], m[3])
 	return m[1], m[2], m[3], moved, err
 }
 
@@ -375,13 +431,13 @@ func (s *Server) terraformModuleSource(ctx context.Context, name, version string
 // one folder, named after the repository and the commit, and the module is what's inside it.
 // ponytail: a repository renamed on GitHub has a folder with its new name, so the module isn't found.
 // Reading the folder's name from the archive would fix that.
-func (s *Server) terraformModuleDownload(w http.ResponseWriter, r *http.Request, name, version string) {
-	_, repo, commit, _, err := s.terraformModuleSource(r.Context(), name, version)
+func (s *Server) terraformModuleDownload(w http.ResponseWriter, r *http.Request, eco, name, version string) {
+	_, repo, commit, _, err := s.terraformModuleSource(r.Context(), eco, name, version)
 	if err != nil {
 		s.metaError(w, err)
 		return
 	}
-	path := "/terraform/files/modules/" + name + "/" + version + "/module.tar.gz"
+	path := "/" + eco + "/files/modules/" + name + "/" + version + "/module.tar.gz"
 	link := s.terraformLink(r, path, "?archive=tar.gz")
 	w.Header().Set("X-Terraform-Get", strings.Replace(link, path, path+"//"+repo+"-"+commit, 1))
 	w.Header().Set("Cache-Control", "no-store")
@@ -390,8 +446,8 @@ func (s *Server) terraformModuleDownload(w http.ResponseWriter, r *http.Request,
 
 // terraformArtifact resolves one version's file: a provider's archive for a platform, or a module's
 // archive. What the registry says about the file is only asked for a version that policy clears.
-func (s *Server) terraformArtifact(ctx context.Context, name, version, os, arch string) (artifactReq, terraformPackage, error) {
-	versions, err := s.terraformVersions(ctx, name)
+func (s *Server) terraformArtifact(ctx context.Context, eco, name, version, os, arch string) (artifactReq, terraformPackage, error) {
+	versions, err := s.terraformVersions(ctx, eco, name)
 	if err != nil {
 		return artifactReq{}, terraformPackage{}, err
 	}
@@ -399,13 +455,13 @@ func (s *Server) terraformArtifact(ctx context.Context, name, version, os, arch 
 	if !ok {
 		return artifactReq{}, terraformPackage{}, errNotFound
 	}
-	a := artifactReq{Eco: "terraform", Name: name, Version: version, Published: info.Published, Facts: info.Facts, Declared: "terraform-unverified"}
+	a := artifactReq{Eco: eco, Name: name, Version: version, Published: info.Published, Facts: info.Facts, Declared: "terraform-unverified"}
 	if terraformIsModule(name) {
 		a.File = "module-" + version + ".tar.gz"
 	} else {
 		a.File = "terraform-provider-" + name[strings.Index(name, "/")+1:] + "_" + version + "_" + os + "_" + arch + ".zip"
 	}
-	pol, err := s.policyFor(ctx, "terraform", name)
+	pol, err := s.policyFor(ctx, eco, name)
 	if err != nil {
 		return artifactReq{}, terraformPackage{}, err
 	}
@@ -413,7 +469,7 @@ func (s *Server) terraformArtifact(ctx context.Context, name, version, os, arch 
 		return a, terraformPackage{}, nil // refused before the placeholder hash is used
 	}
 	if terraformIsModule(name) {
-		owner, repo, commit, moved, err := s.terraformModuleSource(ctx, name, version)
+		owner, repo, commit, moved, err := s.terraformModuleSource(ctx, eco, name, version)
 		if err != nil {
 			return artifactReq{}, terraformPackage{}, err
 		}
@@ -423,7 +479,7 @@ func (s *Server) terraformArtifact(ctx context.Context, name, version, os, arch 
 		a.UpstreamURL, a.Declared = s.githubArchives+"/"+owner+"/"+repo+"/tar.gz/"+commit, "ref-"+commit
 		return a, terraformPackage{}, nil
 	}
-	p, err := s.terraformProviderPackage(ctx, name, version, os, arch)
+	p, err := s.terraformProviderPackage(ctx, eco, name, version, os, arch)
 	if err != nil {
 		return artifactReq{}, terraformPackage{}, err
 	}
@@ -446,12 +502,13 @@ func (s *Server) handleTerraformFile(w http.ResponseWriter, r *http.Request) {
 
 func (s *Server) terraformFile(w http.ResponseWriter, r *http.Request) {
 	ctx := r.Context()
-	name, tail, ok := terraformRequest(strings.TrimPrefix(r.URL.Path, "/terraform/files/"))
-	if !ok || len(tail) < 2 || !terraformVersionRe.MatchString(tail[0]) {
+	eco, rest, _ := strings.Cut(strings.TrimPrefix(r.URL.Path, "/"), "/files/")
+	name, tail, ok := terraformRequest(rest)
+	if !ok || !tfEco(eco) || len(tail) < 2 || !terraformVersionRe.MatchString(tail[0]) {
 		http.NotFound(w, r)
 		return
 	}
-	if !s.terraformAllowed(w, r, name) {
+	if !s.terraformAllowed(w, r, eco, name) {
 		return
 	}
 	version, file := tail[0], tail[len(tail)-1]
@@ -465,7 +522,7 @@ func (s *Server) terraformFile(w http.ResponseWriter, r *http.Request) {
 		http.NotFound(w, r)
 		return
 	}
-	a, p, err := s.terraformArtifact(ctx, name, version, os, arch)
+	a, p, err := s.terraformArtifact(ctx, eco, name, version, os, arch)
 	if errors.Is(err, errNotFound) {
 		http.Error(w, "pratique: "+name+" has no version "+version+" for this platform", http.StatusNotFound)
 		return
@@ -486,13 +543,13 @@ func (s *Server) terraformFile(w http.ResponseWriter, r *http.Request) {
 	}
 	// The checksum file and its signature are passed through for a cleared version. The client
 	// verifies the signature itself, against the keys the registry names.
-	pol, err := s.policyFor(ctx, "terraform", name)
+	pol, err := s.policyFor(ctx, eco, name)
 	if err != nil {
 		s.unavailable(w, err)
 		return
 	}
 	if v := pol.Check(a.Version, a.Published, a.Facts); !v.OK {
-		http.Error(w, fmt.Sprintf("pratique: %s %s@%s: %s.%s %s", v.Status(), name, version, v.Reason, refusalAdvice(v.Rule), s.exceptionHint("terraform", name, version)), http.StatusForbidden)
+		http.Error(w, fmt.Sprintf("pratique: %s %s@%s: %s.%s %s", v.Status(), name, version, v.Reason, refusalAdvice(v.Rule), s.exceptionHint(eco, name, version)), http.StatusForbidden)
 		return
 	}
 	u := p.ShasumsURL

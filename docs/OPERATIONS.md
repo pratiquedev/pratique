@@ -965,7 +965,7 @@ Know these limits:
 - **Typosquat, install script, publisher, license and provenance rules don't apply.** nuget.org prefix
   reservation guards popular names, and the rest isn't in the protocol.
 
-## Terraform
+## Terraform and OpenTofu
 
 Terraform uses `/terraform/v1/providers/` and `/terraform/v1/modules/`, the two services of the Terraform registry
 protocol. Upstream is [registry.terraform.io](https://registry.terraform.io). `PRATIQUE_TERRAFORM_UPSTREAM` points
@@ -1025,6 +1025,38 @@ How it works:
 - **`/.well-known/terraform.json` is served,** so a module can also be addressed as
   `pratique.example.com/namespace/name/provider`, with `credentials "pratique.example.com"`.
 
+### OpenTofu
+
+OpenTofu uses its own registry, [registry.opentofu.org](https://registry.opentofu.org), and Pratique serves it at
+`/opentofu/v1/providers/` and `/opentofu/v1/modules/`. Everything above applies, with these differences:
+
+- **It is its own registry in Pratique,** shown as OpenTofu, with its own quarantine setting. OpenTofu's registry
+  holds its own builds of the HashiCorp providers, so `hashicorp/null` there is another file with another hash
+  than Terraform's, signed with OpenTofu's key.
+- **The setup is the same block for another host:**
+
+  ```hcl
+  host "registry.opentofu.org" {
+    services = {
+      "providers.v1" = "https://pratique.example.com/opentofu/v1/providers/"
+      "modules.v1"   = "https://pratique.example.com/opentofu/v1/modules/"
+    }
+  }
+  credentials "registry.opentofu.org" {
+    token = "YOUR_TOKEN"
+  }
+  ```
+
+  OpenTofu reads `~/.tofurc` when that file exists, and `~/.terraformrc` otherwise. `pratique-connect` writes
+  both hosts into the file each installed tool reads, and it doesn't create a `.tofurc`, because that would hide
+  the settings in `.terraformrc` from OpenTofu.
+- **A version's date is the day OpenTofu's registry discovered it,** which the version list states. That
+  registry didn't record the day before April 2026, so every older version has one date from then.
+- **`PRATIQUE_OPENTOFU_UPSTREAM`** points at another registry that states `discovered` in its version lists.
+- **In a custom OSV feed, the ecosystem is `OpenTofu`.** In a blocklist, the word is `opentofu`.
+- **Lock files name the registry.** `pratique inventory` sends a provider under `registry.opentofu.org` to
+  OpenTofu and one under `registry.terraform.io` to Terraform.
+
 ### How old a module version is
 
 The registry dates a module's versions when it reads the repository, and it reads it again from time to time.
@@ -1062,9 +1094,6 @@ Know these limits:
 - **Runs on HCP Terraform's own workers don't read your CLI configuration,** so they fetch from the public
   registry directly. Use an HCP Terraform agent in your network, or run Terraform in your own CI, and set up
   the CLI configuration there.
-- **OpenTofu's own registry isn't mirrored.** `registry.opentofu.org` holds different builds of the HashiCorp
-  providers, and its dates are in another API, so it needs support of its own. OpenTofu's default sources don't
-  come through Pratique.
 - **OSV has no records for Terraform,** so the vulnerability and malware checks have nothing to match unless
   a custom feed names the package. Quarantine, blocks and exceptions apply. The typosquat, install script,
   publisher, license and provenance rules don't.

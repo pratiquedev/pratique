@@ -103,8 +103,17 @@ func scanComposerLock(r io.Reader, file, host string) ([]Finding, error) {
 // .terraform folder. Terraform has no lock file for modules, so this is the only list of them.
 var TerraformModules = filepath.Join("modules", "modules.json")
 
-// TerraformRegistry is the registry whose modules and providers Pratique serves.
-const TerraformRegistry = "registry.terraform.io/"
+// TerraformRegistries are the registries whose modules and providers Pratique serves, by the name
+// Pratique gives each.
+var TerraformRegistries = map[string]string{"registry.terraform.io": "terraform", "registry.opentofu.org": "opentofu"}
+
+// TerraformSource splits an address such as registry.terraform.io/hashicorp/aws into Pratique's name
+// for the registry and the rest. ok is false for any other registry or kind of source.
+func TerraformSource(source string) (eco, name string, ok bool) {
+	host, name, _ := strings.Cut(source, "/")
+	eco, ok = TerraformRegistries[host]
+	return eco, name, ok
+}
 
 // scanTerraformModules reports the modules that Terraform downloaded from anywhere but the public
 // registry: a git repository, an archive, or another registry. Those never pass through Pratique.
@@ -121,7 +130,10 @@ func scanTerraformModules(r io.Reader, file string) ([]Finding, error) {
 	}
 	var out []Finding
 	for _, m := range doc.Modules {
-		if m.Source == "" || strings.HasPrefix(m.Source, ".") || strings.HasPrefix(m.Source, "/") || strings.HasPrefix(m.Source, TerraformRegistry) {
+		if m.Source == "" || strings.HasPrefix(m.Source, ".") || strings.HasPrefix(m.Source, "/") {
+			continue
+		}
+		if _, _, ok := TerraformSource(m.Source); ok {
 			continue
 		}
 		escaped, _ := json.Marshal(m.Source)

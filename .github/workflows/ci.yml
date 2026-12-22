@@ -374,11 +374,11 @@ jobs:
             | grep -q '"\?bot:ci"\?,.*golang.org/x/text,v0.14.0,.*cleared'
           pratique-connect logout
 
-      - name: Terraform over HTTPS, with the registry sent to Pratique
+      - name: Terraform and OpenTofu over HTTPS, with their registries sent to Pratique
         run: |
-          # Terraform only talks to a registry over HTTPS, so this uses the server with the certificate.
-          tls="$RUNNER_TEMP/tls" ci="$RUNNER_TEMP/terraform" && mkdir -p "$ci"
-          cat > "$ci/main.tf" <<'EOF'
+          # Both only talk to a registry over HTTPS, so this uses the server with the certificate.
+          tls="$RUNNER_TEMP/tls" ci="$RUNNER_TEMP/terraform" && mkdir -p "$ci/terraform" "$ci/tofu"
+          cat > "$ci/terraform/main.tf" <<'EOF'
           terraform {
             required_providers {
               null = { source = "hashicorp/null", version = "3.2.3" }
@@ -389,24 +389,30 @@ jobs:
             version = "0.25.0"
           }
           EOF
+          cp "$ci/terraform/main.tf" "$ci/tofu/main.tf"
           cat > "$ci/run.sh" <<'EOF'
           set -eu
           echo "$PRATIQUE_TOKEN_CI" | pratique-connect login "$PRATIQUE_URL" --token-stdin
           pratique-connect doctor
           grep -v token "$HOME/.terraformrc"
-          terraform init -input=false
-          terraform validate
+          "$1" init -input=false
+          "$1" validate
           # The checksums of every platform, which only a signed checksum file gives.
           grep -q 'zh:' .terraform.lock.hcl
           pratique-connect logout
           test ! -e "$HOME/.terraformrc"
           EOF
-          docker run --rm --network host -e PRATIQUE_TOKEN_CI -e PRATIQUE_URL=https://127.0.0.1:8443 -e SSL_CERT_FILE=/tls/cert.pem \
-            -v "$tls:/tls:ro" -v "$RUNNER_TEMP/bin/pratique-connect:/usr/local/bin/pratique-connect:ro" -v "$ci:/src" -w /src --entrypoint sh \
-            hashicorp/terraform:1.14.9@sha256:1d10ec4073f4ddbdf34a28540a3b9250852ab500cb1c53f68c8bd17d82f474d8 run.sh
+          for tool in "terraform hashicorp/terraform:1.14.9@sha256:1d10ec4073f4ddbdf34a28540a3b9250852ab500cb1c53f68c8bd17d82f474d8" \
+                      "tofu ghcr.io/opentofu/opentofu:1.13.11@sha256:5223c0208298aa2af371ed072cb2401b60823c5508e56060d0b89d60c19a691f"; do
+            docker run --rm --network host -e PRATIQUE_TOKEN_CI -e PRATIQUE_URL=https://127.0.0.1:8443 -e SSL_CERT_FILE=/tls/cert.pem \
+              -v "$tls:/tls:ro" -v "$RUNNER_TEMP/bin/pratique-connect:/usr/local/bin/pratique-connect:ro" -v "$ci/run.sh:/run.sh:ro" \
+              -v "$ci/${tool%% *}:/src" -w /src --entrypoint sh "${tool#* }" /run.sh "${tool%% *}"
+          done
           curl -fsS --cacert "$tls/cert.pem" -H "Authorization: Bearer $PRATIQUE_ADMIN_CI" "https://127.0.0.1:8443/activity.csv?days=1" > "$ci/activity.csv"
-          grep -q '"\?bot:ci"\?,.*hashicorp/null,3.2.3,.*cleared' "$ci/activity.csv"
-          grep -q '"\?bot:ci"\?,.*cloudposse/label/null,0.25.0,.*cleared' "$ci/activity.csv"
+          for registry in Terraform OpenTofu; do
+            grep -q '"\?bot:ci"\?,.*'"$registry"',hashicorp/null,3.2.3,.*cleared' "$ci/activity.csv"
+            grep -q '"\?bot:ci"\?,.*'"$registry"',cloudposse/label/null,0.25.0,.*cleared' "$ci/activity.csv"
+          done
 
       - name: Downloads were recorded per client
         run: |

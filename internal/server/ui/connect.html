@@ -11,7 +11,7 @@
 
 <section class="panel">
   <h2>Set up with one command</h2>
-  <p class="muted">On macOS or Linux, this installs <code>pratique-connect</code>, signs you in through the browser, and sets up npm, pnpm, Yarn, Bun, pip, uv, Go, Composer, Maven, Gradle, NuGet and Terraform, whichever are installed:</p>
+  <p class="muted">On macOS or Linux, this installs <code>pratique-connect</code>, signs you in through the browser, and sets up npm, pnpm, Yarn, Bun, pip, uv, Go, Composer, Maven, Gradle, NuGet, Terraform and OpenTofu, whichever are installed:</p>
 <pre><code>curl -fsSL {{.URL}}/connect/install.sh | sh</code></pre>
   <p class="muted small">On Windows, download <a href="/connect/download/pratique-connect-windows-amd64.exe">pratique-connect for Windows</a> and run <code>pratique-connect login {{.URL}}</code>. Later, <code>pratique-connect doctor</code> checks every tool and <code>pratique-connect logout</code> undoes the changes. To set tools up by hand, use the settings below.</p>
 </section>
@@ -139,8 +139,8 @@ dependencyResolutionManagement {
 </section>
 
 <section class="panel">
-  <h2>Terraform</h2>
-  <p class="muted">Terraform has no mirror setting that covers modules, so send the public registry's two services here. Add this to <code>~/.terraformrc</code>, or <code>%APPDATA%\terraform.rc</code> on Windows. The <code>source</code> lines in your <code>.tf</code> files stay as they are:</p>
+  <h2>Terraform and OpenTofu</h2>
+  <p class="muted">Neither has a mirror setting that covers modules, so send the two services of each tool's registry here. Add this to <code>~/.terraformrc</code>, or <code>%APPDATA%\terraform.rc</code> on Windows. OpenTofu reads the same file unless it has a <code>~/.tofurc</code> of its own. The <code>source</code> lines in your <code>.tf</code> files stay as they are:</p>
 <pre><code>host "registry.terraform.io" {
   services = {
     "providers.v1" = "{{.URL}}/terraform/v1/providers/"
@@ -149,8 +149,17 @@ dependencyResolutionManagement {
 }
 credentials "registry.terraform.io" {
   token = "YOUR_TOKEN"
+}
+host "registry.opentofu.org" {
+  services = {
+    "providers.v1" = "{{.URL}}/opentofu/v1/providers/"
+    "modules.v1"   = "{{.URL}}/opentofu/v1/modules/"
+  }
+}
+credentials "registry.opentofu.org" {
+  token = "YOUR_TOKEN"
 }</code></pre>
-  <p class="muted small">Terraform needs HTTPS for this. Remove both blocks together: the <code>credentials</code> block on its own would send your token to the public registry. A module with a <code>git::</code> or GitHub source doesn't use a registry, so it doesn't come through Pratique. OpenTofu's own registry isn't mirrored yet.</p>
+  <p class="muted small">Both tools need HTTPS for this, and each ignores the registry it doesn't use. Remove a <code>host</code> block and its <code>credentials</code> block together: the <code>credentials</code> block on its own would send your token to the public registry. A module with a <code>git::</code> or GitHub source doesn't use a registry, so it doesn't come through Pratique.</p>
 </section>
 
 {{if and (not $.Firewall) $.User.Admin}}<section class="panel">
@@ -190,7 +199,8 @@ repo.maven.apache.org
 plugins.gradle.org
 api.nuget.org
 www.nuget.org
-registry.terraform.io</code></pre>
+registry.terraform.io
+registry.opentofu.org</code></pre>
   <p class="muted">Then make CI fail when a lockfile points anywhere else:</p>
 <pre><code>pratique lockcheck --registry {{.URL}}</code></pre>
 </section>
