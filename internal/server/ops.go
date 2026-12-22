@@ -138,20 +138,32 @@ func (s *Server) notify(title, body string) {
 
 // handleReady checks what package traffic depends on. Upstreams are excluded on purpose: a
 // registry outage shouldn't restart this server, which can still serve its cached files.
+const (
+	readyTimeout = 3 * time.Second
+	storageOKFor = 30 * time.Second
+)
+
 func (s *Server) handleReady(w http.ResponseWriter, r *http.Request) {
 	if s.draining.Load() {
 		http.Error(w, "shutting down", http.StatusServiceUnavailable)
 		return
 	}
-	if err := s.db.PingContext(r.Context()); err != nil {
+	ctx, cancel := context.WithTimeout(r.Context(), readyTimeout)
+	defer cancel()
+	if err := s.db.PingContext(ctx); err != nil {
 		slog.Error("readiness: database", "err", err)
 		http.Error(w, "database unavailable", http.StatusServiceUnavailable)
 		return
 	}
-	if err := s.store.Ready(r.Context()); err != nil {
-		slog.Error("readiness: storage", "err", err)
-		http.Error(w, "storage unavailable", http.StatusServiceUnavailable)
-		return
+	// Every replica shares the storage, so one failed call would take them all out together. Storage
+	// that answered in the last storageOKFor is taken as working: an outage shows once it lasts.
+	if now := s.now(); now.Sub(time.Unix(0, s.storageOK.Load())) >= storageOKFor {
+		if err := s.store.Ready(ctx); err != nil {
+			slog.Error("readiness: storage", "err", err)
+			http.Error(w, "storage unavailable", http.StatusServiceUnavailable)
+			return
+		}
+		s.storageOK.Store(now.UnixNano())
 	}
 	fmt.Fprintln(w, "ready")
 }

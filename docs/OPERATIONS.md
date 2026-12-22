@@ -1208,7 +1208,7 @@ incident itself is stored either way, so check the **Incidents** page after any 
 | Endpoint | Purpose |
 |---|---|
 | `/healthz` | The process is up |
-| `/readyz` | The database and storage work. It ignores upstream outages on purpose |
+| `/readyz` | The database and storage work, each within 3 seconds. Storage that answered in the last 30 seconds isn't asked again, so one failed call doesn't take every replica out together. It ignores upstream outages on purpose |
 | `/metrics` | Prometheus metrics, off until `PRATIQUE_METRICS_TOKEN` is set |
 
 ```yaml
