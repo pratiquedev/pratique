@@ -234,6 +234,10 @@ func TestReadyChecksStorage(t *testing.T) {
 		t.Fatal("ready")
 	}
 	w.s.store = failingStore{w.s.store}
+	if code, _ := w.get("/readyz"); code != 200 {
+		t.Fatalf("storage that just answered must not fail every replica at once: %d", code)
+	}
+	w.advance(storageOKFor)
 	if code, _ := w.get("/readyz"); code != 503 {
 		t.Fatalf("storage down: %d", code)
 	}

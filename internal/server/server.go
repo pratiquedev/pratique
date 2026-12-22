@@ -118,6 +118,7 @@ type Server struct {
 	blockedMaxAge     time.Duration // how long the blocked list is reused; 0 always works it out
 	blockedDirty      atomic.Bool   // a refusal or hold was logged since the blocked list was worked out
 	draining          atomic.Bool   // shutting down: /readyz fails so a load balancer stops sending requests
+	storageOK         atomic.Int64  // when /readyz last found the storage working, in Unix nanoseconds
 	auditFailures     atomic.Int64  // events that weren't written to the audit log
 	provenanceQueued  sync.Map      // releases already asked about, to spare the database
 	sigstore          sigstoreVerifier
@@ -708,6 +709,9 @@ func run(configPath string) error {
 		}
 		s.releaseLeases()
 	}()
+	if cfg.DatabaseURL != "" && cfg.DrainDelay == 0 {
+		slog.Warn("PRATIQUE_DRAIN_DELAY is 0s: behind a load balancer, requests are refused while this server restarts. Set it to a bit more than the load balancer needs to notice a failed health check, such as 15s")
+	}
 	slog.Info("pratique listening", "url", cfg.PublicURL, "quarantine", cfg.Quarantine.String(), "sso", cfg.OIDCIssuer != "")
 	if cfg.TLSCert != "" {
 		srv.TLSConfig, err = tlsreload.Config(cfg.TLSCert, cfg.TLSKey)
