@@ -507,21 +507,7 @@ const jobTick = time.Minute
 // runJob runs a background job once per interval across all replicas: whichever replica first finds
 // the lease expired does the work, so the schedule survives restarts and crashes.
 func (s *Server) runJob(ctx context.Context, name string, every time.Duration, job func(context.Context) error) {
-	run := func() {
-		ok, err := s.acquireLease(ctx, name, every)
-		if err != nil {
-			if ctx.Err() == nil {
-				slog.Warn("could not check a job lease", "job", name, "err", err)
-			}
-			return
-		}
-		if !ok {
-			return
-		}
-		if err := job(ctx); err != nil && ctx.Err() == nil {
-			slog.Warn("background job failed, will retry", "job", name, "err", err)
-		}
-	}
+	run := func() { s.runJobOnce(ctx, name, every, job) }
 	run()
 	t := time.NewTicker(min(every, jobTick))
 	defer t.Stop()
@@ -531,6 +517,30 @@ func (s *Server) runJob(ctx context.Context, name string, every time.Duration, j
 			return
 		case <-t.C:
 			run()
+		}
+	}
+}
+
+// jobRetry is how soon a job that failed runs again, when its schedule would make it wait longer.
+const jobRetry = time.Hour
+
+func (s *Server) runJobOnce(ctx context.Context, name string, every time.Duration, job func(context.Context) error) {
+	ok, err := s.acquireLease(ctx, name, every)
+	if err != nil {
+		if ctx.Err() == nil {
+			slog.Warn("could not check a job lease", "job", name, "err", err)
+		}
+		return
+	}
+	if !ok {
+		return
+	}
+	if err := job(ctx); err != nil && ctx.Err() == nil {
+		slog.Warn("background job failed, will retry", "job", name, "err", err)
+		if every > jobRetry {
+			if _, err := s.db.ExecContext(ctx, `UPDATE leases SET expires_at=? WHERE name=? AND holder=?`, s.now().Add(jobRetry).Unix(), name, s.holder); err != nil {
+				slog.Warn("could not bring a failed job's next run forward", "job", name, "err", err)
+			}
 		}
 	}
 }

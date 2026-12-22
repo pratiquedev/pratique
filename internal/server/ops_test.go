@@ -1,7 +1,9 @@
 package server
 
 import (
+	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"net/http"
@@ -270,5 +272,34 @@ func TestDrainingFailsReadinessButKeepsServing(t *testing.T) {
 	}
 	if code, _ := w.get("/npm/demo/-/demo-1.0.0.tgz"); code != 200 {
 		t.Fatalf("a download while draining: %d", code)
+	}
+}
+
+// A daily job that failed must not wait a day: any replica runs it again within jobRetry.
+func TestAFailedJobRunsAgainSoon(t *testing.T) {
+	w := newWorld(t)
+	ctx := t.Context()
+	runs := 0
+	job := func(_ context.Context) error {
+		runs++
+		if runs == 1 {
+			return errors.New("storage is down")
+		}
+		return nil
+	}
+	w.s.runJobOnce(ctx, "daily-test", 24*time.Hour, job)
+	w.s.runJobOnce(ctx, "daily-test", 24*time.Hour, job)
+	if runs != 1 {
+		t.Fatalf("a failed job ran again at once: %d runs", runs)
+	}
+	w.advance(jobRetry)
+	w.s.runJobOnce(ctx, "daily-test", 24*time.Hour, job)
+	if runs != 2 {
+		t.Fatalf("a failed job didn't run again after %s: %d runs", jobRetry, runs)
+	}
+	w.advance(jobRetry + 23*time.Hour)
+	w.s.runJobOnce(ctx, "daily-test", 24*time.Hour, job)
+	if runs != 2 {
+		t.Fatalf("a job that succeeded ran again before its schedule: %d runs", runs)
 	}
 }
