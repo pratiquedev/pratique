@@ -98,7 +98,7 @@ READ=$(node -p "JSON.parse(process.argv[1]).read" "$state")
 if [ "$(node -p "JSON.parse(process.argv[1]).sessionShared" "$state")" = true ]; then pass "a sign-in on replica A works on replica B"; else fail "shared session" "$state"; fi
 if [ "$(node -p "JSON.parse(process.argv[1]).usesBackends" "$state")" = true ]; then pass "settings report Postgres, S3 and a signed audit log"; else fail "settings report the backends" "$state"; fi
 
-auth_b64=$(printf 'token:%s' "$TOKEN" | base64)
+auth_b64=$(printf 'token:%s' "$TOKEN" | base64 | tr -d '\n') # Linux wraps the output
 if code=$(node -e "fetch('http://127.0.0.1:$B_PORT/npm/lodash',{headers:{Authorization:'Bearer $READ'}}).then(r=>console.log(r.status))") && [ "$code" = 200 ]; then pass "a token from replica A works on replica B"; else fail "token across replicas" "$code"; fi
 if code=$(node -e "fetch('http://127.0.0.1:$B_PORT/npm/lodash').then(r=>console.log(r.status))") && [ "$code" = 401 ]; then pass "a non-loopback server refuses clients with no token"; else fail "anonymous access on non-loopback" "$code"; fi
 
