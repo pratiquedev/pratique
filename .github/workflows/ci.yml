@@ -228,6 +228,19 @@ jobs:
           docker logs new 2>&1 | tail -50 || true
           docker logs old 2>&1 | tail -50 || true
 
+  cluster:
+    name: Two replicas, and what happens when one part fails
+    runs-on: ubuntu-24.04
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      # Two replicas from the image on Postgres and S3, with the real Composer and npm clients, then a
+      # Postgres restart, a lease whose holder crashed, and a killed replica.
+      - name: Cluster checks
+        run: bash scripts/e2e-cluster.sh
+
   vulncheck:
     name: Known vulnerabilities
     runs-on: ubuntu-24.04
