@@ -124,7 +124,7 @@ func TestCleanupRemovesWhatNoClientReceived(t *testing.T) {
 	if plan, _ := w.s.planCleanup(t.Context(), cleanupPolicy{UndeliveredDays: 30, KeepNewest: 3}); len(plan.Remove) != 0 {
 		t.Fatalf("too soon: %+v", plan.Remove)
 	}
-	w.cleanupAt(400 * 24 * time.Hour) // the collector compares with the file's real age
+	w.cleanupAt(400 * 24 * time.Hour)
 	// The newest versions aren't protected here, because nobody ever received these.
 	if _, err := w.s.runCleanup(t.Context(), cleanupPolicy{UndeliveredDays: 30, KeepNewest: 3}, "test"); err != nil {
 		t.Fatal(err)
@@ -253,6 +253,7 @@ func TestGarbageCollection(t *testing.T) {
 		t.Fatalf("stored: %v", sums)
 	}
 	w.s.now = time.Now
+	w.s.store = w.s.store.(testClockStore).Store // real clock, so real file ages
 	if n, err := w.s.gc(ctx); err != nil || n != 0 {
 		t.Fatalf("a new orphan is within the grace period: %d %v", n, err)
 	}
