@@ -51,7 +51,7 @@ func (s *Server) goUpstreamFile(path, version, suffix string) (string, error) {
 	if err != nil {
 		return "", err
 	}
-	return s.cfg.GoProxy + "/" + goEscape(path) + "/@v/" + v + suffix, nil
+	return s.conf().GoProxy + "/" + goEscape(path) + "/@v/" + v + suffix, nil
 }
 
 // goInfo returns when a version was published, reading it upstream the first time.
@@ -245,7 +245,7 @@ func (d *goSumDB) lookup(path, version string) (string, string, error) {
 func (d *goSumDB) ReadRemote(p string) ([]byte, error) {
 	ctx, cancel := context.WithTimeout(context.Background(), time.Minute)
 	defer cancel()
-	req, err := http.NewRequestWithContext(ctx, http.MethodGet, d.s.cfg.GoSumDB+p, nil)
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, d.s.conf().GoSumDB+p, nil)
 	if err != nil {
 		return nil, err
 	}
@@ -597,7 +597,7 @@ func (s *Server) goSumDBProxy(w http.ResponseWriter, r *http.Request, rest strin
 		http.NotFound(w, r)
 		return
 	}
-	req, err := http.NewRequestWithContext(ctx, http.MethodGet, s.cfg.GoSumDB+"/"+sub, nil)
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, s.conf().GoSumDB+"/"+sub, nil)
 	if err != nil {
 		http.NotFound(w, r)
 		return

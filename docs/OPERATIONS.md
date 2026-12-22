@@ -1032,6 +1032,16 @@ request without a restart: the two registries, the hosts provider files may come
 the GitHub token. The token is stored encrypted. A setting that is in the environment or the config file is
 read-only on the page. The quarantine time of each registry is on the **Quarantine** page.
 
+The registries of the other package types, the OSV addresses and the hosts Composer archives may come from are
+on the same page, under **Registries and threat data**. An address typed there must be HTTPS, and an empty
+field goes back to the server's default. A plain `http://` mirror can only be set in the environment.
+
+These stay startup settings, and the page lists them read-only under **Server configuration**: the listen
+address, public URL, mode, TLS files, data folder, database, S3 storage, secrets key, audit key, audit
+retention, admin token, client tokens, `PRATIQUE_REQUIRE_TOKENS`, `PRATIQUE_TRUST_PROXY`, default quarantine,
+drain delay and the clients folder. Pratique needs them before it can read its database, or they protect what
+a signed-in admin must not be able to undo.
+
 ### OpenTofu
 
 OpenTofu uses its own registry, [registry.opentofu.org](https://registry.opentofu.org), and Pratique serves it at

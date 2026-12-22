@@ -150,3 +150,38 @@ func TestBackupCarriesTheSecretsKey(t *testing.T) {
 		t.Fatal("PRATIQUE_SECRETS_KEY isn't used")
 	}
 }
+
+// Every setting is either on the Settings page to change, or listed there as set at startup.
+func TestRegistriesAreSetInTheUI(t *testing.T) {
+	cleanConfigEnv(t)
+	w := newWorld(t)
+	admin := w.adminBrowser()
+	form := url.Values{"section": {"upstreams"}}
+	for _, d := range settingDefs {
+		if d.Section == "upstreams" {
+			form.Set(d.Name, d.encode(&w.s.base))
+		}
+	}
+	form.Set("npm_upstream", "http://mirror.example.com")
+	if code, body, _ := w.form(admin, "/settings/config", form); code != 400 || !strings.Contains(body, "https address") {
+		t.Fatalf("a plain http registry: %d", code)
+	}
+	form.Set("npm_upstream", "https://mirror.example.com/npm/")
+	form.Set("composer_dist_hosts", "Codeload.GitHub.com")
+	if code, body, _ := w.form(admin, "/settings/config", form); code != 303 {
+		t.Fatalf("registries: %d %s", code, body)
+	}
+	if c := w.s.conf(); c.NPMUpstream != "https://mirror.example.com/npm" || !w.s.upstreamAllowed("https://mirror.example.com/x") || w.s.upstreamAllowed("https://gitlab.com/x") || c.PyPIUpstream != w.s.base.PyPIUpstream {
+		t.Fatalf("the registries didn't apply: %q %q", c.NPMUpstream, c.ComposerDistHosts)
+	}
+	form.Set("npm_upstream", "")
+	if code, _, _ := w.form(admin, "/settings/config", form); code != 303 || w.s.conf().NPMUpstream != w.s.base.NPMUpstream {
+		t.Fatalf("an empty registry should go back to the default: %d %q", code, w.s.conf().NPMUpstream)
+	}
+	_, body := w.page(admin, "/settings")
+	for _, want := range []string{"Registries and threat data", "PRATIQUE_LISTEN", "PRATIQUE_EVENTS_DAYS", "PRATIQUE_DATABASE_URL"} {
+		if !strings.Contains(body, want) {
+			t.Fatalf("the settings page has no %s", want)
+		}
+	}
+}

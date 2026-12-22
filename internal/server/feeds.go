@@ -358,7 +358,7 @@ func (s *Server) uiFeeds(w http.ResponseWriter, r *http.Request) {
 	for _, eco := range []string{"npm", "pypi", "composer", "go", "maven", "nuget"} {
 		views = append(views, feedView{
 			Name: "OSV: " + ecoLabel(eco), Type: "Built in", Covers: "Malware reports and known vulnerabilities",
-			Source: s.cfg.OSVFeedURL, Enabled: !osvOff, LastOK: synced[eco],
+			Source: s.conf().OSVFeedURL, Enabled: !osvOff, LastOK: synced[eco],
 			Note: "Checked per package when requested, with changes picked up every 5 minutes.",
 		})
 	}

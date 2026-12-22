@@ -379,7 +379,7 @@ func newServer(cfg Config) (*Server, error) {
 			if len(via) >= 5 {
 				return errors.New("too many redirects")
 			}
-			if !s.upstreamAllowed(req.URL.String()) && !strings.HasPrefix(req.URL.String(), cfg.OSVURL+"/") && !s.goProxyStorage(req.URL, via[len(via)-1].URL) && !s.mavenPortalRedirect(req.URL, via[len(via)-1].URL) {
+			if !s.upstreamAllowed(req.URL.String()) && !strings.HasPrefix(req.URL.String(), s.conf().OSVURL+"/") && !s.goProxyStorage(req.URL, via[len(via)-1].URL) && !s.mavenPortalRedirect(req.URL, via[len(via)-1].URL) {
 				return fmt.Errorf("redirect to disallowed host %s", req.URL.Host)
 			}
 			return nil

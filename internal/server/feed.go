@@ -45,7 +45,7 @@ func (s *Server) syncFeedEcosystem(ctx context.Context, eco string) error {
 	if err != nil && !firstRun {
 		return err
 	}
-	base := s.cfg.OSVFeedURL + "/" + url.PathEscape(policy.OSVEcosystem(eco))
+	base := s.conf().OSVFeedURL + "/" + url.PathEscape(policy.OSVEcosystem(eco))
 	body, err := s.feedGet(ctx, base+"/modified_id.csv")
 	if err != nil {
 		return err

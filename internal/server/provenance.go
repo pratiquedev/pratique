@@ -226,7 +226,7 @@ func (s *Server) checkProvenance(ctx context.Context, eco, name, version string)
 			return "none", buildIdentity{}, "the registry lists no sha512 for its file", nil
 		}
 		// Built from the configured registry, so a listing can't point this at another host.
-		u := strings.TrimRight(s.cfg.NPMUpstream, "/") + "/-/npm/v1/attestations/" + url.PathEscape(name) + "@" + url.PathEscape(version)
+		u := strings.TrimRight(s.conf().NPMUpstream, "/") + "/-/npm/v1/attestations/" + url.PathEscape(name) + "@" + url.PathEscape(version)
 		body, found, err := s.fetchAttestation(ctx, u)
 		if err != nil {
 			return "", buildIdentity{}, "", err
@@ -262,7 +262,7 @@ func (s *Server) checkProvenance(ctx context.Context, eco, name, version string)
 		if err != nil || len(digest) != 32 {
 			return "none", buildIdentity{}, "the registry lists no sha256 for its file", nil
 		}
-		u := strings.TrimRight(s.cfg.PyPIUpstream, "/") + "/integrity/" + url.PathEscape(name) + "/" + url.PathEscape(version) + "/" + url.PathEscape(file.Filename) + "/provenance"
+		u := strings.TrimRight(s.conf().PyPIUpstream, "/") + "/integrity/" + url.PathEscape(name) + "/" + url.PathEscape(version) + "/" + url.PathEscape(file.Filename) + "/provenance"
 		body, found, err := s.fetchAttestation(ctx, u)
 		if err != nil {
 			return "", buildIdentity{}, "", err
