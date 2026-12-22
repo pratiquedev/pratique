@@ -95,6 +95,7 @@ type Config struct {
 	NuGetUpstream         string // a NuGet V3 service index
 
 	TerraformUpstream      string   // a Terraform registry that also has the v2 API, for dates
+	OpenTofuUpstream       string   // an OpenTofu registry, whose version lists say when a version was discovered
 	TerraformDownloadHosts []string // HTTPS hosts provider files may come from
 	ModuleCommitAge        bool     // a module version is as old as its commit's merge on GitHub
 	GitHubToken            string   // optional, for GitHub's higher rate limit
@@ -208,6 +209,7 @@ func configFromEnv() (Config, error) {
 		NuGetUpstream:         env("PRATIQUE_NUGET_UPSTREAM", "https://api.nuget.org/v3/index.json"),
 
 		TerraformUpstream: strings.TrimRight(env("PRATIQUE_TERRAFORM_UPSTREAM", "https://registry.terraform.io"), "/"),
+		OpenTofuUpstream:  strings.TrimRight(env("PRATIQUE_OPENTOFU_UPSTREAM", "https://registry.opentofu.org"), "/"),
 		// HashiCorp's own providers, and GitHub releases for everyone else's, which redirect to a storage host.
 		ModuleCommitAge:        os.Getenv("PRATIQUE_MODULE_COMMIT_AGE") != "false",
 		GitHubToken:            os.Getenv("PRATIQUE_GITHUB_TOKEN"),
@@ -417,6 +419,8 @@ func (s *Server) routes() http.Handler {
 	mux.Handle("/nuget/", s.clientAuth(http.HandlerFunc(s.handleNuGet)))
 	mux.Handle("/terraform/v1/", s.clientAuth(http.HandlerFunc(s.handleTerraform)))
 	mux.HandleFunc("/terraform/files/", s.handleTerraformFile) // a signed link, or a token
+	mux.Handle("/opentofu/v1/", s.clientAuth(http.HandlerFunc(s.handleTerraform)))
+	mux.HandleFunc("/opentofu/files/", s.handleTerraformFile)
 	mux.HandleFunc("GET /.well-known/terraform.json", s.terraformDiscovery)
 	mux.Handle("/mcp", s.mcpEndpoint())
 	mux.Handle("/api/inventory", s.clientAuth(http.HandlerFunc(s.handleInventory)))

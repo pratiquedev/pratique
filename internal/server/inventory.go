@@ -92,7 +92,7 @@ func parseLockfile(file string, data []byte) ([]projectPackage, bool, error) {
 	return nil, false, nil
 }
 
-var terraformLockRe = regexp.MustCompile(`(?m)^provider "registry\.terraform\.io/([^/"]+/[^/"]+)" \{\s*version\s*=\s*"([^"]+)"`)
+var terraformLockRe = regexp.MustCompile(`(?m)^provider "([^"]+)" \{\s*version\s*=\s*"([^"]+)"`)
 
 // parseTerraformModules reads the registry modules in .terraform/modules/modules.json, which
 // "terraform init" writes. A module from a git repository or another registry isn't one Pratique serves.
@@ -105,22 +105,25 @@ func parseTerraformModules(data []byte) ([]projectPackage, error) {
 	}
 	var out []projectPackage
 	for _, m := range doc.Modules {
-		name, ok := strings.CutPrefix(m.Source, lockfile.TerraformRegistry)
+		eco, name, ok := lockfile.TerraformSource(m.Source)
 		name, _, _ = strings.Cut(name, "//") // a module inside another one
 		if ok && m.Version != "" && strings.Count(name, "/") == 2 {
-			out = append(out, projectPackage{"terraform", strings.ToLower(name), m.Version})
+			out = append(out, projectPackage{eco, strings.ToLower(name), m.Version})
 		}
 	}
 	return out, nil
 }
 
-// parseTerraformLock reads the public registry's providers in .terraform.lock.hcl. A provider from
-// another registry is someone's own, and its name has no reason to be looked up outside. Modules
+// parseTerraformLock reads the providers of the Terraform and OpenTofu registries in
+// .terraform.lock.hcl. A provider from another registry is someone's own, and its name has no reason
+// to be looked up outside. Modules
 // aren't in the file: Terraform keeps no lock file for them.
 func parseTerraformLock(data []byte) []projectPackage {
 	var out []projectPackage
 	for _, m := range terraformLockRe.FindAllSubmatch(data, -1) {
-		out = append(out, projectPackage{"terraform", strings.ToLower(string(m[1])), string(m[2])})
+		if eco, name, ok := lockfile.TerraformSource(string(m[1])); ok && strings.Count(name, "/") == 1 {
+			out = append(out, projectPackage{eco, strings.ToLower(name), string(m[2])})
+		}
 	}
 	return out
 }

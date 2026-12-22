@@ -8,7 +8,7 @@ missing.
 ## Where it is now (v0.2.x)
 
 - **Ecosystems:** npm (npm, pnpm, Yarn, Bun), PyPI (pip, uv, Poetry), Composer,
-  Go, Maven, NuGet and Terraform (providers and modules).
+  Go, Maven, NuGet, Terraform and OpenTofu (providers and modules).
 - **Stopping bad packages:** quarantine for new releases, malware blocking from
   OSV and custom feeds, risk rules (CVEs, install scripts, licences, typosquats,
   new publishers, dormant packages), fast track for security fixes, Sigstore
@@ -27,7 +27,7 @@ missing.
 
 ## Next
 
-- **Harden Maven, NuGet and Terraform.** They are new. More client versions, more real
+- **Harden Maven, NuGet, Terraform and OpenTofu.** They are new. More client versions, more real
   builds, the checksum edge cases that only show up in production.
 - **CycloneDX SBOM export** from the inventory, so a build record becomes a
   document an auditor accepts.
@@ -42,7 +42,7 @@ missing.
 
 ## Later
 
-- **More ecosystems, by demand:** OpenTofu's own registry, RubyGems, Cargo, and Swift / CocoaPods.
+- **More ecosystems, by demand:** RubyGems, Cargo, and Swift / CocoaPods.
 - **Optional shared signals.** Anonymous, opt-in data from hosted instances:
   releases held and later reported, new publishers, unusual release patterns.
   Needs a privacy design and customer consent first.

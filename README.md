@@ -5,7 +5,7 @@
 <h3 align="center">Every package waits at the harbour until it’s cleared.</h3>
 
 <p align="center">
-  A self-hosted package firewall for <b>npm</b>, <b>PyPI</b>, <b>Composer</b>, <b>Go</b>, <b>Maven</b>, <b>NuGet</b> and <b>Terraform</b>.<br>
+  A self-hosted package firewall for <b>npm</b>, <b>PyPI</b>, <b>Composer</b>, <b>Go</b>, <b>Maven</b>, <b>NuGet</b>, <b>Terraform</b> and <b>OpenTofu</b>.<br>
   New releases wait in quarantine, known malware is refused, every hash is pinned, and every download is on record.
 </p>
 
@@ -49,7 +49,7 @@ docker run -d -p 127.0.0.1:8484:8484 -v pratique:/data \
 Open <http://127.0.0.1:8484>, sign in with the token, then set up each developer machine in one command:
 
 ```sh
-curl -fsSL http://127.0.0.1:8484/connect/install.sh | sh   # npm, pnpm, Yarn, Bun, pip, uv, Go, Composer, Maven, Gradle, NuGet, Terraform
+curl -fsSL http://127.0.0.1:8484/connect/install.sh | sh   # npm, pnpm, Yarn, Bun, pip, uv, Go, Composer, Maven, Gradle, NuGet, Terraform, OpenTofu
 ```
 
 The image is for linux/amd64 and linux/arm64. To build from source instead: `go build -o pratique ./cmd/pratique`.
@@ -69,7 +69,7 @@ flowchart LR
         ai["AI agents"]
     end
     dev & ci & ai -->|"token per person or bot"| P{{"<b>Pratique</b><br/>decides on every<br/>listing and download"}}
-    P <-->|"fetch, then pin<br/>the hash"| reg["npm, PyPI, Packagist,<br/>Go proxy, Maven Central, nuget.org,<br/>Terraform Registry"]
+    P <-->|"fetch, then pin<br/>the hash"| reg["npm, PyPI, Packagist,<br/>Go proxy, Maven Central, nuget.org,<br/>Terraform Registry, OpenTofu Registry"]
     osv["OSV and your<br/>threat feeds"] --> P
     sig["Sigstore<br/>provenance"] --> P
     idp["Your identity provider<br/>OIDC, SAML, LDAP, SCIM"] -.-> P
@@ -298,7 +298,8 @@ in the UI. Environment variables override the file.
 | `PRATIQUE_NPM_UPSTREAM`, `PRATIQUE_PYPI_UPSTREAM`, `PRATIQUE_PYPI_FILES`, `PRATIQUE_PACKAGIST_URL`, `PRATIQUE_PACKAGIST_API`, `PRATIQUE_GO_UPSTREAM`, `PRATIQUE_GO_SUMDB`, `PRATIQUE_MAVEN_UPSTREAM`, `PRATIQUE_GRADLE_PLUGINS_UPSTREAM`, `PRATIQUE_NUGET_UPSTREAM`, `PRATIQUE_TERRAFORM_UPSTREAM` | The public services | Use an internal mirror instead |
 | `PRATIQUE_OSV_URL`, `PRATIQUE_OSV_FEED_URL` | OSV | Use a different OSV service |
 | `PRATIQUE_COMPOSER_DIST_HOSTS` | GitHub, GitLab, Bitbucket | Hosts Composer archives may come from |
-| `PRATIQUE_TERRAFORM_DOWNLOAD_HOSTS` | HashiCorp releases, GitHub releases | Hosts Terraform provider files may come from |
+| `PRATIQUE_TERRAFORM_DOWNLOAD_HOSTS` | HashiCorp releases, GitHub releases | Hosts Terraform and OpenTofu provider files may come from |
+| `PRATIQUE_OPENTOFU_UPSTREAM` | `https://registry.opentofu.org` | The OpenTofu registry |
 | `PRATIQUE_MODULE_COMMIT_AGE` | `true` | A Terraform module version is as old as its commit's merge on GitHub. `false` uses only the registry's date and Pratique's own record |
 | `PRATIQUE_GITHUB_TOKEN` | none | Optional token with no scopes, for GitHub's higher rate limit when Pratique asks for merge dates |
 
@@ -341,7 +342,7 @@ To run the unit tests on real backends, set `PRATIQUE_TEST_DATABASE_URL`, or `PR
 `PRATIQUE_TEST_S3_BUCKET`, `PRATIQUE_TEST_S3_ACCESS_KEY` and `PRATIQUE_TEST_S3_SECRET_KEY`.
 
 Every pull request runs: lint and `go vet`, the race detector on SQLite, the whole suite on Postgres and S3,
-`govulncheck`, the image with real npm, pip, Go, Composer, Maven, Gradle, dotnet and Terraform clients, `pratique-connect` on macOS and Windows, and a
+`govulncheck`, the image with real npm, pip, Go, Composer, Maven, Gradle, dotnet, Terraform and OpenTofu clients, `pratique-connect` on macOS and Windows, and a
 rolling upgrade from the last release.
 
 See [CONTRIBUTING.md](CONTRIBUTING.md) for the DCO sign-off, the commit conventions the release workflow reads, and the pull request

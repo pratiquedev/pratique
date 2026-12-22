@@ -2,16 +2,18 @@ package connect
 
 import (
 	"errors"
+	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 )
 
-// Terraform reads one CLI configuration file. Login adds a marked block that sends the two services
-// of registry.terraform.io to Pratique, with the token as that host's credentials, so the sources in
-// .tf files and the provider addresses in lock files stay as they are.
-// OpenTofu isn't set up: its default registry is registry.opentofu.org, which the server doesn't mirror.
+// Terraform and OpenTofu each read one CLI configuration file. Login adds a marked block that sends
+// the two services of each tool's registry to Pratique, with the token as that host's credentials, so
+// the sources in .tf files and the provider addresses in lock files stay as they are. The block names
+// both registries in every file: a tool ignores the host it doesn't use.
 
-const terraformRegistry = "registry.terraform.io"
+var terraformRegistries = []struct{ host, path string }{{"registry.terraform.io", "terraform"}, {"registry.opentofu.org", "opentofu"}}
 
 func (e *Env) terraformConfigPath() string {
 	if p := e.Getenv("TF_CLI_CONFIG_FILE"); p != "" {
@@ -23,23 +25,50 @@ func (e *Env) terraformConfigPath() string {
 	return filepath.Join(e.Home, ".terraformrc")
 }
 
-func (e *Env) hasTerraform() bool {
-	_, err := e.Run("terraform", "version")
-	return err == nil
+// tofuConfigPath is the file OpenTofu reads: its own when there is one, and Terraform's otherwise.
+// Making a .tofurc would stop OpenTofu from reading the settings someone keeps in .terraformrc.
+func (e *Env) tofuConfigPath() string {
+	if p := e.Getenv("TF_CLI_CONFIG_FILE"); p != "" {
+		return p
+	}
+	own := filepath.Join(e.Home, ".tofurc")
+	if e.Windows {
+		own = filepath.Join(e.Getenv("APPDATA"), "tofu.rc")
+	}
+	if _, err := os.Stat(own); err == nil {
+		return own
+	}
+	return e.terraformConfigPath()
+}
+
+// terraformConfigPaths lists the files to set up, for the tools that are installed.
+func (e *Env) terraformConfigPaths() []string {
+	var paths []string
+	if _, err := e.Run("terraform", "version"); err == nil {
+		paths = append(paths, e.terraformConfigPath())
+	}
+	if _, err := e.Run("tofu", "version"); err == nil && !slices.Contains(paths, e.tofuConfigPath()) {
+		paths = append(paths, e.tofuConfigPath())
+	}
+	return paths
 }
 
 func setTerraformConfig(content, base, token string) (string, error) {
-	if strings.Contains(removeBlock(content), `"`+terraformRegistry+`"`) {
-		return "", errors.New("already has settings for " + terraformRegistry + "; remove them and run this again")
-	}
-	return setBlock(content, `host "`+terraformRegistry+`" {
+	var block strings.Builder
+	for _, r := range terraformRegistries {
+		if strings.Contains(removeBlock(content), `"`+r.host+`"`) {
+			return "", errors.New("already has settings for " + r.host + "; remove them and run this again")
+		}
+		block.WriteString(`host "` + r.host + `" {
   services = {
-    "providers.v1" = "`+base+`/terraform/v1/providers/"
-    "modules.v1"   = "`+base+`/terraform/v1/modules/"
+    "providers.v1" = "` + base + `/` + r.path + `/v1/providers/"
+    "modules.v1"   = "` + base + `/` + r.path + `/v1/modules/"
   }
 }
-credentials "`+terraformRegistry+`" {
-  token = "`+token+`"
+credentials "` + r.host + `" {
+  token = "` + token + `"
 }
-`), nil
+`)
+	}
+	return setBlock(content, block.String()), nil
 }

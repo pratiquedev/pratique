@@ -102,8 +102,8 @@ func (s *Server) githubMerged(ctx context.Context, repo, commit string) (int64, 
 	}
 	req.Header.Set("User-Agent", "pratique/0.1")
 	req.Header.Set("Accept", "application/vnd.github+json")
-	if s.cfg.GitHubToken != "" {
-		req.Header.Set("Authorization", "Bearer "+s.cfg.GitHubToken)
+	if token := s.conf().GitHubToken; token != "" {
+		req.Header.Set("Authorization", "Bearer "+token)
 	}
 	resp, err := s.http.Do(req)
 	if err != nil {
@@ -198,7 +198,7 @@ type moduleTask struct {
 // been asked about. The newest come first, because those are the ones a client wants.
 func (s *Server) moduleTodo(dates map[string]time.Time, recs map[string]moduleCommit, quarantine time.Duration) []moduleTask {
 	cutoff := s.now().Add(-quarantine)
-	ask := s.cfg.ModuleCommitAge && s.now().Unix() > s.githubLimited.Load()
+	ask := s.conf().ModuleCommitAge && s.now().Unix() > s.githubLimited.Load()
 	var todo []moduleTask
 	for v, at := range dates {
 		rec, ok := recs[v]
@@ -295,7 +295,7 @@ func (s *Server) loadLinkKey(ctx context.Context) ([]byte, error) {
 // One release has one date. Three or more versions dated within the same hour is the registry reading
 // the repository again, and those dates say nothing about how old the versions are.
 func redated(eco, name string, rels []release) (held []release, at time.Time) {
-	if eco != "terraform" || !terraformIsModule(name) {
+	if !tfEco(eco) || !terraformIsModule(name) {
 		return nil, time.Time{}
 	}
 	groups := map[time.Time][]release{}

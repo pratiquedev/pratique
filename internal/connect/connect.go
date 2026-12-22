@@ -79,6 +79,8 @@ type State struct {
 	Gradle          bool `json:"gradle,omitempty"`
 	NuGet           bool `json:"nuget,omitempty"`
 	Terraform       bool `json:"terraform,omitempty"`
+	// The CLI configuration files of Terraform and OpenTofu that were set up.
+	TerraformFiles []string `json:"terraform_files,omitempty"`
 	// Created lists files login created, which logout deletes again once they are empty.
 	Created []string `json:"created,omitempty"`
 }
@@ -390,18 +392,21 @@ func (e *Env) prepare(server *url.URL) (*State, error) {
 			st.noteCreated(e.nugetConfigPath())
 		}
 	}
-	// Terraform only talks to a registry over HTTPS.
-	if server.Scheme == "https" && e.hasTerraform() {
-		config, err := readFile(e.terraformConfigPath())
+	// Terraform and OpenTofu only talk to a registry over HTTPS.
+	if server.Scheme == "https" {
+		st.TerraformFiles = e.terraformConfigPaths()
+		st.Terraform = len(st.TerraformFiles) > 0
+	}
+	for _, path := range st.TerraformFiles {
+		config, err := readFile(path)
 		if err != nil {
 			return nil, err
 		}
 		if _, err := setTerraformConfig(config, "", ""); err != nil {
-			return nil, fmt.Errorf("%s %w", e.terraformConfigPath(), err)
+			return nil, fmt.Errorf("%s %w", path, err)
 		}
-		st.Terraform = true
 		if fresh {
-			st.noteCreated(e.terraformConfigPath())
+			st.noteCreated(path)
 		}
 	}
 	return st, nil
@@ -551,18 +556,18 @@ func (e *Env) Configure(server *url.URL, token string) error {
 		e.printf("  nuget      %s\n", e.nugetConfigPath())
 	}
 
-	if st.Terraform {
-		config, err := readFile(e.terraformConfigPath())
+	for _, path := range st.TerraformFiles {
+		config, err := readFile(path)
 		if err != nil {
 			return err
 		}
 		if config, err = setTerraformConfig(config, base, token); err != nil {
-			return fmt.Errorf("%s %w", e.terraformConfigPath(), err)
+			return fmt.Errorf("%s %w", path, err)
 		}
-		if err := writeFile(e.terraformConfigPath(), []byte(config), 0o600); err != nil {
+		if err := writeFile(path, []byte(config), 0o600); err != nil {
 			return err
 		}
-		e.printf("  terraform  %s\n", e.terraformConfigPath())
+		e.printf("  terraform  %s\n", path)
 	}
 
 	if old != "" && old != token {
@@ -711,12 +716,12 @@ func (e *Env) Disconnect() error {
 			return err
 		}
 	}
-	if st.Terraform {
-		config, err := readFile(e.terraformConfigPath())
+	for _, path := range st.TerraformFiles {
+		config, err := readFile(path)
 		if err != nil {
 			return err
 		}
-		if err := e.putBack(st, e.terraformConfigPath(), removeBlock(config), 0o600); err != nil {
+		if err := e.putBack(st, path, removeBlock(config), 0o600); err != nil {
 			return err
 		}
 	}
@@ -797,9 +802,9 @@ func (e *Env) Doctor() bool {
 		script, _ := readFile(e.gradleInitPath())
 		check(strings.Contains(script, "'"+base+"/maven/'"), "gradle", "init script "+e.gradleInitPath())
 	}
-	if st.Terraform {
-		config, _ := readFile(e.terraformConfigPath())
-		check(strings.Contains(config, `"`+base+`/terraform/v1/providers/"`), "terraform", "registry in "+e.terraformConfigPath())
+	for _, path := range st.TerraformFiles {
+		config, _ := readFile(path)
+		check(strings.Contains(config, `"`+base+`/terraform/v1/providers/"`) && strings.Contains(config, `"`+base+`/opentofu/v1/providers/"`), "terraform", "registries in "+path)
 	}
 	if st.NuGet {
 		config, _ := readFile(e.nugetConfigPath())

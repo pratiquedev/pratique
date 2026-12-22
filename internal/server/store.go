@@ -101,11 +101,16 @@ func (s *Server) metaURL(eco, name string) (string, string) {
 	case "terraform":
 		// The registry's v2 API: the only list that has each version's date.
 		if terraformIsModule(name) {
-			return s.cfg.TerraformUpstream + "/v2/modules/" + name + "?include=module-versions", "application/json"
+			return s.tfUpstream(eco) + "/v2/modules/" + name + "?include=module-versions", "application/json"
 		}
-		return s.cfg.TerraformUpstream + "/v2/providers/" + name + "?include=provider-versions", "application/json"
+		return s.tfUpstream(eco) + "/v2/providers/" + name + "?include=provider-versions", "application/json"
 	case "terraform-platforms":
-		return s.cfg.TerraformUpstream + "/v1/providers/" + name + "/versions", "application/json"
+		return s.tfUpstream(eco) + "/v1/providers/" + name + "/versions", "application/json"
+	case "opentofu":
+		if terraformIsModule(name) {
+			return s.tfUpstream(eco) + "/v1/modules/" + name + "/versions", "application/json"
+		}
+		return s.tfUpstream(eco) + "/v1/providers/" + name + "/versions", "application/json"
 	case "pypi-json":
 		return s.cfg.PyPIUpstream + "/pypi/" + name + "/json", "application/json"
 	}
@@ -409,13 +414,13 @@ func (s *Server) upstreamAllowed(raw string) bool {
 	if err != nil || u.User != nil {
 		return false
 	}
-	for _, base := range []string{s.cfg.GoProxy, s.cfg.MavenUpstream, s.cfg.GradlePluginsUpstream, s.cfg.NuGetUpstream, s.cfg.TerraformUpstream, s.githubArchives, s.githubAPI, s.cfg.NPMUpstream, s.cfg.PyPIUpstream, s.cfg.PyPIFiles, s.cfg.PackagistURL, s.cfg.PackagistAPI} {
+	for _, base := range []string{s.cfg.GoProxy, s.cfg.MavenUpstream, s.cfg.GradlePluginsUpstream, s.cfg.NuGetUpstream, s.tfUpstream("terraform"), s.tfUpstream("opentofu"), s.githubArchives, s.githubAPI, s.cfg.NPMUpstream, s.cfg.PyPIUpstream, s.cfg.PyPIFiles, s.cfg.PackagistURL, s.cfg.PackagistAPI} {
 		b, err := url.Parse(base)
 		if err == nil && u.Scheme == b.Scheme && u.Host == b.Host {
 			return true
 		}
 	}
-	return u.Scheme == "https" && (slices.Contains(s.cfg.ComposerDistHosts, u.Host) || slices.Contains(s.cfg.TerraformDownloadHosts, u.Host))
+	return u.Scheme == "https" && (slices.Contains(s.cfg.ComposerDistHosts, u.Host) || slices.Contains(s.conf().TerraformDownloadHosts, u.Host))
 }
 
 // goProxyStorage allows the one redirect proxy.golang.org makes for larger modules, to its own bucket.

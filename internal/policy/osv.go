@@ -39,7 +39,7 @@ type OSVRecord struct {
 
 var EcoFromOSV = map[string]string{"npm": "npm", "PyPI": "pypi", "Packagist": "composer", "Go": "go", "Maven": "maven", "NuGet": "nuget",
 	// OSV has no Terraform ecosystem. A custom feed can use this name for providers and modules.
-	"Terraform": "terraform"}
+	"Terraform": "terraform", "OpenTofu": "opentofu"}
 
 func OSVEcosystem(eco string) string {
 	switch eco {
@@ -55,6 +55,8 @@ func OSVEcosystem(eco string) string {
 		return "NuGet"
 	case "terraform":
 		return "Terraform"
+	case "opentofu":
+		return "OpenTofu"
 	}
 	return "npm"
 }
