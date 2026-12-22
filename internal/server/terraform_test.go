@@ -491,3 +491,54 @@ func TestOpenTofu(t *testing.T) {
 		t.Fatalf("inventory: %v", got)
 	}
 }
+
+// An admin sets the registries, the download hosts, the merge-date proof and the GitHub token on the
+// Settings page, and the next request uses them.
+func TestTerraformSettingsInTheUI(t *testing.T) {
+	cleanConfigEnv(t)
+	w := terraformWorld(t)
+	if w.s.secretsKey == nil {
+		w.s.secretsKey = make([]byte, 32)
+	}
+	admin := w.adminBrowser()
+	form := func(over url.Values) url.Values {
+		f := url.Values{"section": {"terraform"}, "terraform_upstream": {w.up.URL + "/tf"}, "opentofu_upstream": {w.up.URL + "/tofu"},
+			"terraform_download_hosts": {"releases.hashicorp.com"}, "module_commit_age": {"on"}}
+		for k, v := range over {
+			f[k] = v
+		}
+		return f
+	}
+	for _, bad := range []url.Values{{"terraform_upstream": {"http://registry.example.com"}}, {"opentofu_upstream": {"https://registry.example.com/?a=b"}},
+		{"terraform_upstream": {"https://user:pw@registry.example.com"}}, {"terraform_download_hosts": {"https://github.com/acme"}}} {
+		if code, _, _ := w.form(admin, "/settings/config", form(bad)); code != 400 {
+			t.Fatalf("%v was saved: %d", bad, code)
+		}
+	}
+	// The fake OpenTofu registry now answers for Terraform, the proof is off, and there is a token.
+	w.addTofu("hashicorp/null", map[string]int{"3.2.3": 30})
+	save := form(url.Values{"terraform_upstream": {w.up.URL + "/tofu/"}, "terraform_download_hosts": {"Files.Example.com\nreleases.hashicorp.com"}, "github_token": {"ghp_test-token"}})
+	delete(save, "module_commit_age")
+	if code, body, _ := w.form(admin, "/settings/config", save); code != 303 {
+		t.Fatalf("settings: %d %s", code, body)
+	}
+	c := w.s.conf()
+	if w.s.tfUpstream("terraform") != w.up.URL+"/tofu" || c.ModuleCommitAge || c.GitHubToken != "ghp_test-token" || !w.s.upstreamAllowed("https://files.example.com/a.zip") || w.s.upstreamAllowed("https://github.com/a.zip") {
+		t.Fatalf("the settings didn't apply: %+v", c.TerraformDownloadHosts)
+	}
+	// An empty registry goes back to the server's own.
+	if code, _, _ := w.form(admin, "/settings/config", form(url.Values{"terraform_upstream": {""}})); code != 303 || w.s.tfUpstream("terraform") != w.up.URL+"/tf" {
+		t.Fatalf("an empty registry: %d %s", code, w.s.tfUpstream("terraform"))
+	}
+	if w.s.conf().GitHubToken != "ghp_test-token" {
+		t.Fatal("an empty token field removed the token")
+	}
+	var raw string
+	w.s.db.QueryRow(`SELECT value FROM config WHERE name='github_token'`).Scan(&raw)
+	if !strings.HasPrefix(raw, sealedPrefix) {
+		t.Fatalf("the token is stored as %q", raw)
+	}
+	if code, body := w.page(admin, "/settings"); code != 200 || strings.Contains(body, "ghp_test-token") || !strings.Contains(body, "Terraform and OpenTofu") {
+		t.Fatalf("settings page: %d", code)
+	}
+}

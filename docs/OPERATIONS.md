@@ -1025,6 +1025,13 @@ How it works:
 - **`/.well-known/terraform.json` is served,** so a module can also be addressed as
   `pratique.example.com/namespace/name/provider`, with `credentials "pratique.example.com"`.
 
+### Settings in the web UI
+
+An admin can set these on the **Settings** page, under **Terraform and OpenTofu**, and they apply to the next
+request without a restart: the two registries, the hosts provider files may come from, the merge-date proof, and
+the GitHub token. The token is stored encrypted. A setting that is in the environment or the config file is
+read-only on the page. The quarantine time of each registry is on the **Quarantine** page.
+
 ### OpenTofu
 
 OpenTofu uses its own registry, [registry.opentofu.org](https://registry.opentofu.org), and Pratique serves it at

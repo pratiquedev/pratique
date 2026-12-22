@@ -58,6 +58,7 @@ var settingSections = []settingSection{
 	{"people", "Who may sign in", "Needed with any single sign-on, so that an account at a public provider isn't enough."},
 	{"scim", "Provisioning (SCIM)", "Lets your identity provider create and remove people, and end access when someone leaves."},
 	{"access", "Names and claims", "Internal names are never asked for upstream, so nobody can publish a lookalike there."},
+	{"terraform", "Terraform and OpenTofu", "Where providers and modules come from, and how the age of a module version is found."},
 	{"integrations", "Alerts and metrics", "Where Pratique sends alerts, and the token Prometheus uses to scrape /metrics."},
 }
 
@@ -87,6 +88,12 @@ var settingDefs = []settingDef{
 
 	{Name: "reserved", Env: "PRATIQUE_RESERVED", Section: "access", Label: "Internal name patterns", Help: "One per line, such as @acme/* or acme-*", Kind: kindList, list: func(c *Config) *[]string { return &c.Reserved }},
 	{Name: "claim_needs_team", Env: "PRATIQUE_CLAIM_NEEDS_TEAM", Section: "access", Label: "Only people in a team can claim a new project or build name", Kind: kindBool, flag: func(c *Config) *bool { return &c.ClaimNeedsTeam }},
+
+	{Name: "terraform_upstream", Env: "PRATIQUE_TERRAFORM_UPSTREAM", Section: "terraform", Label: "Terraform registry", Help: "It must also have the public registry's v2 API, for dates. Empty uses the server's default", str: func(c *Config) *string { return &c.TerraformUpstream }},
+	{Name: "opentofu_upstream", Env: "PRATIQUE_OPENTOFU_UPSTREAM", Section: "terraform", Label: "OpenTofu registry", Help: "Its version lists must say when each version was discovered. Empty uses the server's default", str: func(c *Config) *string { return &c.OpenTofuUpstream }},
+	{Name: "terraform_download_hosts", Env: "PRATIQUE_TERRAFORM_DOWNLOAD_HOSTS", Section: "terraform", Label: "Hosts provider files may come from", Help: "Host names, one per line. Pratique downloads a provider only from these, over HTTPS", Kind: kindList, lower: true, list: func(c *Config) *[]string { return &c.TerraformDownloadHosts }},
+	{Name: "module_commit_age", Env: "PRATIQUE_MODULE_COMMIT_AGE", Section: "terraform", Label: "A module version is as old as the merge of its commit on GitHub", Help: "Without it, only the registry's date and Pratique's own record count", Kind: kindBool, flag: func(c *Config) *bool { return &c.ModuleCommitAge }},
+	{Name: "github_token", Env: "PRATIQUE_GITHUB_TOKEN", Section: "terraform", Label: "GitHub token", Help: "Optional, with no scopes. It raises GitHub's limit from 60 to 5,000 questions an hour, and is sent only to api.github.com", Kind: kindSecret, str: func(c *Config) *string { return &c.GitHubToken }},
 
 	{Name: "webhook_url", Env: "PRATIQUE_WEBHOOK_URL", Section: "integrations", Label: "Alert webhook URL", Help: "Slack, Teams or any https endpoint. Kept secret, because the URL is the credential", Kind: kindSecret, str: func(c *Config) *string { return &c.WebhookURL }},
 	{Name: "metrics_token", Env: "PRATIQUE_METRICS_TOKEN", Section: "integrations", Label: "Metrics token", Help: "At least 16 characters. Empty turns /metrics off", Kind: kindSecret, str: func(c *Config) *string { return &c.MetricsToken }},
@@ -395,6 +402,19 @@ func validateSettings(c Config) error {
 	}
 	if c.SCIMRequired && c.SCIMToken == "" {
 		return errors.New("requiring SCIM also needs a SCIM token, or nobody could ever sign in")
+	}
+	for _, u := range []string{c.TerraformUpstream, c.OpenTofuUpstream} {
+		if p, err := url.Parse(u); u != "" && (!feedURLAllowed(u) || err != nil || p.User != nil || p.RawQuery != "" || p.Fragment != "") {
+			return errors.New("a Terraform or OpenTofu registry must be an https address, without a login or a query")
+		}
+	}
+	for _, h := range c.TerraformDownloadHosts {
+		if p, err := url.Parse("https://" + h); err != nil || p.Host != h || p.Port() != "" || h == "" {
+			return fmt.Errorf("%q isn't a host name, such as releases.hashicorp.com", h)
+		}
+	}
+	if strings.ContainsAny(c.GitHubToken, " \t\r\n") {
+		return errors.New("the GitHub token must not contain spaces")
 	}
 	if c.MetricsToken != "" && len(c.MetricsToken) < 16 {
 		return errors.New("the metrics token must be at least 16 characters")

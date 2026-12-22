@@ -102,8 +102,8 @@ func (s *Server) githubMerged(ctx context.Context, repo, commit string) (int64, 
 	}
 	req.Header.Set("User-Agent", "pratique/0.1")
 	req.Header.Set("Accept", "application/vnd.github+json")
-	if s.cfg.GitHubToken != "" {
-		req.Header.Set("Authorization", "Bearer "+s.cfg.GitHubToken)
+	if token := s.conf().GitHubToken; token != "" {
+		req.Header.Set("Authorization", "Bearer "+token)
 	}
 	resp, err := s.http.Do(req)
 	if err != nil {
@@ -198,7 +198,7 @@ type moduleTask struct {
 // been asked about. The newest come first, because those are the ones a client wants.
 func (s *Server) moduleTodo(dates map[string]time.Time, recs map[string]moduleCommit, quarantine time.Duration) []moduleTask {
 	cutoff := s.now().Add(-quarantine)
-	ask := s.cfg.ModuleCommitAge && s.now().Unix() > s.githubLimited.Load()
+	ask := s.conf().ModuleCommitAge && s.now().Unix() > s.githubLimited.Load()
 	var todo []moduleTask
 	for v, at := range dates {
 		rec, ok := recs[v]
