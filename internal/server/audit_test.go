@@ -267,6 +267,21 @@ func TestEventRetentionKeepsTheChainCheckable(t *testing.T) {
 			t.Fatal("a cut past the retention record verified")
 		}
 	})
+	t.Run("in batches", func(t *testing.T) {
+		w, pub := setup(t)
+		w.s.cfg.EventsDays = 30
+		defer func(n int64) { pruneBatch = n }(pruneBatch)
+		pruneBatch = 2
+		if err := w.s.pruneEvents(ctx); err != nil {
+			t.Fatal(err)
+		}
+		if n := count(w); n != 4 {
+			t.Fatalf("want the 2 recent events and a retention record for each of 2 batches, got %d", n)
+		}
+		if r, err := verifyChain(ctx, w.s.db, pub, ""); err != nil || r.Base == "" || r.Chained != 4 {
+			t.Fatalf("a log pruned in batches must verify: %+v %v", r, err)
+		}
+	})
 	t.Run("hand-deleted old events fail", func(t *testing.T) {
 		w, pub := setup(t)
 		w.s.db.Exec(`DELETE FROM events WHERE id IN (SELECT id FROM events ORDER BY id LIMIT 2)`)
@@ -309,5 +324,28 @@ func TestEventRetentionStopsOnAChangedRow(t *testing.T) {
 				t.Errorf("prune: err=%v events=%d, want an error with %q and all 5 rows kept", err, count(w), c.want)
 			}
 		})
+	}
+}
+
+// A writer that holds the chain head must not hold every request with it: the event is given up and counted.
+func TestAuditWriteGivesUpWhenTheHeadIsHeld(t *testing.T) {
+	w := newWorld(t)
+	defer func(d time.Duration) { auditWriteTimeout = d }(auditWriteTimeout)
+	auditWriteTimeout = 100 * time.Millisecond
+	tx, err := w.s.db.Begin()
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer tx.Rollback()
+	if _, err := tx.Exec(`UPDATE chain_head SET hash=hash WHERE id=1`); err != nil {
+		t.Fatal(err)
+	}
+	start := time.Now()
+	w.s.logEvent(context.Background(), event{Actor: "test", Action: "cleared"})
+	if took := time.Since(start); took > 5*time.Second {
+		t.Fatalf("the write waited %s for the head", took)
+	}
+	if n := w.s.auditFailures.Load(); n != 1 {
+		t.Fatalf("want 1 counted failure, got %d", n)
 	}
 }
