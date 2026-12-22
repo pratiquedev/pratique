@@ -1,6 +1,7 @@
 package server
 
 import (
+	"cmp"
 	"context"
 	"crypto/aes"
 	"crypto/cipher"
@@ -44,6 +45,8 @@ type settingDef struct {
 	Name, Env, Section, Label, Help string
 	Kind                            settingKind
 	lower                           bool // list items are compared in lower case
+	url                             bool // an https address; saved empty, it goes back to the server's default
+	hosts                           bool // a list of host names
 	str                             func(*Config) *string
 	flag                            func(*Config) *bool
 	list                            func(*Config) *[]string
@@ -58,6 +61,7 @@ var settingSections = []settingSection{
 	{"people", "Who may sign in", "Needed with any single sign-on, so that an account at a public provider isn't enough."},
 	{"scim", "Provisioning (SCIM)", "Lets your identity provider create and remove people, and end access when someone leaves."},
 	{"access", "Names and claims", "Internal names are never asked for upstream, so nobody can publish a lookalike there."},
+	{"upstreams", "Registries and threat data", "Where Pratique fetches packages and threat data from. Leave a field empty for the server's default. A file that was already pinned must still have the same hash at a new address."},
 	{"terraform", "Terraform and OpenTofu", "Where providers and modules come from, and how the age of a module version is found."},
 	{"integrations", "Alerts and metrics", "Where Pratique sends alerts, and the token Prometheus uses to scrape /metrics."},
 }
@@ -89,14 +93,46 @@ var settingDefs = []settingDef{
 	{Name: "reserved", Env: "PRATIQUE_RESERVED", Section: "access", Label: "Internal name patterns", Help: "One per line, such as @acme/* or acme-*", Kind: kindList, list: func(c *Config) *[]string { return &c.Reserved }},
 	{Name: "claim_needs_team", Env: "PRATIQUE_CLAIM_NEEDS_TEAM", Section: "access", Label: "Only people in a team can claim a new project or build name", Kind: kindBool, flag: func(c *Config) *bool { return &c.ClaimNeedsTeam }},
 
-	{Name: "terraform_upstream", Env: "PRATIQUE_TERRAFORM_UPSTREAM", Section: "terraform", Label: "Terraform registry", Help: "It must also have the public registry's v2 API, for dates. Empty uses the server's default", str: func(c *Config) *string { return &c.TerraformUpstream }},
-	{Name: "opentofu_upstream", Env: "PRATIQUE_OPENTOFU_UPSTREAM", Section: "terraform", Label: "OpenTofu registry", Help: "Its version lists must say when each version was discovered. Empty uses the server's default", str: func(c *Config) *string { return &c.OpenTofuUpstream }},
-	{Name: "terraform_download_hosts", Env: "PRATIQUE_TERRAFORM_DOWNLOAD_HOSTS", Section: "terraform", Label: "Hosts provider files may come from", Help: "Host names, one per line. Pratique downloads a provider only from these, over HTTPS", Kind: kindList, lower: true, list: func(c *Config) *[]string { return &c.TerraformDownloadHosts }},
+	{Name: "npm_upstream", Env: "PRATIQUE_NPM_UPSTREAM", Section: "upstreams", Label: "npm registry", Help: "", url: true, str: func(c *Config) *string { return &c.NPMUpstream }},
+	{Name: "pypi_upstream", Env: "PRATIQUE_PYPI_UPSTREAM", Section: "upstreams", Label: "Python index", Help: "", url: true, str: func(c *Config) *string { return &c.PyPIUpstream }},
+	{Name: "pypi_files", Env: "PRATIQUE_PYPI_FILES", Section: "upstreams", Label: "Python file host", Help: "Where the index's files are downloaded from", url: true, str: func(c *Config) *string { return &c.PyPIFiles }},
+	{Name: "packagist_url", Env: "PRATIQUE_PACKAGIST_URL", Section: "upstreams", Label: "Composer repository", Help: "", url: true, str: func(c *Config) *string { return &c.PackagistURL }},
+	{Name: "packagist_api", Env: "PRATIQUE_PACKAGIST_API", Section: "upstreams", Label: "Packagist API", Help: "For security advisories", url: true, str: func(c *Config) *string { return &c.PackagistAPI }},
+	{Name: "composer_dist_hosts", Env: "PRATIQUE_COMPOSER_DIST_HOSTS", Section: "upstreams", Label: "Hosts Composer archives may come from", Help: "Host names, one per line", Kind: kindList, lower: true, hosts: true, list: func(c *Config) *[]string { return &c.ComposerDistHosts }},
+	{Name: "go_upstream", Env: "PRATIQUE_GO_UPSTREAM", Section: "upstreams", Label: "Go module proxy", Help: "", url: true, str: func(c *Config) *string { return &c.GoProxy }},
+	{Name: "go_sumdb", Env: "PRATIQUE_GO_SUMDB", Section: "upstreams", Label: "Go checksum database", Help: "A mirror of sum.golang.org. Its answers are still checked against that database's key", url: true, str: func(c *Config) *string { return &c.GoSumDB }},
+	{Name: "maven_upstream", Env: "PRATIQUE_MAVEN_UPSTREAM", Section: "upstreams", Label: "Maven repository", Help: "", url: true, str: func(c *Config) *string { return &c.MavenUpstream }},
+	{Name: "gradle_plugins_upstream", Env: "PRATIQUE_GRADLE_PLUGINS_UPSTREAM", Section: "upstreams", Label: "Gradle plugin repository", Help: "Asked only for what the Maven repository doesn't have", url: true, str: func(c *Config) *string { return &c.GradlePluginsUpstream }},
+	{Name: "nuget_upstream", Env: "PRATIQUE_NUGET_UPSTREAM", Section: "upstreams", Label: "NuGet service index", Help: "A V3 index, such as https://api.nuget.org/v3/index.json", url: true, str: func(c *Config) *string { return &c.NuGetUpstream }},
+	{Name: "osv_url", Env: "PRATIQUE_OSV_URL", Section: "upstreams", Label: "OSV API", Help: "For known vulnerabilities", url: true, str: func(c *Config) *string { return &c.OSVURL }},
+	{Name: "osv_feed_url", Env: "PRATIQUE_OSV_FEED_URL", Section: "upstreams", Label: "OSV feed", Help: "For known malware", url: true, str: func(c *Config) *string { return &c.OSVFeedURL }},
+
+	{Name: "terraform_upstream", Env: "PRATIQUE_TERRAFORM_UPSTREAM", Section: "terraform", Label: "Terraform registry", Help: "It must also have the public registry's v2 API, for dates", url: true, str: func(c *Config) *string { return &c.TerraformUpstream }},
+	{Name: "opentofu_upstream", Env: "PRATIQUE_OPENTOFU_UPSTREAM", Section: "terraform", Label: "OpenTofu registry", Help: "Its version lists must say when each version was discovered", url: true, str: func(c *Config) *string { return &c.OpenTofuUpstream }},
+	{Name: "terraform_download_hosts", Env: "PRATIQUE_TERRAFORM_DOWNLOAD_HOSTS", Section: "terraform", Label: "Hosts provider files may come from", Help: "Host names, one per line. Pratique downloads a provider only from these, over HTTPS", Kind: kindList, lower: true, hosts: true, list: func(c *Config) *[]string { return &c.TerraformDownloadHosts }},
 	{Name: "module_commit_age", Env: "PRATIQUE_MODULE_COMMIT_AGE", Section: "terraform", Label: "A module version is as old as the merge of its commit on GitHub", Help: "Without it, only the registry's date and Pratique's own record count", Kind: kindBool, flag: func(c *Config) *bool { return &c.ModuleCommitAge }},
 	{Name: "github_token", Env: "PRATIQUE_GITHUB_TOKEN", Section: "terraform", Label: "GitHub token", Help: "Optional, with no scopes. It raises GitHub's limit from 60 to 5,000 questions an hour, and is sent only to api.github.com", Kind: kindSecret, str: func(c *Config) *string { return &c.GitHubToken }},
 
 	{Name: "webhook_url", Env: "PRATIQUE_WEBHOOK_URL", Section: "integrations", Label: "Alert webhook URL", Help: "Slack, Teams or any https endpoint. Kept secret, because the URL is the credential", Kind: kindSecret, str: func(c *Config) *string { return &c.WebhookURL }},
 	{Name: "metrics_token", Env: "PRATIQUE_METRICS_TOKEN", Section: "integrations", Label: "Metrics token", Help: "At least 16 characters. Empty turns /metrics off", Kind: kindSecret, str: func(c *Config) *string { return &c.MetricsToken }},
+}
+
+// check refuses a value typed in the UI that the kind of setting can't take. The environment's own
+// values aren't checked here, so an http mirror set there keeps working.
+func (d settingDef) check(v string) error {
+	if d.url {
+		if p, err := url.Parse(v); !feedURLAllowed(v) || err != nil || p.User != nil || p.RawQuery != "" || p.Fragment != "" {
+			return fmt.Errorf("%s must be an https address, without a login or a query", d.Label)
+		}
+	}
+	if d.hosts {
+		for _, h := range strings.Split(v, "\n") {
+			if p, err := url.Parse("https://" + h); v != "" && (err != nil || p.Host != h || p.Port() != "") {
+				return fmt.Errorf("%q isn't a host name, such as github.com", h)
+			}
+		}
+	}
+	return nil
 }
 
 func settingDefByName(name string) (settingDef, bool) {
@@ -321,6 +357,11 @@ func (s *Server) applyStored(ctx context.Context) error {
 		s.oidcProvider = nil
 		s.oidcMu.Unlock()
 	}
+	if prev.NuGetUpstream != next.NuGetUpstream {
+		s.nuget.mu.Lock()
+		s.nuget.flat, s.nuget.reg = "", "" // the old registry's addresses
+		s.nuget.mu.Unlock()
+	}
 	if prev.SAMLMetadata != next.SAMLMetadata || prev.SAMLEntityID != next.SAMLEntityID {
 		s.samlSP.mu.Lock()
 		s.samlSP.sp = nil
@@ -402,19 +443,6 @@ func validateSettings(c Config) error {
 	}
 	if c.SCIMRequired && c.SCIMToken == "" {
 		return errors.New("requiring SCIM also needs a SCIM token, or nobody could ever sign in")
-	}
-	for _, u := range []string{c.TerraformUpstream, c.OpenTofuUpstream} {
-		if p, err := url.Parse(u); u != "" && (!feedURLAllowed(u) || err != nil || p.User != nil || p.RawQuery != "" || p.Fragment != "") {
-			return errors.New("a Terraform or OpenTofu registry must be an https address, without a login or a query")
-		}
-	}
-	for _, h := range c.TerraformDownloadHosts {
-		if p, err := url.Parse("https://" + h); err != nil || p.Host != h || p.Port() != "" || h == "" {
-			return fmt.Errorf("%q isn't a host name, such as releases.hashicorp.com", h)
-		}
-	}
-	if strings.ContainsAny(c.GitHubToken, " \t\r\n") {
-		return errors.New("the GitHub token must not contain spaces")
 	}
 	if c.MetricsToken != "" && len(c.MetricsToken) < 16 {
 		return errors.New("the metrics token must be at least 16 characters")
@@ -539,6 +567,9 @@ func (s *Server) uiSetConfig(w http.ResponseWriter, r *http.Request) {
 			v = strings.TrimSpace(strings.ReplaceAll(r.PostFormValue(d.Name), "\r\n", "\n"))
 		default:
 			v = strings.TrimSpace(r.PostFormValue(d.Name))
+			if d.url {
+				v = cmp.Or(strings.TrimRight(v, "/"), d.encode(&s.base))
+			}
 		}
 		if d.Kind != kindSecret && v == d.encode(&s.base) {
 			// Back to what the server would use anyway, so keep no row.
@@ -560,6 +591,14 @@ func (s *Server) uiSetConfig(w http.ResponseWriter, r *http.Request) {
 	}
 	refuse := func(err error) {
 		s.message(w, r, http.StatusBadRequest, "That wasn't saved", strings.ToUpper(err.Error()[:1])+err.Error()[1:]+".")
+	}
+	for _, ch := range changes {
+		if !ch.remove {
+			if err := ch.def.check(ch.value); err != nil {
+				refuse(err)
+				return
+			}
+		}
 	}
 	if next.SAMLMetadata != "" && !strings.HasPrefix(next.SAMLMetadata, "https://") && !s.locked["saml_metadata"] {
 		refuse(errors.New("the SAML metadata must be an https address"))

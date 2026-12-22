@@ -72,7 +72,7 @@ func (s *Server) nugetBases(ctx context.Context) (string, string, error) {
 }
 
 func (s *Server) readNuGetIndex(ctx context.Context) (string, string, error) {
-	body, err := s.nugetSmallFile(ctx, s.cfg.NuGetUpstream)
+	body, err := s.nugetSmallFile(ctx, s.conf().NuGetUpstream)
 	if err != nil {
 		return "", "", fmt.Errorf("reading the NuGet service index: %w", err)
 	}

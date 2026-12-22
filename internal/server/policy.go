@@ -293,7 +293,7 @@ func (s *Server) queryOSV(ctx context.Context, eco, name string) (policy.Intel, 
 		if err != nil {
 			return policy.Intel{}, err
 		}
-		req, err := http.NewRequestWithContext(ctx, http.MethodPost, s.cfg.OSVURL+"/v1/query", bytes.NewReader(b))
+		req, err := http.NewRequestWithContext(ctx, http.MethodPost, s.conf().OSVURL+"/v1/query", bytes.NewReader(b))
 		if err != nil {
 			return policy.Intel{}, err
 		}

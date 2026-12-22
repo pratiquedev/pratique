@@ -366,12 +366,12 @@ func (s *Server) registryRows(ctx context.Context, from time.Time) ([]registryRo
 	}
 	var out []registryRow
 	for _, r := range []struct{ eco, name, path, upstream string }{
-		{"npm", "npm", "/npm", s.cfg.NPMUpstream},
-		{"pypi", "Python", "/pypi", s.cfg.PyPIUpstream},
-		{"composer", "Composer", "/composer", s.cfg.PackagistURL},
-		{"go", "Go", "/go", s.cfg.GoProxy},
-		{"maven", "Maven", "/maven", s.cfg.MavenUpstream},
-		{"nuget", "NuGet", "/nuget/v3/index.json", s.cfg.NuGetUpstream},
+		{"npm", "npm", "/npm", s.conf().NPMUpstream},
+		{"pypi", "Python", "/pypi", s.conf().PyPIUpstream},
+		{"composer", "Composer", "/composer", s.conf().PackagistURL},
+		{"go", "Go", "/go", s.conf().GoProxy},
+		{"maven", "Maven", "/maven", s.conf().MavenUpstream},
+		{"nuget", "NuGet", "/nuget/v3/index.json", s.conf().NuGetUpstream},
 		{"terraform", "Terraform", "/terraform/v1", s.tfUpstream("terraform")},
 		{"opentofu", "OpenTofu", "/opentofu/v1", s.tfUpstream("opentofu")},
 	} {
@@ -494,7 +494,7 @@ func (s *Server) healthChips(ctx context.Context) ([]healthChip, error) {
 		fetched[eco] = ts
 	}
 	rows.Close()
-	for _, r := range []struct{ eco, name, upstream string }{{"npm", "npm", s.cfg.NPMUpstream}, {"pypi", "PyPI", s.cfg.PyPIUpstream}, {"composer", "Packagist", s.cfg.PackagistURL}, {"go", "Go proxy", s.cfg.GoProxy}, {"maven", "Maven Central", s.cfg.MavenUpstream}, {mavenPortalKey, "Gradle Plugin Portal", s.cfg.GradlePluginsUpstream}, {"nuget", "nuget.org", s.cfg.NuGetUpstream}, {"terraform", "Terraform Registry", s.cfg.TerraformUpstream}, {"opentofu", "OpenTofu Registry", s.cfg.OpenTofuUpstream}} {
+	for _, r := range []struct{ eco, name, upstream string }{{"npm", "npm", s.conf().NPMUpstream}, {"pypi", "PyPI", s.conf().PyPIUpstream}, {"composer", "Packagist", s.conf().PackagistURL}, {"go", "Go proxy", s.conf().GoProxy}, {"maven", "Maven Central", s.conf().MavenUpstream}, {mavenPortalKey, "Gradle Plugin Portal", s.conf().GradlePluginsUpstream}, {"nuget", "nuget.org", s.conf().NuGetUpstream}, {"terraform", "Terraform Registry", s.cfg.TerraformUpstream}, {"opentofu", "OpenTofu Registry", s.cfg.OpenTofuUpstream}} {
 		ts := fetched[r.eco]
 		if r.eco == "pypi" {
 			ts = max(ts, fetched["pypi-json"])
@@ -510,7 +510,7 @@ func (s *Server) healthChips(ctx context.Context) ([]healthChip, error) {
 		return nil, err
 	}
 	switch {
-	case s.cfg.OSVURL == "":
+	case s.conf().OSVURL == "":
 		chips = append(chips, healthChip{"OSV", "off", "OSV is turned off", "warn"})
 	case intelAt == 0:
 		chips = append(chips, healthChip{"OSV", "never", "No threat data fetched yet", "warn"})

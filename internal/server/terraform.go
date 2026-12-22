@@ -1,7 +1,6 @@
 package server
 
 import (
-	"cmp"
 	"context"
 	"crypto/hmac"
 	"crypto/sha256"
@@ -99,9 +98,9 @@ func tfEco(eco string) bool { return eco == "terraform" || eco == "opentofu" }
 func (s *Server) tfUpstream(eco string) string {
 	c := s.conf()
 	if eco == "opentofu" {
-		return strings.TrimRight(cmp.Or(c.OpenTofuUpstream, s.base.OpenTofuUpstream), "/")
+		return c.OpenTofuUpstream
 	}
-	return strings.TrimRight(cmp.Or(c.TerraformUpstream, s.base.TerraformUpstream), "/")
+	return c.TerraformUpstream
 }
 
 type tofuVersion struct {

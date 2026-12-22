@@ -87,15 +87,15 @@ func (s *Server) metaURL(eco, name string) (string, string) {
 	switch eco {
 	case "npm":
 		// Always the full document: the abbreviated one omits the publish times quarantine needs.
-		return s.cfg.NPMUpstream + "/" + strings.ReplaceAll(url.PathEscape(name), "%40", "@"), "application/json"
+		return s.conf().NPMUpstream + "/" + strings.ReplaceAll(url.PathEscape(name), "%40", "@"), "application/json"
 	case "composer":
-		return s.cfg.PackagistURL + "/p2/" + name + ".json", "application/json"
+		return s.conf().PackagistURL + "/p2/" + name + ".json", "application/json"
 	case "go":
-		return s.cfg.GoProxy + "/" + goEscape(name) + "/@v/list", "text/plain"
+		return s.conf().GoProxy + "/" + goEscape(name) + "/@v/list", "text/plain"
 	case "maven":
-		return s.cfg.MavenUpstream + "/" + mavenDir(name) + "/maven-metadata.xml", "application/xml"
+		return s.conf().MavenUpstream + "/" + mavenDir(name) + "/maven-metadata.xml", "application/xml"
 	case mavenPortalKey:
-		return s.cfg.GradlePluginsUpstream + "/" + mavenDir(name) + "/maven-metadata.xml", "application/xml"
+		return s.conf().GradlePluginsUpstream + "/" + mavenDir(name) + "/maven-metadata.xml", "application/xml"
 	case "nuget":
 		return s.nugetRegistration() + name + "/index.json", "application/json"
 	case "terraform":
@@ -112,9 +112,9 @@ func (s *Server) metaURL(eco, name string) (string, string) {
 		}
 		return s.tfUpstream(eco) + "/v1/providers/" + name + "/versions", "application/json"
 	case "pypi-json":
-		return s.cfg.PyPIUpstream + "/pypi/" + name + "/json", "application/json"
+		return s.conf().PyPIUpstream + "/pypi/" + name + "/json", "application/json"
 	}
-	return s.cfg.PyPIUpstream + "/simple/" + name + "/", "application/vnd.pypi.simple.v1+json"
+	return s.conf().PyPIUpstream + "/simple/" + name + "/", "application/vnd.pypi.simple.v1+json"
 }
 
 // sourceEco is the registry a metadata source belongs to: pypi-json is PyPI's, maven-plugins is Maven's.
@@ -414,13 +414,14 @@ func (s *Server) upstreamAllowed(raw string) bool {
 	if err != nil || u.User != nil {
 		return false
 	}
-	for _, base := range []string{s.cfg.GoProxy, s.cfg.MavenUpstream, s.cfg.GradlePluginsUpstream, s.cfg.NuGetUpstream, s.tfUpstream("terraform"), s.tfUpstream("opentofu"), s.githubArchives, s.githubAPI, s.cfg.NPMUpstream, s.cfg.PyPIUpstream, s.cfg.PyPIFiles, s.cfg.PackagistURL, s.cfg.PackagistAPI} {
+	c := s.conf()
+	for _, base := range []string{c.GoProxy, c.MavenUpstream, c.GradlePluginsUpstream, c.NuGetUpstream, c.TerraformUpstream, c.OpenTofuUpstream, s.githubArchives, s.githubAPI, c.NPMUpstream, c.PyPIUpstream, c.PyPIFiles, c.PackagistURL, c.PackagistAPI} {
 		b, err := url.Parse(base)
 		if err == nil && u.Scheme == b.Scheme && u.Host == b.Host {
 			return true
 		}
 	}
-	return u.Scheme == "https" && (slices.Contains(s.cfg.ComposerDistHosts, u.Host) || slices.Contains(s.conf().TerraformDownloadHosts, u.Host))
+	return u.Scheme == "https" && (slices.Contains(c.ComposerDistHosts, u.Host) || slices.Contains(c.TerraformDownloadHosts, u.Host))
 }
 
 // goProxyStorage allows the one redirect proxy.golang.org makes for larger modules, to its own bucket.
@@ -428,7 +429,7 @@ func (s *Server) upstreamAllowed(raw string) bool {
 // the Go proxy. The file is still checked against the checksum database before it's served.
 // ponytail: the bucket's name is hard-coded, so these modules fail with a 502 if Google renames it.
 func (s *Server) goProxyStorage(to, from *url.URL) bool {
-	g, err := url.Parse(s.cfg.GoProxy)
+	g, err := url.Parse(s.conf().GoProxy)
 	if err != nil || from.Scheme != g.Scheme || from.Host != g.Host {
 		return false
 	}

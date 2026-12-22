@@ -491,7 +491,7 @@ func (s *Server) composerAdvisories(w http.ResponseWriter, r *http.Request) {
 		writeJSON(w, http.StatusOK, map[string]any{"advisories": map[string]any{}})
 		return
 	}
-	req, err := http.NewRequestWithContext(ctx, http.MethodPost, s.cfg.PackagistAPI+"/api/security-advisories/", strings.NewReader(out.Encode()))
+	req, err := http.NewRequestWithContext(ctx, http.MethodPost, s.conf().PackagistAPI+"/api/security-advisories/", strings.NewReader(out.Encode()))
 	if err != nil {
 		s.unavailable(w, err)
 		return

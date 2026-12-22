@@ -247,7 +247,7 @@ add, which CI checks against the last release on every pull request. See
 
 ## Configuration
 
-Admins can change sign-in (OIDC, SAML, LDAP, SCIM), who may sign in, reserved names, alerts and metrics in
+Admins can change sign-in (OIDC, SAML, LDAP, SCIM), who may sign in, reserved names, the registries, alerts and metrics in
 **Settings**, with no restart; they're kept in the database. Every setting can also live in
 [`pratique.yaml`](pratique.example.yaml) (`./pratique --config pratique.yaml`); anything set there is read-only
 in the UI. Environment variables override the file.

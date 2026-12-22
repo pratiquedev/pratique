@@ -73,7 +73,7 @@ func (s *Server) npmAudit(w http.ResponseWriter, r *http.Request) {
 		s.unavailable(w, err)
 		return
 	}
-	req, err := http.NewRequestWithContext(ctx, http.MethodPost, s.cfg.NPMUpstream+"/-/npm/v1/security/advisories/bulk", bytes.NewReader(body))
+	req, err := http.NewRequestWithContext(ctx, http.MethodPost, s.conf().NPMUpstream+"/-/npm/v1/security/advisories/bulk", bytes.NewReader(body))
 	if err != nil {
 		s.unavailable(w, err)
 		return

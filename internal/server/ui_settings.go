@@ -1,10 +1,13 @@
 package server
 
 import (
+	"cmp"
 	"context"
 	"errors"
+	"fmt"
 	"net/http"
 	"net/url"
+	"os"
 	"path/filepath"
 	"sort"
 	"strconv"
@@ -166,7 +169,7 @@ func (s *Server) uiSettings(w http.ResponseWriter, r *http.Request) {
 		"Reserved": s.conf().Reserved, "SSO": s.conf().OIDCIssuer != "", "Issuer": s.conf().OIDCIssuer,
 		"AuditSigned": s.cfg.AuditKey != nil, "Database": databaseLabel(s.db), "Storage": storageLabel(s.store),
 		"Webhook": s.conf().WebhookURL != "", "Metrics": s.conf().MetricsToken != "", "Anonymous": s.cfg.AllowAnonymous,
-		"AdminToken": s.cfg.AdminToken != "", "PublicURL": s.cfg.PublicURL,
+		"AdminToken": s.cfg.AdminToken != "", "PublicURL": s.cfg.PublicURL, "Startup": s.startupSettings(),
 	})
 }
 
@@ -319,4 +322,43 @@ func (s *Server) uiConnect(w http.ResponseWriter, r *http.Request) {
 		"URL": s.cfg.PublicURL, "Host": u.Host, "TokensRequired": !s.cfg.AllowAnonymous,
 		"Insecure": u.Scheme == "http", "HostName": u.Hostname(), "Reserved": s.conf().Reserved,
 	})
+}
+
+type startupSetting struct{ Label, Env, Value string }
+
+// startupSettings are the settings the Settings page can't change, with what they are now. The server
+// needs them before it can read its database, or they guard what an admin session must not undo.
+func (s *Server) startupSettings() []startupSetting {
+	c := s.cfg
+	set := func(on bool) string {
+		if on {
+			return "Set"
+		}
+		return "Not set"
+	}
+	mode, events := "artifactory", "Kept forever"
+	if c.Firewall {
+		mode = "firewall"
+	}
+	if c.EventsDays > 0 {
+		events = fmt.Sprintf("Removed after %d days", c.EventsDays)
+	}
+	return []startupSetting{
+		{"Listen address", "PRATIQUE_LISTEN", c.Listen},
+		{"Mode", "PRATIQUE_MODE", mode},
+		{"TLS certificate and key", "PRATIQUE_TLS_CERT, PRATIQUE_TLS_KEY", cmp.Or(c.TLSCert, "Not set")},
+		{"Data folder", "PRATIQUE_DATA", c.DataDir},
+		{"Postgres database", "PRATIQUE_DATABASE_URL", set(c.DatabaseURL != "")},
+		{"S3 storage", "PRATIQUE_S3_BUCKET and the other PRATIQUE_S3 variables", cmp.Or(c.S3Bucket, "Not set")},
+		{"Secrets key", "PRATIQUE_SECRETS_KEY", set(c.SecretsKey != "")},
+		{"Audit signing key", "PRATIQUE_AUDIT_KEY", set(c.AuditKey != nil)},
+		{"Audit events", "PRATIQUE_EVENTS_DAYS", events},
+		{"Admin token", "PRATIQUE_ADMIN_TOKEN", set(os.Getenv("PRATIQUE_ADMIN_TOKEN") != "")},
+		{"Client tokens from the environment", "PRATIQUE_CLIENT_TOKENS", strconv.Itoa(len(c.ClientTokens))},
+		{"Require a token on a local address", "PRATIQUE_REQUIRE_TOKENS", cmp.Or(os.Getenv("PRATIQUE_REQUIRE_TOKENS"), "false")},
+		{"Trust X-Forwarded-For", "PRATIQUE_TRUST_PROXY", strconv.FormatBool(c.TrustProxy)},
+		{"Default quarantine", "PRATIQUE_QUARANTINE", c.Quarantine.String()},
+		{"Shutdown drain delay", "PRATIQUE_DRAIN_DELAY", c.DrainDelay.String()},
+		{"Folder of pratique-connect builds", "PRATIQUE_CLIENTS_DIR", cmp.Or(c.ClientsDir, "Not set")},
+	}
 }

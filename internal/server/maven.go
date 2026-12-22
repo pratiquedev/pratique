@@ -160,7 +160,7 @@ type mavenListing struct {
 // unreachable is an error, not a reason to ask the portal instead.
 func (s *Server) mavenListing(ctx context.Context, name string) (*mavenListing, error) {
 	l := &mavenListing{base: map[string]string{}}
-	for _, src := range [][2]string{{"maven", s.cfg.MavenUpstream}, {mavenPortalKey, s.cfg.GradlePluginsUpstream}} {
+	for _, src := range [][2]string{{"maven", s.conf().MavenUpstream}, {mavenPortalKey, s.conf().GradlePluginsUpstream}} {
 		if src[1] == "" {
 			continue
 		}
@@ -398,7 +398,7 @@ func (s *Server) mavenArtifact(ctx context.Context, p mavenPath) (artifactReq, e
 	}
 	base, listed := l.base[p.Version]
 	if !listed {
-		base = s.cfg.MavenUpstream
+		base = s.conf().MavenUpstream
 	}
 	a := artifactReq{Eco: "maven", Name: name, Version: p.Version, File: p.File,
 		UpstreamURL: base + "/" + mavenDir(name) + "/" + p.Version + "/" + p.File}
@@ -591,8 +591,8 @@ func (s *Server) mavenSignature(w http.ResponseWriter, r *http.Request, p mavenP
 // Maven Central for what it doesn't host itself. Only a redirect straight from the portal is allowed.
 // ponytail: the hosts are hard-coded, so plugins fail with a 502 if Gradle moves its files.
 func (s *Server) mavenPortalRedirect(to, from *url.URL) bool {
-	p, err := url.Parse(s.cfg.GradlePluginsUpstream)
-	if err != nil || s.cfg.GradlePluginsUpstream == "" || from.Scheme != p.Scheme || from.Host != p.Host {
+	p, err := url.Parse(s.conf().GradlePluginsUpstream)
+	if err != nil || s.conf().GradlePluginsUpstream == "" || from.Scheme != p.Scheme || from.Host != p.Host {
 		return false
 	}
 	return to.Scheme == "https" && to.User == nil && (to.Host == "plugins-artifacts.gradle.org" || to.Host == "repo.maven.apache.org")
