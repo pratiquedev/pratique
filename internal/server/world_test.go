@@ -102,6 +102,7 @@ func newWorld(t *testing.T) *world {
 	t.Cleanup(func() { s.db.Close() })
 	s.now = func() time.Time { return clock }
 	s.githubArchives = w.up.URL + "/codeload"
+	s.store = testClockStore{s.store}
 	w.s = s
 	w.front = httptest.NewServer(s.routes())
 	s.cfg.PublicURL = w.front.URL
