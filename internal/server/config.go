@@ -79,17 +79,19 @@ type fileConfig struct {
 		} `yaml:"s3,omitempty"`
 	} `yaml:"storage,omitempty"`
 	Upstreams struct {
-		NPM               string   `yaml:"npm,omitempty"`
-		PyPI              string   `yaml:"pypi,omitempty"`
-		PyPIFiles         string   `yaml:"pypi_files,omitempty"`
-		Packagist         string   `yaml:"packagist,omitempty"`
-		PackagistAPI      string   `yaml:"packagist_api,omitempty"`
-		Go                string   `yaml:"go,omitempty"`
-		GoSumDB           string   `yaml:"go_sumdb,omitempty"`
-		Maven             string   `yaml:"maven,omitempty"`
-		GradlePlugins     string   `yaml:"gradle_plugins,omitempty"`
-		NuGet             string   `yaml:"nuget,omitempty"`
-		ComposerDistHosts []string `yaml:"composer_dist_hosts,omitempty"`
+		NPM                    string   `yaml:"npm,omitempty"`
+		PyPI                   string   `yaml:"pypi,omitempty"`
+		PyPIFiles              string   `yaml:"pypi_files,omitempty"`
+		Packagist              string   `yaml:"packagist,omitempty"`
+		PackagistAPI           string   `yaml:"packagist_api,omitempty"`
+		Go                     string   `yaml:"go,omitempty"`
+		GoSumDB                string   `yaml:"go_sumdb,omitempty"`
+		Maven                  string   `yaml:"maven,omitempty"`
+		GradlePlugins          string   `yaml:"gradle_plugins,omitempty"`
+		NuGet                  string   `yaml:"nuget,omitempty"`
+		Terraform              string   `yaml:"terraform,omitempty"`
+		ComposerDistHosts      []string `yaml:"composer_dist_hosts,omitempty"`
+		TerraformDownloadHosts []string `yaml:"terraform_download_hosts,omitempty"`
 	} `yaml:"upstreams,omitempty"`
 	Access struct {
 		RequireTokens  *bool             `yaml:"require_tokens,omitempty"`
@@ -98,14 +100,15 @@ type fileConfig struct {
 		ClientTokens   map[string]string `yaml:"client_tokens,omitempty"`
 	} `yaml:"access,omitempty"`
 	Quarantine struct {
-		Default  string            `yaml:"default,omitempty"`
-		NPM      string            `yaml:"npm,omitempty"`
-		Python   string            `yaml:"python,omitempty"`
-		Composer string            `yaml:"composer,omitempty"`
-		Go       string            `yaml:"go,omitempty"`
-		Maven    string            `yaml:"maven,omitempty"`
-		NuGet    string            `yaml:"nuget,omitempty"`
-		Packages []quarantineEntry `yaml:"packages,omitempty"`
+		Default   string            `yaml:"default,omitempty"`
+		NPM       string            `yaml:"npm,omitempty"`
+		Python    string            `yaml:"python,omitempty"`
+		Composer  string            `yaml:"composer,omitempty"`
+		Go        string            `yaml:"go,omitempty"`
+		Maven     string            `yaml:"maven,omitempty"`
+		NuGet     string            `yaml:"nuget,omitempty"`
+		Terraform string            `yaml:"terraform,omitempty"`
+		Packages  []quarantineEntry `yaml:"packages,omitempty"`
 	} `yaml:"quarantine,omitempty"`
 	MetadataCache  string               `yaml:"metadata_cache,omitempty"`
 	StorageCleanup *cleanupYAML         `yaml:"storage_cleanup,omitempty"`
@@ -188,6 +191,8 @@ func registryToEco(r string) (string, bool) {
 		return "maven", true
 	case "nuget", "dotnet":
 		return "nuget", true
+	case "terraform":
+		return "terraform", true
 	}
 	return "", false
 }
@@ -262,7 +267,7 @@ func parseConfigFile(path string) (*fileConfig, *managedSettings, error) {
 		}
 		m.MetadataCache = d
 	}
-	for eco, v := range map[string]string{"npm": f.Quarantine.NPM, "pypi": f.Quarantine.Python, "composer": f.Quarantine.Composer, "go": f.Quarantine.Go, "maven": f.Quarantine.Maven, "nuget": f.Quarantine.NuGet} {
+	for eco, v := range map[string]string{"npm": f.Quarantine.NPM, "pypi": f.Quarantine.Python, "composer": f.Quarantine.Composer, "go": f.Quarantine.Go, "maven": f.Quarantine.Maven, "nuget": f.Quarantine.NuGet, "terraform": f.Quarantine.Terraform} {
 		if v == "" {
 			continue
 		}
@@ -511,6 +516,7 @@ func applyConfigToEnv(f *fileConfig) error {
 		"PRATIQUE_MAVEN_UPSTREAM":          f.Upstreams.Maven,
 		"PRATIQUE_GRADLE_PLUGINS_UPSTREAM": f.Upstreams.GradlePlugins,
 		"PRATIQUE_NUGET_UPSTREAM":          f.Upstreams.NuGet,
+		"PRATIQUE_TERRAFORM_UPSTREAM":      f.Upstreams.Terraform,
 	} {
 		if os.Getenv(key) != "" {
 			continue
@@ -524,12 +530,13 @@ func applyConfigToEnv(f *fileConfig) error {
 		}
 	}
 	for key, value := range map[string]string{
-		"PRATIQUE_OIDC_ALLOWED":        list("PRATIQUE_OIDC_ALLOWED", f.SSO.Allowed),
-		"PRATIQUE_ADMINS":              list("PRATIQUE_ADMINS", f.SSO.Admins),
-		"PRATIQUE_ADMIN_GROUPS":        list("PRATIQUE_ADMIN_GROUPS", f.SSO.AdminGroups),
-		"PRATIQUE_COMPOSER_DIST_HOSTS": list("PRATIQUE_COMPOSER_DIST_HOSTS", f.Upstreams.ComposerDistHosts),
-		"PRATIQUE_RESERVED":            list("PRATIQUE_RESERVED", f.Access.Reserved),
-		"PRATIQUE_CLIENT_TOKENS":       list("PRATIQUE_CLIENT_TOKENS", tokens),
+		"PRATIQUE_OIDC_ALLOWED":             list("PRATIQUE_OIDC_ALLOWED", f.SSO.Allowed),
+		"PRATIQUE_ADMINS":                   list("PRATIQUE_ADMINS", f.SSO.Admins),
+		"PRATIQUE_ADMIN_GROUPS":             list("PRATIQUE_ADMIN_GROUPS", f.SSO.AdminGroups),
+		"PRATIQUE_COMPOSER_DIST_HOSTS":      list("PRATIQUE_COMPOSER_DIST_HOSTS", f.Upstreams.ComposerDistHosts),
+		"PRATIQUE_TERRAFORM_DOWNLOAD_HOSTS": list("PRATIQUE_TERRAFORM_DOWNLOAD_HOSTS", f.Upstreams.TerraformDownloadHosts),
+		"PRATIQUE_RESERVED":                 list("PRATIQUE_RESERVED", f.Access.Reserved),
+		"PRATIQUE_CLIENT_TOKENS":            list("PRATIQUE_CLIENT_TOKENS", tokens),
 	} {
 		if value != "" {
 			os.Setenv(key, value)
@@ -740,6 +747,8 @@ func runConfigExport() error {
 			f.Quarantine.Maven = hold
 		case eco == "nuget":
 			f.Quarantine.NuGet = hold
+		case eco == "terraform":
+			f.Quarantine.Terraform = hold
 		}
 	}
 	rows.Close()

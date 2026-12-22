@@ -25,6 +25,9 @@ export UV_INDEX_PRATIQUE_PASSWORD={{$t}}</code></pre></div>
     <div><p class="small"><strong>Gradle</strong>, in <code>~/.gradle/gradle.properties</code></p><pre><code id="use-gradle">pratiqueUsername=token
 pratiquePassword={{$t}}</code></pre></div>
     <div><p class="small"><strong>NuGet</strong>, in <code>NuGet.Config</code>, for the source called pratique</p><pre><code id="use-nuget">&lt;packageSourceCredentials&gt;&lt;pratique&gt;&lt;add key="Username" value="token" /&gt;&lt;add key="ClearTextPassword" value="{{$t}}" /&gt;&lt;/pratique&gt;&lt;/packageSourceCredentials&gt;</code></pre></div>
+    <div><p class="small"><strong>Terraform</strong>, in <code>~/.terraformrc</code></p><pre><code id="use-terraform">credentials "registry.terraform.io" {
+  token = "{{$t}}"
+}</code></pre></div>
   </div>
   <p class="small"><a href="/connect">The rest of each tool's setup</a></p>
   {{end}}

@@ -72,7 +72,7 @@ func newUI() (*uiT, error) {
 			return out
 		},
 		"ecoShort": func(eco string) string {
-			return map[string]string{"npm": "npm", "pypi": "Py", "composer": "Co", "go": "Go", "maven": "Mv", "nuget": "Nu"}[eco]
+			return map[string]string{"npm": "npm", "pypi": "Py", "composer": "Co", "go": "Go", "maven": "Mv", "nuget": "Nu", "terraform": "Tf"}[eco]
 		},
 		"left": func(t time.Time) string { return timeLeft(t.Sub(time.Now())) },
 		"sub":  func(a, b int) int { return a - b },
@@ -127,6 +127,8 @@ func ecoLabel(eco string) string {
 		return "Maven"
 	case "nuget":
 		return "NuGet"
+	case "terraform":
+		return "Terraform"
 	}
 	return ""
 }
