@@ -97,8 +97,12 @@ type Config struct {
 	TerraformUpstream      string   // a Terraform registry that also has the v2 API, for dates
 	OpenTofuUpstream       string   // an OpenTofu registry, whose version lists say when a version was discovered
 	TerraformDownloadHosts []string // HTTPS hosts provider files may come from
-	ModuleCommitAge        bool     // a module version is as old as its commit's merge on GitHub
-	GitHubToken            string   // optional, for GitHub's higher rate limit
+
+	HelmRepos         []string // classic chart repositories, each name=https://address
+	HelmRegistries    []string // OCI registries charts may come from
+	HelmDownloadHosts []string // HTTPS hosts chart files and registry tokens may come from
+	ModuleCommitAge   bool     // a module version is as old as its commit's merge on GitHub
+	GitHubToken       string   // optional, for GitHub's higher rate limit
 }
 
 type Server struct {
@@ -126,6 +130,8 @@ type Server struct {
 	npmDocs           npmDocCache
 	nuget             nugetService
 	githubArchives    string       // where a Terraform module's commit is downloaded from; replaced in tests
+	ociScheme         string       // https, except in tests
+	helmIndexes       sync.Map     // repository -> its parsed index
 	githubAPI         string       // replaced in tests
 	githubLimited     atomic.Int64 // until when GitHub's API isn't asked
 	watching          sync.Map     // modules whose commits are being recorded
@@ -216,6 +222,12 @@ func configFromEnv() (Config, error) {
 		ModuleCommitAge:        os.Getenv("PRATIQUE_MODULE_COMMIT_AGE") != "false",
 		GitHubToken:            os.Getenv("PRATIQUE_GITHUB_TOKEN"),
 		TerraformDownloadHosts: csvList(env("PRATIQUE_TERRAFORM_DOWNLOAD_HOSTS", "releases.hashicorp.com,github.com,release-assets.githubusercontent.com,objects.githubusercontent.com")),
+
+		HelmRepos:      csvList(os.Getenv("PRATIQUE_HELM_REPOS")),
+		HelmRegistries: csvList(env("PRATIQUE_HELM_REGISTRIES", "ghcr.io,registry-1.docker.io,quay.io,public.ecr.aws")),
+		// GitHub releases, where chart-releaser puts a repository's files, and where the registries above
+		// keep their tokens and their files.
+		HelmDownloadHosts: csvList(env("PRATIQUE_HELM_DOWNLOAD_HOSTS", "github.com,release-assets.githubusercontent.com,objects.githubusercontent.com,pkg-containers.githubusercontent.com,auth.docker.io,production.cloudflare.docker.com,production.cloudfront.docker.com,cdn01.quay.io,cdn02.quay.io,cdn03.quay.io,d2glxqk2uabbnd.cloudfront.net")),
 	}
 
 	var err error
@@ -373,9 +385,10 @@ func newServer(cfg Config) (*Server, error) {
 		return nil, err
 	}
 	s := &Server{blockedMaxAge: 30 * time.Second, cfg: cfg, db: db, store: store, scratch: scratch, holder: holder, now: time.Now, ui: ui, plain: &http.Client{Timeout: 15 * time.Second}}
-	s.githubArchives, s.githubAPI = "https://codeload.github.com", "https://api.github.com"
+	s.githubArchives, s.githubAPI, s.ociScheme = "https://codeload.github.com", "https://api.github.com", "https"
 	s.http = &http.Client{
-		Timeout: 10 * time.Minute,
+		Timeout:   10 * time.Minute,
+		Transport: &ociTransport{s: s, base: http.DefaultTransport},
 		// Metadata must not be able to walk Pratique to arbitrary hosts through a redirect.
 		CheckRedirect: func(req *http.Request, via []*http.Request) error {
 			if len(via) >= 5 {
@@ -424,6 +437,8 @@ func (s *Server) routes() http.Handler {
 	mux.Handle("/opentofu/v1/", s.clientAuth(http.HandlerFunc(s.handleTerraform)))
 	mux.HandleFunc("/opentofu/files/", s.handleTerraformFile)
 	mux.HandleFunc("GET /.well-known/terraform.json", s.terraformDiscovery)
+	mux.Handle("/helm/", s.clientAuth(http.HandlerFunc(s.handleHelm)))
+	mux.Handle("/v2/", s.clientAuth(http.HandlerFunc(s.handleOCI))) // the only place an OCI registry can be
 	mux.Handle("/mcp", s.mcpEndpoint())
 	mux.Handle("/api/inventory", s.clientAuth(http.HandlerFunc(s.handleInventory)))
 	mux.Handle("/api/builds", s.clientAuth(http.HandlerFunc(s.handleBuildReport)))
@@ -454,7 +469,7 @@ var bodyTimeout = time.Minute
 func limitBodies(next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		timeout := uploadTimeout
-		if p := r.URL.Path; !strings.HasPrefix(p, "/npm/") && !strings.HasPrefix(p, "/pypi/") && !strings.HasPrefix(p, "/composer/") && !strings.HasPrefix(p, "/go/") && p != "/api/inventory" && p != "/api/builds" && p != "/projects/upload" && !strings.HasPrefix(p, "/scim/") {
+		if p := r.URL.Path; !strings.HasPrefix(p, "/npm/") && !strings.HasPrefix(p, "/pypi/") && !strings.HasPrefix(p, "/composer/") && !strings.HasPrefix(p, "/go/") && !strings.HasPrefix(p, "/helm/") && !strings.HasPrefix(p, "/v2/") && p != "/api/inventory" && p != "/api/builds" && p != "/projects/upload" && !strings.HasPrefix(p, "/scim/") {
 			timeout = bodyTimeout
 			r.Body = http.MaxBytesReader(w, r.Body, maxFormBytes)
 		}

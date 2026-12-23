@@ -162,6 +162,16 @@ credentials "registry.opentofu.org" {
   <p class="muted small">Both tools need HTTPS for this, and each ignores the registry it doesn't use. Remove a <code>host</code> block and its <code>credentials</code> block together: the <code>credentials</code> block on its own would send your token to the public registry. A module with a <code>git::</code> or GitHub source doesn't use a registry, so it doesn't come through Pratique.</p>
 </section>
 
+<section class="panel">
+  <h2>Helm charts</h2>
+  <p class="muted">Helm has no central registry, so an admin lists the chart sources on the <a href="/settings">Settings</a> page. For a classic repository, use the name it has there in place of <code>NAME</code>:</p>
+<pre><code>helm repo add NAME {{.URL}}/helm/NAME --username pratique --password YOUR_TOKEN</code></pre>
+  <p class="muted">For a chart in an OCI registry, sign in once, then put this server and <code>/helm/</code> before the chart's own address:</p>
+<pre><code>helm registry login {{.Host}} --username pratique --password YOUR_TOKEN{{if .Insecure}} --plain-http{{end}}
+helm pull oci://{{.Host}}/helm/ghcr.io/ORG/CHART --version 1.2.3{{if .Insecure}} --plain-http{{end}}</code></pre>
+  <p class="muted small">Only Helm charts pass from a registry, not container images. A version that is new since Pratique first listed its chart waits out the quarantine, so name a version, or take the newest one that is listed.</p>
+</section>
+
 {{if and (not $.Firewall) $.User.Admin}}<section class="panel">
   <h2>Publish private packages</h2>
   {{if .Reserved}}

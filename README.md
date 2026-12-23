@@ -5,7 +5,7 @@
 <h3 align="center">Every package waits at the harbour until it’s cleared.</h3>
 
 <p align="center">
-  A self-hosted package firewall for <b>npm</b>, <b>PyPI</b>, <b>Composer</b>, <b>Go</b>, <b>Maven</b>, <b>NuGet</b>, <b>Terraform</b> and <b>OpenTofu</b>.<br>
+  A self-hosted package firewall for <b>npm</b>, <b>PyPI</b>, <b>Composer</b>, <b>Go</b>, <b>Maven</b>, <b>NuGet</b>, <b>Terraform</b>, <b>OpenTofu</b> and <b>Helm</b> charts.<br>
   New releases wait in quarantine, known malware is refused, every hash is pinned, and every download is on record.
 </p>
 
@@ -299,6 +299,9 @@ in the UI. Environment variables override the file.
 | `PRATIQUE_OSV_URL`, `PRATIQUE_OSV_FEED_URL` | OSV | Use a different OSV service |
 | `PRATIQUE_COMPOSER_DIST_HOSTS` | GitHub, GitLab, Bitbucket | Hosts Composer archives may come from |
 | `PRATIQUE_TERRAFORM_DOWNLOAD_HOSTS` | HashiCorp releases, GitHub releases | Hosts Terraform and OpenTofu provider files may come from |
+| `PRATIQUE_HELM_REPOS` | none | Classic Helm chart repositories, each `name=https://address`, served at `/helm/name/` |
+| `PRATIQUE_HELM_REGISTRIES` | `ghcr.io`, Docker Hub, `quay.io`, `public.ecr.aws` | OCI registries Helm charts may come from, served at `oci://host/helm/registry/path` |
+| `PRATIQUE_HELM_DOWNLOAD_HOSTS` | GitHub releases, and the registries' token and storage hosts | Hosts chart files and registry tokens may come from |
 | `PRATIQUE_OPENTOFU_UPSTREAM` | `https://registry.opentofu.org` | The OpenTofu registry |
 | `PRATIQUE_MODULE_COMMIT_AGE` | `true` | A Terraform module version is as old as its commit's merge on GitHub. `false` uses only the registry's date and Pratique's own record |
 | `PRATIQUE_GITHUB_TOKEN` | none | Optional token with no scopes, for GitHub's higher rate limit when Pratique asks for merge dates |

@@ -203,4 +203,8 @@ CREATE TABLE module_commits (
   seen_at INTEGER NOT NULL, merged_at INTEGER NOT NULL DEFAULT 0, checked INTEGER NOT NULL DEFAULT 0,
   moved INTEGER NOT NULL DEFAULT 0, PRIMARY KEY (eco, name, version));
 CREATE TABLE server_keys (name TEXT PRIMARY KEY, value TEXT NOT NULL);
+`, `
+CREATE TABLE helm_manifests (
+  name TEXT NOT NULL, tag TEXT NOT NULL, digest TEXT NOT NULL, body BLOB NOT NULL,
+  first_seen INTEGER NOT NULL, PRIMARY KEY (name, tag));
 `}

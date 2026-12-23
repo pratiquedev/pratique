@@ -1172,6 +1172,70 @@ pratique lockcheck --registry https://pratique.example.com
 
 It also fails when it finds no lockfiles, so a misconfigured path can't pass silently. Credentials in URLs are redacted from its output.
 
+## Helm charts
+
+Helm has no central registry. A chart comes from a repository that somebody runs, so Pratique only fetches
+from the sources an admin lists, on the **Settings** page under **Helm charts** or in the environment.
+
+**A classic repository** is an `index.yaml` next to `.tgz` files. Give each one a short name:
+
+```sh
+PRATIQUE_HELM_REPOS=jetstack=https://charts.jetstack.io,prom=https://prometheus-community.github.io/helm-charts
+```
+
+```sh
+helm repo add jetstack https://pratique.example.com/helm/jetstack --username pratique --password "$TOKEN"
+helm pull jetstack/cert-manager
+```
+
+Pratique serves the index with only the cleared versions, and every file passes the same checks as any other
+package: the policy runs again, and the file must match the sha256 the index states. The chart is named
+`jetstack/cert-manager` in rules, exceptions and the audit log. An index often points at files on another
+host, such as GitHub releases. Those hosts are in `PRATIQUE_HELM_DOWNLOAD_HOSTS`.
+
+**An OCI registry** is one that also holds container images. The registry protocol only works at `/v2/` on a
+host, so every chart is under `/helm/` there, followed by its own address:
+
+```sh
+helm registry login pratique.example.com --username pratique --password "$TOKEN"
+helm pull oci://pratique.example.com/helm/ghcr.io/stefanprodan/charts/podinfo --version 6.7.1
+```
+
+`PRATIQUE_HELM_REGISTRIES` lists the registries, by default `ghcr.io`, `registry-1.docker.io`, `quay.io` and
+`public.ecr.aws`. Only public charts are fetched. Only Helm charts pass: a container image is refused, so
+this is not a way to pull images around the firewall. A registry sends Pratique to other hosts for a token
+and for the files. If a pull fails with a redirect to a host that isn't allowed, the server log names the
+host: add it to `PRATIQUE_HELM_DOWNLOAD_HOSTS`.
+
+How old a version is:
+
+- A classic index states a date for each version, and the repository's owner writes it. A version that
+  appears with a date older than an index Pratique already read is treated as new, and opens an incident.
+- A registry states no date. Many charts carry one in an annotation, and many don't. A tag that exists the
+  first time Pratique lists a chart has the date it claims, and with no date it counts as old. A tag that
+  appears after that is as old as the day Pratique first saw it. So the first pull of a chart is the one time
+  that a version published yesterday can pass.
+- A tag can be moved to other content. Pratique keeps the manifest of a tag the first time it's pulled, and
+  serves that one from then on.
+
+OSV has no records for Helm charts, so the malware and vulnerability rules find nothing. Quarantine, blocks,
+exceptions and custom feeds apply. `pratique-connect` doesn't set up Helm, because Helm has no global
+registry setting.
+
+**Private charts** are published under a name that matches `PRATIQUE_RESERVED`, such as `acme/*`, with a
+token that has publish access. Both ways store the same chart, and both protocols serve it:
+
+```sh
+helm push web-1.0.0.tgz oci://pratique.example.com/helm/acme
+curl -u "pratique:$TOKEN" --data-binary @web-1.0.0.tgz https://pratique.example.com/helm/acme/api/charts
+```
+
+The second form is the one ChartMuseum has, so `helm cm-push` works too. The chart is then `acme/web`: at
+`oci://pratique.example.com/helm/acme/web` and in the repository `https://pratique.example.com/helm/acme`. A
+published version can't be changed. A provenance file (`.prov`) isn't kept yet.
+
+Some repositories keep only the index and put the chart files in a registry (`oci://` addresses in the index, as Bitnami does). Pratique fetches those files from the registry, so that registry must be in the list of allowed registries.
+
 ## Publish private packages
 
 1. Set `PRATIQUE_RESERVED` to your internal patterns, such as `@acme/*,acme-*`.

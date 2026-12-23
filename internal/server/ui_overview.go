@@ -374,6 +374,7 @@ func (s *Server) registryRows(ctx context.Context, from time.Time) ([]registryRo
 		{"nuget", "NuGet", "/nuget/v3/index.json", s.conf().NuGetUpstream},
 		{"terraform", "Terraform", "/terraform/v1", s.tfUpstream("terraform")},
 		{"opentofu", "OpenTofu", "/opentofu/v1", s.tfUpstream("opentofu")},
+		{"helm", "Helm", "/helm", ""},
 	} {
 		q, _, err := s.quarantineFor(ctx, r.eco, "")
 		if err != nil {

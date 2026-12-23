@@ -301,7 +301,7 @@ func (s *Server) packageTree(ctx context.Context, eco, name, filter string, rels
 		counts[e] = n
 	}
 	rows.Close()
-	for _, e := range []string{"npm", "pypi", "composer", "go", "maven", "nuget", "terraform", "opentofu"} {
+	for _, e := range []string{"npm", "pypi", "composer", "go", "maven", "nuget", "terraform", "opentofu", "helm"} {
 		te := treeEco{Eco: e, Label: ecoLabel(e), Count: counts[e], Open: e == eco || t.Filter != ""}
 		// While searching, only registries with a match open.
 		t.Total += te.Count
