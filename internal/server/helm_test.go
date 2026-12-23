@@ -361,6 +361,18 @@ func TestPrivateChartUploadedIsServedBothWays(t *testing.T) {
 	if w.upstream.Load() != 0 {
 		t.Fatal("a private chart's name reached upstream")
 	}
+
+	// The Packages page can list only what was published here.
+	w.addHelmRepo("public", helmRelease{"1.0.0", 60})
+	w.get("/helm/stable/index.yaml", "Authorization", "Bearer "+reader)
+	_, all := w.page(w.adminBrowser(), "/packages")
+	_, private := w.page(w.adminBrowser(), "/packages?private=1")
+	if !strings.Contains(all, "?private=1") || strings.Count(all, `class="cell-pkg"`) < 2 {
+		t.Fatalf("the Packages page: %d rows", strings.Count(all, `class="cell-pkg"`))
+	}
+	if strings.Count(private, `class="cell-pkg"`) != 1 || !strings.Contains(private, `/packages/helm/acme/web"`) {
+		t.Fatalf("the private list has %d rows", strings.Count(private, `class="cell-pkg"`))
+	}
 }
 
 func TestPrivateChartPushedToTheRegistry(t *testing.T) {
