@@ -388,6 +388,9 @@ func TestSCIMRequired(t *testing.T) {
 // An admin SCIM doesn't know can't turn on "only provisioned people", because it would lock them out.
 func TestRequiringSCIMCannotLockOutTheAdminWhoSavesIt(t *testing.T) {
 	w := newWorld(t)
+	if w.s.secretsKey == nil { // Postgres in CI: no key file, so give it the variable's worth
+		w.s.secretsKey = make([]byte, 32)
+	}
 	if code, _, _ := w.form(w.adminBrowser(), "/settings/config", url.Values{"section": {"people"}, "allowed": {"@example.com"}, "admins": {"boss@example.com"}}); code != 303 {
 		t.Fatalf("who may sign in: %d", code)
 	}
