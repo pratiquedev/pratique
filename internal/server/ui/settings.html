@@ -57,7 +57,7 @@
 {{if $admin}}
 {{range $tab := (tabs "" "sign-in:Sign-in" "registries:Registries" "alerts:Alerts")}}
 <div id="{{$tab.Key}}" class="tab-panel">
-{{if eq $tab.Key "sign-in"}}<p class="muted panel-intro">These are kept in Pratique's database, so backups carry them, and they apply at once without a restart. Secrets are encrypted{{if not $.Data.SecretsKey}}, which needs <code>PRATIQUE_SECRETS_KEY</code> on a server that uses Postgres{{end}}. A setting made with an environment variable or the config file is shown read-only. The admin token keeps working, so a mistake here can't lock you out.</p>{{end}}
+{{if eq $tab.Key "sign-in"}}<p class="muted panel-intro">These are kept in Pratique's database, so backups carry them, and they apply at once without a restart. Secrets are encrypted{{if not $.Data.SecretsKey}}, which needs <code>PRATIQUE_SECRETS_KEY</code> on a server that uses Postgres{{end}}. A setting made with an environment variable or the config file is shown read-only. {{if $.Data.AdminToken}}The admin token keeps working, so a mistake here can't lock you out.{{else}}This server has no admin token, so a mistake here can lock you out: set <code>PRATIQUE_ADMIN_TOKEN</code> on the server to keep a way back in.{{end}}</p>{{end}}
 {{range $.Data.Panels}}{{if eq .Tab $tab.Key}}
 {{if .Fold}}<details id="{{.Name}}" class="panel section fold" {{if .On}}open{{end}}>
   <summary><h2>{{.Title}}</h2>{{if .On}}<span class="tag tag-good">Set up</span>{{else}}<span class="tag">Not set up</span>{{end}}</summary>
