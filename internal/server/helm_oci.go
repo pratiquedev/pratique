@@ -81,15 +81,23 @@ func (s *Server) ociRegistry(host string) bool {
 	return ok
 }
 
-// ociBlobName is the name the file store has for a digest.
+// ociBlobName is the name the file store has for a digest. It's written again from the sixteen
+// characters a name can have, so nothing a client sent is ever part of a file's path.
 func ociBlobName(digest string) (string, bool) {
-	m := ociDigestRe.FindStringSubmatch(digest)
-	// The pattern already allows only 64 hex characters. The second check says so in the form code
-	// scanners know.
-	if m == nil || strings.Contains(m[1], "..") || strings.ContainsAny(m[1], `/\`) {
+	const hexDigits = "0123456789abcdef"
+	sum, ok := strings.CutPrefix(digest, "sha256:")
+	if !ok || len(sum) != 64 {
 		return "", false
 	}
-	return m[1], true
+	name := make([]byte, len(sum))
+	for i := range name {
+		at := strings.IndexByte(hexDigits, sum[i])
+		if at < 0 {
+			return "", false
+		}
+		name[i] = hexDigits[at]
+	}
+	return string(name), true
 }
 
 // --- Signing in to a registry
