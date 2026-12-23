@@ -642,6 +642,17 @@ func (s *Server) uiSetConfig(w http.ResponseWriter, r *http.Request) {
 		refuse(errors.New("enter the client secret again to change the issuer. If the secret is set in the environment, set the issuer there too"))
 		return
 	}
+	// Requiring SCIM signs out everyone it hasn't provisioned, at once. An admin it doesn't know would
+	// lock themselves out by saving it, and with no admin token there is no way back in.
+	if email := principalOf(r).Email; next.SCIMRequired && !prev.SCIMRequired && email != "" {
+		if ok, err := s.scimActive(ctx, email); err != nil {
+			s.serverError(w, r, err)
+			return
+		} else if !ok {
+			refuse(errors.New("SCIM hasn't provisioned " + email + ", so this would sign you out and keep you out. Provision yourself from the identity provider first, then turn it on"))
+			return
+		}
+	}
 	// A setting that can't reach the identity provider would lock people out, so try it first.
 	if err := s.checkSignIn(ctx, section, next); err != nil {
 		refuse(err)

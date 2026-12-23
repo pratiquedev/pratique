@@ -385,6 +385,35 @@ func TestSCIMRequired(t *testing.T) {
 	}
 }
 
+// An admin SCIM doesn't know can't turn on "only provisioned people", because it would lock them out.
+func TestRequiringSCIMCannotLockOutTheAdminWhoSavesIt(t *testing.T) {
+	w := newWorld(t)
+	if w.s.secretsKey == nil { // Postgres in CI: no key file, so give it the variable's worth
+		w.s.secretsKey = make([]byte, 32)
+	}
+	if code, _, _ := w.form(w.adminBrowser(), "/settings/config", url.Values{"section": {"people"}, "allowed": {"@example.com"}, "admins": {"boss@example.com"}}); code != 303 {
+		t.Fatalf("who may sign in: %d", code)
+	}
+	boss := w.sessionFor("boss@example.com")
+	form := url.Values{"section": {"scim"}, "scim_token": {testSCIMToken}, "scim_required": {"on"}}
+	if code, body, _ := w.form(boss, "/settings/config", form); code != 400 || !strings.Contains(body, "boss@example.com") || w.s.conf().SCIMRequired {
+		t.Fatalf("an admin who isn't provisioned: %d", code)
+	}
+	if code, _ := w.page(boss, "/settings"); code != 200 {
+		t.Fatalf("the admin lost access: %d", code)
+	}
+	if code, _, _ := w.form(boss, "/settings/config", url.Values{"section": {"scim"}, "scim_token": {testSCIMToken}}); code != 303 {
+		t.Fatalf("the token alone: %d", code)
+	}
+	w.scimUser("boss@example.com")
+	if code, _, _ := w.form(boss, "/settings/config", url.Values{"section": {"scim"}, "scim_required": {"on"}}); code != 303 || !w.s.conf().SCIMRequired {
+		t.Fatalf("a provisioned admin: %d", code)
+	}
+	if code, _ := w.page(boss, "/settings"); code != 200 {
+		t.Fatalf("a provisioned admin lost access: %d", code)
+	}
+}
+
 func TestSCIMUsersAndGroups(t *testing.T) {
 	w := newWorld(t)
 	w.s.cfg.SCIMToken = testSCIMToken

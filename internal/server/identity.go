@@ -57,6 +57,16 @@ func (s *Server) provisionedOK(ctx context.Context, email string) (bool, error) 
 	return active, err
 }
 
+// scimActive says whether SCIM has provisioned someone and they are active.
+func (s *Server) scimActive(ctx context.Context, email string) (bool, error) {
+	var active bool
+	err := s.db.QueryRowContext(ctx, `SELECT active FROM people WHERE email=?`, email).Scan(&active)
+	if errors.Is(err, sql.ErrNoRows) {
+		return false, nil
+	}
+	return active, err
+}
+
 func (s *Server) inAdminGroup(groups []string) bool {
 	for _, g := range groups {
 		if slices.ContainsFunc(s.conf().AdminGroups, func(want string) bool { return strings.EqualFold(want, g) }) {
