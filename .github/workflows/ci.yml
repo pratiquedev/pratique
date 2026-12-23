@@ -42,6 +42,10 @@ jobs:
         run: go mod verify
       - name: go vet
         run: go vet ./...
+      # No macOS runner picks up jobs for this repository at the moment, so macOS only gets a compile check
+      # here: put macos-15 back in the connect-os matrix when one does.
+      - name: pratique-connect and its tests compile for macOS
+        run: GOOS=darwin go vet ./cmd/pratique-connect ./internal/connect/
 
   test:
     name: Tests (SQLite, race detector)
@@ -98,7 +102,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        os: [macos-15, windows-2025]
+        os: [windows-2025]
     runs-on: ${{ matrix.os }}
     timeout-minutes: 15
     steps:
