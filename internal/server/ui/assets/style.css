@@ -766,8 +766,9 @@ td > .signals:first-child { margin-top: 0; }
 .report-controls { display: flex; flex-wrap: wrap; justify-content: space-between; align-items: center; gap: 12px; margin-bottom: 14px; }
 .report-controls .tabs { margin: 0; }
 .report-hash { overflow-wrap: anywhere; }
-.snippets { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 16px; }
-.snippets h2 { margin-bottom: 6px; }
+.connect .panel { max-width: 56rem; }
+.connect .panel + .panel { margin-top: 16px; }
+.connect h2 { margin-bottom: 6px; }
 pre { margin: 8px 0; padding: 12px 14px; overflow-x: auto; background: var(--muted-bg); border: 1px solid var(--border); border-radius: var(--r); line-height: 1.6; }
 pre code { font-size: 12.5px; }
 .snippet { margin: 6px 0 0; max-width: 100%; white-space: pre-wrap; overflow-wrap: anywhere; }
@@ -966,7 +967,7 @@ a.time-cell:hover { color: var(--text); text-decoration: underline; }
   .account .link-button .icon { display: block; }
   .account .link-button .sign-out-text { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); }
   .columns, .columns-even, .pair, .why-grid { grid-template-columns: minmax(0, 1fr); }
-  .snippets, .decide { grid-template-columns: minmax(0, 1fr); }
+  .decide { grid-template-columns: minmax(0, 1fr); }
   .pkg-layout { grid-template-columns: 220px minmax(0, 1fr); }
   main { padding: 20px 20px 40px; }
   .pkg-layout { margin: -20px -20px -40px; }
@@ -1115,8 +1116,9 @@ a.tag:hover { border-color: var(--border-strong); text-decoration: underline; }
 .token-created h3 { margin-top: 16px; }
 
 /* Connect: long commands wrap instead of hiding past the edge. Copying keeps the original lines. */
-.snippets pre { white-space: pre-wrap; overflow-wrap: anywhere; }
-.snippet-copy { margin-top: -2px; }
+.connect pre { white-space: pre-wrap; overflow-wrap: anywhere; }
+.js .connect pre { padding-right: 84px; }
+.snippet-copy { display: flex; position: relative; margin: -44px 8px 16px auto; }
 
 /* Settings: a changed row that isn't saved yet. */
 .setting-row.unsaved { box-shadow: inset 3px 0 0 var(--held); padding-left: 12px; }
@@ -1129,6 +1131,26 @@ a.tag:hover { border-color: var(--border-strong); text-decoration: underline; }
 .pkg-layout.pkg-layout-single { grid-template-columns: minmax(0, 1fr); }
 
 /* Settings saved in the UI */
-.settings-form { max-width: 44rem; }
+/* Settings forms: the name and its help on the left, the value on the right, one row per setting. */
+.settings-form { max-width: 60rem; }
+.settings-form .field { display: grid; grid-template-columns: minmax(0, 18rem) minmax(0, 1fr); gap: 4px 32px; grid-template-rows: auto 1fr; align-items: start; padding: 14px 0; border-top: 1px solid var(--border); }
+.settings-form .field > label:not(.check) { grid-column: 1; grid-row: 1; padding-top: 7px; }
+.settings-form .field > input, .settings-form .field > textarea { grid-column: 2; grid-row: 1 / span 2; width: 100%; }
+.settings-form .field-help { grid-column: 1; grid-row: 2; overflow-wrap: anywhere; }
+.settings-form .field-clear { grid-column: 2; grid-row: 3; }
+.settings-form .field-check > .check { grid-column: 2; grid-row: 1; }
+.settings-form .field-check > .field-help { grid-column: 2; grid-row: 2; }
+.settings-save { display: flex; justify-content: flex-end; padding-top: 14px; border-top: 1px solid var(--border); }
+.fold > summary { display: flex; align-items: center; gap: 10px; list-style: none; cursor: pointer; }
+.fold > summary::-webkit-details-marker { display: none; }
+.fold > summary::before { content: ""; width: 6px; height: 6px; border-right: 1.5px solid var(--muted); border-bottom: 1.5px solid var(--muted); rotate: -45deg; margin: 0 2px; transition: rotate 120ms; }
+.fold[open] > summary::before { rotate: 45deg; }
+.fold[open] > summary { margin-bottom: 10px; }
+.fold > summary h2 { margin: 0; }
+.tab-panel > .panel-intro { max-width: 80ch; }
+@media (max-width: 760px) {
+  .settings-form .field { grid-template-columns: minmax(0, 1fr); }
+  .settings-form .field > *, .settings-form .field-check > * { grid-column: 1; grid-row: auto; }
+}
 .settings-extra { list-style: none; padding: 0; margin: 0 0 14px; gap: 4px; }
 .settings-extra code { overflow-wrap: anywhere; }

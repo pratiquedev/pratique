@@ -726,3 +726,24 @@ func TestIncidentPullersStayWithTheirIncident(t *testing.T) {
 		t.Fatalf("incidents page: %d", code)
 	}
 }
+
+// Every tab on the Settings and Connect pages names a part that is on the page, and the addresses
+// other pages link to still exist.
+func TestTabsNameWhatIsOnThePage(t *testing.T) {
+	w := newWorld(t)
+	for path, also := range map[string][]string{"/settings": {"helm", "oidc", "server"}, "/connect": {"helm", "tools"}} {
+		_, page := w.page(w.adminBrowser(), path)
+		ids := regexp.MustCompile(`<nav class="(?:tabs|segmented)" data-tabs[^>]*>(?s:.*?)</nav>`).FindAllString(page, -1)
+		if len(ids) == 0 {
+			t.Fatalf("%s has no tabs", path)
+		}
+		for _, m := range regexp.MustCompile(`href="#([a-z-]+)"`).FindAllStringSubmatch(strings.Join(ids, ""), -1) {
+			also = append(also, m[1])
+		}
+		for _, id := range also {
+			if strings.Count(page, `id="`+id+`"`) != 1 {
+				t.Fatalf("%s: %d parts are named %q", path, strings.Count(page, `id="`+id+`"`), id)
+			}
+		}
+	}
+}
