@@ -522,7 +522,7 @@ func (s *Server) handleOCI(w http.ResponseWriter, r *http.Request) {
 		ociError(w, r, http.StatusNotFound, "pratique: "+name[:strings.Index(name, "/")]+" isn't a registry charts may come from. An admin adds one at "+s.cfg.PublicURL+"/settings")
 	case private && kind == "blobs" && strings.HasPrefix(ref, "uploads/") && (r.Method == http.MethodPost || r.Method == http.MethodPut):
 		s.ociUpload(w, r, name)
-	case private && kind == "manifests" && r.Method == http.MethodPut:
+	case private && kind == "manifests" && r.Method == http.MethodPut && (ociTagRe.MatchString(ref) || ociDigestRe.MatchString(ref)):
 		s.ociPush(w, r, name, ref)
 	case !read:
 		ociError(w, r, http.StatusMethodNotAllowed, "pratique: this can't be changed here. A blob is uploaded in one PUT, and only a private chart can be pushed")
@@ -817,8 +817,9 @@ func (s *Server) ociStored(ctx context.Context, digest string, limit int64) ([]b
 }
 
 // ociPush publishes a private chart from the manifest helm push sends last. The chart's own
-// Chart.yaml decides its name and version, and the address and the tag must agree with it.
-func (s *Server) ociPush(w http.ResponseWriter, r *http.Request, name, tag string) {
+// Chart.yaml decides its name and version, and the address and the tag must agree with it. Helm sends
+// the manifest under its digest and then again under the tag, so the same manifest twice is fine.
+func (s *Server) ociPush(w http.ResponseWriter, r *http.Request, name, ref string) {
 	ns, chart := ociChart(name)
 	if !s.mayPublish(w, r) || !s.helmPublishable(w, r, ns, chart) {
 		return
@@ -860,15 +861,21 @@ func (s *Server) ociPush(w http.ResponseWriter, r *http.Request, name, tag strin
 		ociError(w, r, http.StatusBadRequest, "pratique: "+err.Error())
 		return
 	}
-	if got != chart || ociTag(version) != tag {
-		ociError(w, r, http.StatusBadRequest, fmt.Sprintf("pratique: the archive is %s %s, which doesn't match %s:%s", got, version, name, tag))
-		return
-	}
-	if !s.helmPublish(w, r, name, version, layer, size, helmMeta{meta, config, body}) {
-		return
-	}
 	sum := sha256.Sum256(body)
 	digest := "sha256:" + hex.EncodeToString(sum[:])
+	if got != chart || (ref != ociTag(version) && ref != digest) {
+		ociError(w, r, http.StatusBadRequest, fmt.Sprintf("pratique: the archive is %s %s, which doesn't match %s:%s", got, version, name, ref))
+		return
+	}
+	published, err := s.ociPrivateChart(ctx, name)
+	if err != nil {
+		s.unavailable(w, err)
+		return
+	}
+	again := slices.ContainsFunc(published, func(c helmPrivate) bool { return c.Version == version && string(c.Manifest) == string(body) })
+	if !again && !s.helmPublish(w, r, name, version, layer, size, helmMeta{meta, config, body}) {
+		return
+	}
 	w.Header().Set("Location", "/v2/helm/"+name+"/manifests/"+digest)
 	w.Header().Set("Docker-Content-Digest", digest)
 	w.WriteHeader(http.StatusCreated)

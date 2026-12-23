@@ -1234,6 +1234,8 @@ The second form is the one ChartMuseum has, so `helm cm-push` works too. The cha
 `oci://pratique.example.com/helm/acme/web` and in the repository `https://pratique.example.com/helm/acme`. A
 published version can't be changed. A provenance file (`.prov`) isn't kept yet.
 
+Some repositories keep only the index and put the chart files in a registry (`oci://` addresses in the index, as Bitnami does). Pratique fetches those files from the registry, so that registry must be in the list of allowed registries.
+
 ## Publish private packages
 
 1. Set `PRATIQUE_RESERVED` to your internal patterns, such as `@acme/*,acme-*`.

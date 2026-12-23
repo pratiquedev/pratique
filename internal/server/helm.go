@@ -312,8 +312,15 @@ func (s *Server) helmArtifact(ctx context.Context, repo, base, chart, version st
 			return a, fmt.Errorf("the index of %s has an address that can't be read: %s", repo, e.URL)
 		}
 		a.UpstreamURL = at.ResolveReference(ref).String()
-		if d := strings.TrimPrefix(e.Digest, "sha256:"); helmDigestRe.MatchString(d) {
+		d := strings.TrimPrefix(e.Digest, "sha256:")
+		if helmDigestRe.MatchString(d) {
 			a.Declared = "sha256-" + d
+		}
+		// Some repositories keep the index and put the files in a registry: oci://host/path:version.
+		// The index's sha256 is that file's digest there, so the registry is asked for it by digest.
+		if ref.Scheme == "oci" {
+			path, _, _ := strings.Cut(ref.Path, ":")
+			a.UpstreamURL = s.ociURL(ref.Host+path, "blobs/sha256:"+d)
 		}
 		return a, nil
 	}

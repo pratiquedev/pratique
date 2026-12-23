@@ -155,6 +155,23 @@ func TestHelmRepositoryFileMustMatchItsDigest(t *testing.T) {
 	}
 }
 
+func TestHelmRepositoryWhoseFilesAreInARegistry(t *testing.T) {
+	w, registry := helmWorld(t)
+	chart := makeChart(t, "web", "1.0.0")
+	w.files["/v2/org/web/blobs/sha256:"+hexsum(chart)] = chart
+	b, _ := yaml.Marshal(map[string]any{"apiVersion": "v1", "entries": map[string]any{"web": []any{map[string]any{"name": "web", "version": "1.0.0",
+		"digest": hexsum(chart), "created": days(60), "urls": []string{"oci://" + registry + "/org/web:1.0.0"}}}}})
+	w.docs["/charts/index.yaml"] = string(b)
+	if code, file := w.get("/helm/stable/charts/web-1.0.0.tgz"); code != 200 || file != string(chart) {
+		t.Fatalf("a file the index keeps in a registry: %d %s", code, file)
+	}
+	w.s.cfg.HelmRegistries = nil
+	w.s.db.Exec(`DELETE FROM artifacts`)
+	if code, _ := w.get("/helm/stable/charts/web-1.0.0.tgz"); code != 403 {
+		t.Fatalf("a registry that isn't listed: %d", code)
+	}
+}
+
 func TestHelmVersionThatAppearsWithAnOldDateIsHeld(t *testing.T) {
 	w, _ := helmWorld(t)
 	w.addHelmRepo("web", helmRelease{"1.0.0", 60})
@@ -375,11 +392,15 @@ func TestPrivateChartPushedToTheRegistry(t *testing.T) {
 	if code, _, body := w.send("PUT", base+"/manifests/9.9.9", publisher, manifest); code != 400 {
 		t.Fatalf("a tag that isn't the chart's version: %d %s", code, body)
 	}
-	if code, _, body := w.send("PUT", base+"/manifests/2.0.0_build.1", publisher, manifest); code != 201 {
-		t.Fatalf("push: %d %s", code, body)
+	// Helm sends the manifest under its digest, then under the tag.
+	for _, ref := range []string{"sha256:" + hexsum(manifest), "2.0.0_build.1"} {
+		if code, _, body := w.send("PUT", base+"/manifests/"+ref, publisher, manifest); code != 201 {
+			t.Fatalf("push as %s: %d %s", ref, code, body)
+		}
 	}
-	if code, _, _ := w.send("PUT", base+"/manifests/2.0.0_build.1", publisher, manifest); code != 409 {
-		t.Fatalf("push again: %d", code)
+	changed := []byte(strings.Replace(string(manifest), `"schemaVersion":2`, `"schemaVersion": 2`, 1))
+	if code, _, _ := w.send("PUT", base+"/manifests/2.0.0_build.1", publisher, changed); code != 409 {
+		t.Fatalf("another manifest for a published version: %d", code)
 	}
 	if code, hdr, body := w.send("GET", base+"/manifests/2.0.0_build.1", reader, nil); code != 200 || string(body) != string(manifest) || hdr.Get("Docker-Content-Digest") != "sha256:"+hexsum(manifest) {
 		t.Fatalf("pull: %d", code)
