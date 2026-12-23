@@ -9,32 +9,46 @@
 <p class="callout callout-warn">This server uses plain HTTP. Put it behind TLS before anyone uses it over a network.</p>
 {{end}}
 
+<div class="connect">
+<nav class="tabs" data-tabs aria-label="Ways to connect">
+  <a href="#quick" aria-current="true">Quick setup</a>
+  <a href="#tools">By tool</a>
+  <a href="#ci">CI</a>
+  {{if and (not $.Firewall) $.User.Admin}}<a href="#publish">Publish</a>{{end}}
+  {{if $.User.Admin}}<a href="#ai">AI triage</a>{{end}}
+  <a href="#enforce">Enforce</a>
+</nav>
+
+<div id="quick" class="tab-panel">
 <section class="panel">
   <h2>Set up with one command</h2>
   <p class="muted">On macOS or Linux, this installs <code>pratique-connect</code>, signs you in through the browser, and sets up npm, pnpm, Yarn, Bun, pip, uv, Go, Composer, Maven, Gradle, NuGet, Terraform and OpenTofu, whichever are installed:</p>
 <pre><code>curl -fsSL {{.URL}}/connect/install.sh | sh</code></pre>
   <p class="muted small">On Windows, download <a href="/connect/download/pratique-connect-windows-amd64.exe">pratique-connect for Windows</a> and run <code>pratique-connect login {{.URL}}</code>. Later, <code>pratique-connect doctor</code> checks every tool and <code>pratique-connect logout</code> undoes the changes. To set tools up by hand, use the settings below.</p>
 </section>
+</div>
 
-<section class="panel">
-  <h2>Set up GitHub Actions</h2>
-  <p class="muted">Create a <a href="/tokens">bot token</a> for the repository and save it as the <code>PRATIQUE_TOKEN</code> secret. Then add this step before anything installs packages:</p>
-<pre><code>- uses: pratiquedev/setup-pratique@v1
-  with:
-    server: {{.URL}}
-    token: ${{"{{"}} secrets.PRATIQUE_TOKEN }}</code></pre>
-  <p class="muted small">Other CI systems: download <code>pratique-connect</code> from <code>{{.URL}}/connect/download/</code> and run <code>pratique-connect login {{.URL}} --token-stdin</code> with the token on standard input.</p>
-</section>
-
-<div class="snippets">
-<section class="panel">
+<div id="tools" class="tab-panel">
+<nav class="segmented" data-tabs aria-label="Tool">
+  <a href="#npm" aria-current="true">npm</a>
+  <a href="#pip">pip</a>
+  <a href="#uv">uv</a>
+  <a href="#composer">Composer</a>
+  <a href="#go">Go</a>
+  <a href="#maven">Maven</a>
+  <a href="#gradle">Gradle</a>
+  <a href="#nuget">NuGet</a>
+  <a href="#terraform">Terraform</a>
+  <a href="#helm">Helm</a>
+</nav>
+<section id="npm" class="panel">
   <h2>npm</h2>
   <p class="muted">Add this to <code>.npmrc</code> in your project or home directory:</p>
 <pre><code>registry={{.URL}}/npm/
 //{{.Host}}/npm/:_authToken=YOUR_TOKEN</code></pre>
 </section>
 
-<section class="panel">
+<section id="pip" class="panel">
   <h2>pip</h2>
   <p class="muted">Add this to <code>pip.conf</code>:</p>
 <pre><code>[global]
@@ -43,7 +57,7 @@ trusted-host = {{.HostName}}{{end}}</code></pre>
   <p class="muted small">Put your token in the URL as the password: <code>https://token:YOUR_TOKEN@{{.Host}}/pypi/simple/</code></p>
 </section>
 
-<section class="panel">
+<section id="uv" class="panel">
   <h2>uv</h2>
   <p class="muted">Add this to <code>pyproject.toml</code>:</p>
 <pre><code>[[tool.uv.index]]
@@ -53,7 +67,7 @@ default = true</code></pre>
   <p class="muted small">Set <code>UV_INDEX_PRATIQUE_USERNAME=token</code> and <code>UV_INDEX_PRATIQUE_PASSWORD=YOUR_TOKEN</code>.</p>
 </section>
 
-<section class="panel">
+<section id="composer" class="panel">
   <h2>Composer</h2>
   <p class="muted">Add this to <code>composer.json</code>. Turning off Packagist keeps every download on Pratique:</p>
 <pre><code>{
@@ -66,7 +80,7 @@ default = true</code></pre>
   <p class="muted small">Add your token to <code>auth.json</code>: <code>{"http-basic": {"{{.Host}}": {"username": "token", "password": "YOUR_TOKEN"}}}</code></p>
 </section>
 
-<section class="panel">
+<section id="go" class="panel">
   <h2>Go</h2>
   <p class="muted">Point Go at Pratique for modules and checksum lookups. Leaving <code>direct</code> out of <code>GOPROXY</code> keeps every download on Pratique:</p>
 <pre><code>go env -w GOPROXY={{.URL}}/go GONOSUMDB= GONOPROXY= GOPRIVATE=</code></pre>
@@ -74,7 +88,7 @@ default = true</code></pre>
   <p class="muted small">Go only accepts a <code>GOPROXY</code> served over HTTPS, or on a local address with <code>GOINSECURE</code>. Internal modules that match a reserved name aren't proxied, so set <code>GOPRIVATE</code> and fetch those directly.</p>
 </section>
 
-<section class="panel">
+<section id="maven" class="panel">
   <h2>Maven</h2>
   <p class="muted">Add this to <code>~/.m2/settings.xml</code>. A mirror of <code>*</code> sends every repository through Pratique. To keep an internal repository, write <code>*,!its-id</code>:</p>
 <pre><code>&lt;settings&gt;
@@ -96,7 +110,7 @@ default = true</code></pre>
   <p class="muted small">Snapshot versions aren't served, and artifacts with a reserved groupId are never looked up outside.</p>
 </section>
 
-<section class="panel">
+<section id="gradle" class="panel">
   <h2>Gradle</h2>
   <p class="muted">Add this to <code>settings.gradle.kts</code>. The same address serves plugins, from the Gradle Plugin Portal, and dependencies:</p>
 <pre><code>pluginManagement {
@@ -120,7 +134,7 @@ dependencyResolutionManagement {
   <p class="muted small">Add your token to <code>~/.gradle/gradle.properties</code>: <code>pratiqueUsername=token</code> and <code>pratiquePassword=YOUR_TOKEN</code>. <code>pratique-connect</code> instead writes an init script to <code>~/.gradle/init.d/</code>, which covers every build on the machine.</p>
 </section>
 
-<section class="panel">
+<section id="nuget" class="panel">
   <h2>NuGet</h2>
   <p class="muted">For <code>dotnet</code>, <code>nuget</code> and Visual Studio, add this to <code>~/.nuget/NuGet/NuGet.Config</code>, or <code>%APPDATA%\NuGet\NuGet.Config</code> on Windows. The <code>&lt;clear /&gt;</code> drops nuget.org and every source listed before it:</p>
 <pre><code>&lt;configuration&gt;
@@ -138,7 +152,7 @@ dependencyResolutionManagement {
   <p class="muted small">A <code>nuget.config</code> in a repository can add sources back, so check with <code>dotnet nuget list source</code> there. Search isn't served: browse on nuget.org and install through Pratique. Ids that match a reserved name, such as <code>Acme.*</code>, are never looked up outside.</p>
 </section>
 
-<section class="panel">
+<section id="terraform" class="panel">
   <h2>Terraform and OpenTofu</h2>
   <p class="muted">Neither has a mirror setting that covers modules, so send the two services of each tool's registry here. Add this to <code>~/.terraformrc</code>, or <code>%APPDATA%\terraform.rc</code> on Windows. OpenTofu reads the same file unless it has a <code>~/.tofurc</code> of its own. The <code>source</code> lines in your <code>.tf</code> files stay as they are:</p>
 <pre><code>host "registry.terraform.io" {
@@ -162,17 +176,31 @@ credentials "registry.opentofu.org" {
   <p class="muted small">Both tools need HTTPS for this, and each ignores the registry it doesn't use. Remove a <code>host</code> block and its <code>credentials</code> block together: the <code>credentials</code> block on its own would send your token to the public registry. A module with a <code>git::</code> or GitHub source doesn't use a registry, so it doesn't come through Pratique.</p>
 </section>
 
-<section class="panel">
+<section id="helm" class="panel">
   <h2>Helm charts</h2>
-  <p class="muted">Helm has no central registry, so an admin lists the chart sources on the <a href="/settings">Settings</a> page. For a classic repository, use the name it has there in place of <code>NAME</code>:</p>
+  <p class="muted">Helm has no central registry, so an admin lists the chart sources on the <a href="/settings#helm">Settings</a> page. For a classic repository, use the name it has there in place of <code>NAME</code>:</p>
 <pre><code>helm repo add NAME {{.URL}}/helm/NAME --username pratique --password YOUR_TOKEN</code></pre>
   <p class="muted">For a chart in an OCI registry, sign in once, then put this server and <code>/helm/</code> before the chart's own address:</p>
 <pre><code>helm registry login {{.Host}} --username pratique --password YOUR_TOKEN{{if .Insecure}} --plain-http{{end}}
 helm pull oci://{{.Host}}/helm/ghcr.io/ORG/CHART --version 1.2.3{{if .Insecure}} --plain-http{{end}}</code></pre>
   <p class="muted small">Only Helm charts pass from a registry, not container images. A version that is new since Pratique first listed its chart waits out the quarantine, so name a version, or take the newest one that is listed.</p>
 </section>
+</div>
 
-{{if and (not $.Firewall) $.User.Admin}}<section class="panel">
+<div id="ci" class="tab-panel">
+<section class="panel">
+  <h2>Set up GitHub Actions</h2>
+  <p class="muted">Create a <a href="/tokens">bot token</a> for the repository and save it as the <code>PRATIQUE_TOKEN</code> secret. Then add this step before anything installs packages:</p>
+<pre><code>- uses: pratiquedev/setup-pratique@v1
+  with:
+    server: {{.URL}}
+    token: ${{"{{"}} secrets.PRATIQUE_TOKEN }}</code></pre>
+  <p class="muted small">Other CI systems: download <code>pratique-connect</code> from <code>{{.URL}}/connect/download/</code> and run <code>pratique-connect login {{.URL}} --token-stdin</code> with the token on standard input.</p>
+</section>
+</div>
+
+{{if and (not $.Firewall) $.User.Admin}}<div id="publish" class="tab-panel">
+<section class="panel">
   <h2>Publish private packages</h2>
   {{if .Reserved}}
   <p class="muted">Package names must match a reserved pattern (<code>{{join .Reserved ", "}}</code>), and the token needs publish access.</p>
@@ -182,18 +210,21 @@ curl -u token:YOUR_TOKEN --upload-file package.zip '{{.URL}}/composer/upload?ver
   {{else}}
   <p class="muted">Set <code>PRATIQUE_RESERVED</code> to your internal name patterns, such as <code>@acme/*,acme-*</code>, to turn on publishing. A private package can never shadow a public one.</p>
   {{end}}
-</section>{{end}}
-</div>
+</section>
+</div>{{end}}
 
-{{if $.User.Admin}}<section class="panel section">
+{{if $.User.Admin}}<div id="ai" class="tab-panel">
+<section class="panel">
   <h2>Connect an AI for triage</h2>
   <p class="muted">Claude or another MCP-compatible AI can read what needs attention, read what changed, and record its assessment for you to review. It can never let a package in. Have an admin create an <a href="/tokens">AI triage agent token</a>, then:</p>
 <pre><code>claude mcp add --transport http pratique {{.URL}}/mcp \
   --header "Authorization: Bearer YOUR_TOKEN"</code></pre>
   <p class="muted">Then ask it to run the <code>triage</code> prompt, or "what needs my attention in Pratique?". Packages can contain text written to manipulate an AI, so run the agent with as few other tools as possible.</p>
-</section>{{end}}
+</section>
+</div>{{end}}
 
-<section class="panel section">
+<div id="enforce" class="tab-panel">
+<section class="panel">
   <h2>Enforce it</h2>
   <p class="muted">A proxy only protects clients that can't go around it. Block these hosts from CI and, where you can, from developer machines:</p>
 <pre><code>registry.npmjs.org
@@ -214,4 +245,6 @@ registry.opentofu.org</code></pre>
   <p class="muted">Then make CI fail when a lockfile points anywhere else:</p>
 <pre><code>pratique lockcheck --registry {{.URL}}</code></pre>
 </section>
+</div>
+</div>
 {{end}}{{end}}

@@ -1,11 +1,21 @@
 {{define "content"}}{{with .Data}}
 {{$admin := $.User.Admin}}{{$default := .Default}}
 <header class="page-head">
-  <div><h1>Settings</h1><p class="page-sub">How long new releases wait before clients can install them.{{if not $admin}} Only admins can change these.{{end}}</p></div>
+  <div><h1>Settings</h1><p class="page-sub">Policy, sign-in, registries and alerts for this server.{{if not $admin}} Only admins can change these.{{end}}</p></div>
 </header>
+
+<nav class="tabs" data-tabs aria-label="Settings sections">
+  <a href="#quarantine" aria-current="true">Quarantine</a>
+  <a href="#rules">Risk rules</a>
+  {{if $admin}}<a href="#sign-in">Sign-in</a>
+  <a href="#registries">Registries</a>
+  <a href="#alerts">Alerts</a>{{end}}
+  <a href="#server">Server</a>
+</nav>
 
 {{if .ConfigFile}}<p class="callout">Settings marked <span class="tag">In code</span> come from <code>{{.ConfigFile}}</code>. Change them there and restart.</p>{{end}}
 
+<div id="quarantine" class="tab-panel">
 <section class="panel">
   <div class="panel-head"><h2>Quarantine by registry</h2></div>
   <p class="muted panel-intro">Longer windows give more time for malware to be reported. Shorter windows get fixes to developers sooner. Use 0 for no quarantine. Known malware is refused either way. To give one package its own window, find it in <a href="/packages">Packages</a>.</p>
@@ -27,7 +37,10 @@
   </div>
 </section>
 
-<section class="panel section">
+</div>
+
+<div id="rules" class="tab-panel">
+<section class="panel">
   <div class="panel-head"><h2>Risk rules</h2></div>
   <p class="muted panel-intro">Warn shows a flag on the package and logs each download, without stopping it. Block refuses the version. Most start on warn. Preview shows what a setting would have done to your last 30 days of downloads, before you save it.</p>
   {{range .RuleGroups}}
@@ -38,7 +51,63 @@
   {{end}}
 </section>
 
-<section class="panel section">
+
+</div>
+
+{{if $admin}}
+{{range $tab := (tabs "" "sign-in:Sign-in" "registries:Registries" "alerts:Alerts")}}
+<div id="{{$tab.Key}}" class="tab-panel">
+{{if eq $tab.Key "sign-in"}}<p class="muted panel-intro">These are kept in Pratique's database, so backups carry them, and they apply at once without a restart. Secrets are encrypted{{if not $.Data.SecretsKey}}, which needs <code>PRATIQUE_SECRETS_KEY</code> on a server that uses Postgres{{end}}. A setting made with an environment variable or the config file is shown read-only. The admin token keeps working, so a mistake here can't lock you out.</p>{{end}}
+{{range $.Data.Panels}}{{if eq .Tab $tab.Key}}
+{{if .Fold}}<details id="{{.Name}}" class="panel section fold" {{if .On}}open{{end}}>
+  <summary><h2>{{.Title}}</h2>{{if .On}}<span class="tag tag-good">Set up</span>{{else}}<span class="tag">Not set up</span>{{end}}</summary>
+  <p class="muted panel-intro">{{.Intro}}</p>
+  {{if .Extra}}<ul class="muted small stack settings-extra">{{range .Extra}}<li><code>{{.}}</code></li>{{end}}</ul>{{end}}
+  <form action="/settings/config" method="post" class="settings-form">
+    <input type="hidden" name="section" value="{{.Name}}">
+    {{range .Fields}}
+    {{if eq .Kind "bool"}}<div class="field field-check"><label class="check"><input type="checkbox" name="{{.Name}}" {{if .Checked}}checked{{end}} {{if .Locked}}disabled{{end}}> {{.Label}}</label>
+    {{else}}<div class="field">
+      <label for="cfg-{{.Name}}">{{.Label}}</label>
+      {{if eq .Kind "secret"}}<input id="cfg-{{.Name}}" name="{{.Name}}" type="password" autocomplete="new-password" spellcheck="false" placeholder="{{if .Set}}Saved. Type a new one to replace it{{else}}Not set{{end}}" {{if .Locked}}disabled{{end}}>
+      {{else if or (eq .Kind "list") (eq .Kind "pem")}}<textarea id="cfg-{{.Name}}" name="{{.Name}}" rows="{{if eq .Kind "pem"}}6{{else}}3{{end}}" spellcheck="false" {{if .Locked}}disabled{{end}}>{{.Value}}</textarea>
+      {{else}}<input id="cfg-{{.Name}}" name="{{.Name}}" value="{{.Value}}" spellcheck="false" autocomplete="off" {{if .Locked}}disabled{{end}}>{{end}}
+    {{end}}
+      {{if or .Help .Source .Changed}}<div class="muted small field-help">{{if .Source}}<span class="tag">Server</span> {{.Source}}{{else}}{{.Help}}{{if and .Help .Changed}} · {{end}}{{.Changed}}{{end}}</div>{{end}}
+      {{if and (eq .Kind "secret") .Set (not .Locked)}}<label class="check field-clear"><input type="checkbox" name="clear_{{.Name}}"> Remove the saved {{.Label | lower}}</label>{{end}}
+    </div>
+    {{end}}
+    <div class="settings-save"><button type="submit" class="button button-primary">Save<span class="sr"> {{.Title}}</span></button></div>
+  </form>
+</details>
+{{else}}<section id="{{.Name}}" class="panel section">
+  <div class="panel-head"><h2>{{.Title}}</h2></div>
+  <p class="muted panel-intro">{{.Intro}}</p>
+  {{if .Extra}}<ul class="muted small stack settings-extra">{{range .Extra}}<li><code>{{.}}</code></li>{{end}}</ul>{{end}}
+  <form action="/settings/config" method="post" class="settings-form">
+    <input type="hidden" name="section" value="{{.Name}}">
+    {{range .Fields}}
+    {{if eq .Kind "bool"}}<div class="field field-check"><label class="check"><input type="checkbox" name="{{.Name}}" {{if .Checked}}checked{{end}} {{if .Locked}}disabled{{end}}> {{.Label}}</label>
+    {{else}}<div class="field">
+      <label for="cfg-{{.Name}}">{{.Label}}</label>
+      {{if eq .Kind "secret"}}<input id="cfg-{{.Name}}" name="{{.Name}}" type="password" autocomplete="new-password" spellcheck="false" placeholder="{{if .Set}}Saved. Type a new one to replace it{{else}}Not set{{end}}" {{if .Locked}}disabled{{end}}>
+      {{else if or (eq .Kind "list") (eq .Kind "pem")}}<textarea id="cfg-{{.Name}}" name="{{.Name}}" rows="{{if eq .Kind "pem"}}6{{else}}3{{end}}" spellcheck="false" {{if .Locked}}disabled{{end}}>{{.Value}}</textarea>
+      {{else}}<input id="cfg-{{.Name}}" name="{{.Name}}" value="{{.Value}}" spellcheck="false" autocomplete="off" {{if .Locked}}disabled{{end}}>{{end}}
+    {{end}}
+      {{if or .Help .Source .Changed}}<div class="muted small field-help">{{if .Source}}<span class="tag">Server</span> {{.Source}}{{else}}{{.Help}}{{if and .Help .Changed}} · {{end}}{{.Changed}}{{end}}</div>{{end}}
+      {{if and (eq .Kind "secret") .Set (not .Locked)}}<label class="check field-clear"><input type="checkbox" name="clear_{{.Name}}"> Remove the saved {{.Label | lower}}</label>{{end}}
+    </div>
+    {{end}}
+    <div class="settings-save"><button type="submit" class="button button-primary">Save<span class="sr"> {{.Title}}</span></button></div>
+  </form>
+</section>{{end}}
+{{end}}{{end}}
+</div>
+{{end}}
+{{end}}
+
+<div id="server" class="tab-panel">
+<section class="panel">
   <div class="panel-head"><h2>Metadata cache</h2></div>
   <p class="muted panel-intro">How long Pratique reuses a package's list of releases before asking the registry again. Longer is faster and sends fewer requests, but new releases and removals show up later. Quarantine, rules and exceptions apply immediately either way.</p>
   <div class="setting-rows">
@@ -55,36 +124,7 @@
     </form>
   </div>
 </section>
-
-{{if $admin}}
-<h2 class="section" id="sign-in">Sign-in, access, registries and alerts</h2>
-<p class="muted panel-intro">Saved here, these are kept in Pratique's database, so backups carry them, and they apply at once without a restart. Secrets are encrypted{{if not .SecretsKey}}, which needs <code>PRATIQUE_SECRETS_KEY</code> on a server that uses Postgres{{end}}. A setting made with an environment variable or the config file is shown read-only. The admin token keeps working, so a mistake here can't lock you out.</p>
-{{range .Panels}}
-<section id="{{.Name}}" class="panel section">
-  <div class="panel-head"><h2>{{.Title}}</h2></div>
-  <p class="muted panel-intro">{{.Intro}}</p>
-  {{if .Extra}}<ul class="muted small stack settings-extra">{{range .Extra}}<li><code>{{.}}</code></li>{{end}}</ul>{{end}}
-  <form action="/settings/config" method="post" class="stack settings-form">
-    <input type="hidden" name="section" value="{{.Name}}">
-    {{range .Fields}}
-    {{if eq .Kind "bool"}}<label class="check"><input type="checkbox" name="{{.Name}}" {{if .Checked}}checked{{end}} {{if .Locked}}disabled{{end}}> {{.Label}}</label>
-    {{else}}<div class="field">
-      <label for="cfg-{{.Name}}">{{.Label}}</label>
-      {{if eq .Kind "secret"}}<input id="cfg-{{.Name}}" name="{{.Name}}" type="password" autocomplete="new-password" spellcheck="false" placeholder="{{if .Set}}Saved. Type a new one to replace it{{else}}Not set{{end}}" {{if .Locked}}disabled{{end}}>
-      {{else if or (eq .Kind "list") (eq .Kind "pem")}}<textarea id="cfg-{{.Name}}" name="{{.Name}}" rows="{{if eq .Kind "pem"}}6{{else}}3{{end}}" spellcheck="false" {{if .Locked}}disabled{{end}}>{{.Value}}</textarea>
-      {{else}}<input id="cfg-{{.Name}}" name="{{.Name}}" value="{{.Value}}" spellcheck="false" autocomplete="off" {{if .Locked}}disabled{{end}}>{{end}}
-    {{end}}
-      {{if or .Help .Source .Changed}}<div class="muted small">{{if .Source}}<span class="tag">Server</span> {{.Source}}{{else}}{{.Help}}{{if and .Help .Changed}} · {{end}}{{.Changed}}{{end}}</div>{{end}}
-      {{if and (eq .Kind "secret") .Set (not .Locked)}}<label class="check"><input type="checkbox" name="clear_{{.Name}}"> Remove the saved {{.Label | lower}}</label>{{end}}
-    {{if ne .Kind "bool"}}</div>{{end}}
-    {{end}}
-    <div><button type="submit" class="button">Save<span class="sr"> {{.Title}}</span></button></div>
-  </form>
-</section>
-{{end}}
-{{end}}
-
-<section id="server" class="panel section">
+<section class="panel section">
   <div class="panel-head"><h2>Server configuration</h2></div>
   <p class="muted panel-intro">These come from environment variables or the config file, and changing them needs a restart. Pratique needs them before it can read its database, or they protect what a signed-in admin must not be able to undo, such as the audit log.</p>
   <dl class="facts">
@@ -104,6 +144,7 @@
     {{if $admin}}{{range .Startup}}<div><dt>{{.Label}}</dt><dd><span class="code">{{.Value}}</span> <span class="muted small">{{.Env}}</span></dd></div>{{end}}{{end}}
   </dl>
 </section>
+</div>
 {{end}}{{end}}
 
 {{define "rule-row"}}{{$admin := .Admin}}{{with .Rule}}

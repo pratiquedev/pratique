@@ -44,9 +44,18 @@ func (s *Server) uiPackages(w http.ResponseWriter, r *http.Request) {
 		    AND NOT (eco='maven-plugins' AND EXISTS (SELECT 1 FROM meta c WHERE c.eco='maven' AND c.name=m.name))
 		  UNION ALL
 		  SELECT eco, name, 1, max(published_at) FROM private_files GROUP BY eco, name)`
-	const matching = ` FROM seen WHERE ?='' OR lower(name) LIKE '%' || lower(?) || '%'`
-	var total int
-	if err := s.db.QueryRowContext(ctx, seen+` SELECT count(*)`+matching, q, q).Scan(&total); err != nil {
+	// ?private=1 lists only what was published here.
+	private := 0
+	if r.URL.Query().Get("private") == "1" {
+		private = 1
+	}
+	const matching = ` FROM seen WHERE (?='' OR lower(name) LIKE '%' || lower(?) || '%') AND private>=?`
+	var total, privateTotal int
+	if err := s.db.QueryRowContext(ctx, seen+` SELECT count(*)`+matching, q, q, private).Scan(&total); err != nil {
+		s.serverError(w, r, err)
+		return
+	}
+	if err := s.db.QueryRowContext(ctx, seen+` SELECT count(*)`+matching, q, q, 1).Scan(&privateTotal); err != nil {
 		s.serverError(w, r, err)
 		return
 	}
@@ -89,7 +98,7 @@ func (s *Server) uiPackages(w http.ResponseWriter, r *http.Request) {
 		SELECT eco, name, private, seen_at,
 		  (SELECT count(*) FROM events e WHERE e.eco=shown.eco AND e.name=shown.name AND e.action='cleared'),
 		  (SELECT count(*) FROM events e WHERE e.eco=shown.eco AND e.name=shown.name AND e.action IN ('held','refused'))
-		FROM shown ORDER BY lower(name)=lower(?) DESC, seen_at DESC, eco, name`, q, q, q, page.Size, page.Offset(), q)
+		FROM shown ORDER BY lower(name)=lower(?) DESC, seen_at DESC, eco, name`, q, q, private, q, page.Size, page.Offset(), q)
 	if err != nil {
 		s.serverError(w, r, err)
 		return
@@ -130,7 +139,7 @@ func (s *Server) uiPackages(w http.ResponseWriter, r *http.Request) {
 			}
 		}
 	}
-	data := map[string]any{"Q": q, "Eco": eco, "List": list, "CanLookup": canLookup, "LookupName": lookupName, "Pager": page, "Lookups": lookups}
+	data := map[string]any{"Q": q, "Eco": eco, "List": list, "CanLookup": canLookup, "LookupName": lookupName, "Pager": page, "Lookups": lookups, "Private": private == 1, "PrivateTotal": privateTotal}
 	if q == "" && page.Page == 1 {
 		rules, managed, err := s.packageQuarantines(r.Context())
 		if err != nil {

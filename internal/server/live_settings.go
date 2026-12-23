@@ -53,19 +53,24 @@ type settingDef struct {
 	list                            func(*Config) *[]string
 }
 
-type settingSection struct{ Name, Title, Intro string }
+// Tab is the tab of the Settings page a section is on. A section that folds is one way to sign in among
+// several: it's shown closed until it has a value.
+type settingSection struct {
+	Name, Title, Intro, Tab string
+	Fold                    bool
+}
 
 var settingSections = []settingSection{
-	{"oidc", "Single sign-on (OIDC)", "Sign in with Microsoft Entra ID, Google, Okta, Keycloak or any OpenID Connect provider. Register Pratique there with the callback address below."},
-	{"saml", "Single sign-on (SAML)", "For identity providers that speak SAML. Give the provider the service provider metadata below."},
-	{"ldap", "LDAP directory", "Sign in with a directory username and password. Pratique only connects over TLS, unless the directory is on this machine."},
-	{"people", "Who may sign in", "Needed with any single sign-on, so that an account at a public provider isn't enough."},
-	{"scim", "Provisioning (SCIM)", "Lets your identity provider create and remove people, and end access when someone leaves."},
-	{"access", "Names and claims", "Internal names are never asked for upstream, so nobody can publish a lookalike there."},
-	{"upstreams", "Registries and threat data", "Where Pratique fetches packages and threat data from. Leave a field empty for the server's default. A file that was already pinned must still have the same hash at a new address."},
-	{"terraform", "Terraform and OpenTofu", "Where providers and modules come from, and how the age of a module version is found."},
-	{"helm", "Helm charts", "Helm has no central registry, so charts only come from the sources listed here. Developers use /helm/NAME for a repository, and oci://THIS-HOST/helm/REGISTRY/PATH for a registry."},
-	{"integrations", "Alerts and metrics", "Where Pratique sends alerts, and the token Prometheus uses to scrape /metrics."},
+	{"oidc", "Single sign-on (OIDC)", "Sign in with Microsoft Entra ID, Google, Okta, Keycloak or any OpenID Connect provider. Register Pratique there with the callback address below.", "sign-in", true},
+	{"saml", "Single sign-on (SAML)", "For identity providers that speak SAML. Give the provider the service provider metadata below.", "sign-in", true},
+	{"ldap", "LDAP directory", "Sign in with a directory username and password. Pratique only connects over TLS, unless the directory is on this machine.", "sign-in", true},
+	{"people", "Who may sign in", "Needed with any single sign-on, so that an account at a public provider isn't enough.", "sign-in", false},
+	{"scim", "Provisioning (SCIM)", "Lets your identity provider create and remove people, and end access when someone leaves.", "sign-in", true},
+	{"access", "Names and claims", "Internal names are never asked for upstream, so nobody can publish a lookalike there.", "registries", false},
+	{"upstreams", "Registries and threat data", "Where Pratique fetches packages and threat data from. Leave a field empty for the server's default. A file that was already pinned must still have the same hash at a new address.", "registries", false},
+	{"terraform", "Terraform and OpenTofu", "Where providers and modules come from, and how the age of a module version is found.", "registries", false},
+	{"helm", "Helm charts", "Helm has no central registry, so charts only come from the sources listed here. Developers use /helm/NAME for a repository, and oci://THIS-HOST/helm/REGISTRY/PATH for a registry.", "registries", false},
+	{"integrations", "Alerts and metrics", "Where Pratique sends alerts, and the token Prometheus uses to scrape /metrics.", "alerts", false},
 }
 
 var settingDefs = []settingDef{
@@ -490,6 +495,7 @@ type settingPanel struct {
 	settingSection
 	Fields []settingField
 	Extra  []string // addresses to give the identity provider
+	On     bool     // its first field has a value
 }
 
 func kindName(k settingKind) string {
@@ -528,6 +534,9 @@ func (s *Server) settingPanels(ctx context.Context) ([]settingPanel, error) {
 				f.Checked = *d.flag(&c)
 			default:
 				f.Value = d.encode(&c)
+			}
+			if len(p.Fields) == 0 { // a section's first field is the address or token it can't work without
+				p.On = f.Set || f.Value != ""
 			}
 			p.Fields = append(p.Fields, f)
 		}
