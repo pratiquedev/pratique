@@ -45,6 +45,8 @@ func (s *Server) packageVersions(ctx context.Context, eco, name string) (map[str
 		return s.nugetVersions(ctx, name)
 	case "terraform", "opentofu":
 		return s.terraformVersions(ctx, eco, name)
+	case "helm":
+		return s.helmVersions(ctx, name)
 	case "npm":
 		doc, err := s.npmLoad(ctx, name)
 		if err != nil {

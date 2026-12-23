@@ -47,6 +47,7 @@ type settingDef struct {
 	lower                           bool // list items are compared in lower case
 	url                             bool // an https address; saved empty, it goes back to the server's default
 	hosts                           bool // a list of host names
+	repos                           bool // a list of chart repositories, each name=address
 	str                             func(*Config) *string
 	flag                            func(*Config) *bool
 	list                            func(*Config) *[]string
@@ -63,6 +64,7 @@ var settingSections = []settingSection{
 	{"access", "Names and claims", "Internal names are never asked for upstream, so nobody can publish a lookalike there."},
 	{"upstreams", "Registries and threat data", "Where Pratique fetches packages and threat data from. Leave a field empty for the server's default. A file that was already pinned must still have the same hash at a new address."},
 	{"terraform", "Terraform and OpenTofu", "Where providers and modules come from, and how the age of a module version is found."},
+	{"helm", "Helm charts", "Helm has no central registry, so charts only come from the sources listed here. Developers use /helm/NAME for a repository, and oci://THIS-HOST/helm/REGISTRY/PATH for a registry."},
 	{"integrations", "Alerts and metrics", "Where Pratique sends alerts, and the token Prometheus uses to scrape /metrics."},
 }
 
@@ -113,6 +115,10 @@ var settingDefs = []settingDef{
 	{Name: "module_commit_age", Env: "PRATIQUE_MODULE_COMMIT_AGE", Section: "terraform", Label: "A module version is as old as the merge of its commit on GitHub", Help: "Without it, only the registry's date and Pratique's own record count", Kind: kindBool, flag: func(c *Config) *bool { return &c.ModuleCommitAge }},
 	{Name: "github_token", Env: "PRATIQUE_GITHUB_TOKEN", Section: "terraform", Label: "GitHub token", Help: "Optional, with no scopes. It raises GitHub's limit from 60 to 5,000 questions an hour, and is sent only to api.github.com", Kind: kindSecret, str: func(c *Config) *string { return &c.GitHubToken }},
 
+	{Name: "helm_repos", Env: "PRATIQUE_HELM_REPOS", Section: "helm", Label: "Chart repositories", Help: "One per line, as name=https://address, such as jetstack=https://charts.jetstack.io", Kind: kindList, repos: true, list: func(c *Config) *[]string { return &c.HelmRepos }},
+	{Name: "helm_registries", Env: "PRATIQUE_HELM_REGISTRIES", Section: "helm", Label: "OCI registries charts may come from", Help: "Host names, one per line. Only Helm charts pass, not container images", Kind: kindList, lower: true, hosts: true, list: func(c *Config) *[]string { return &c.HelmRegistries }},
+	{Name: "helm_download_hosts", Env: "PRATIQUE_HELM_DOWNLOAD_HOSTS", Section: "helm", Label: "Hosts chart files may come from", Help: "Host names, one per line: where a repository's index points, and where a registry sends Pratique for a token or a file", Kind: kindList, lower: true, hosts: true, list: func(c *Config) *[]string { return &c.HelmDownloadHosts }},
+
 	{Name: "webhook_url", Env: "PRATIQUE_WEBHOOK_URL", Section: "integrations", Label: "Alert webhook URL", Help: "Slack, Teams or any https endpoint. Kept secret, because the URL is the credential", Kind: kindSecret, str: func(c *Config) *string { return &c.WebhookURL }},
 	{Name: "metrics_token", Env: "PRATIQUE_METRICS_TOKEN", Section: "integrations", Label: "Metrics token", Help: "At least 16 characters. Empty turns /metrics off", Kind: kindSecret, str: func(c *Config) *string { return &c.MetricsToken }},
 }
@@ -123,6 +129,14 @@ func (d settingDef) check(v string) error {
 	if d.url {
 		if p, err := url.Parse(v); !feedURLAllowed(v) || err != nil || p.User != nil || p.RawQuery != "" || p.Fragment != "" {
 			return fmt.Errorf("%s must be an https address, without a login or a query", d.Label)
+		}
+	}
+	if d.repos {
+		for _, l := range strings.Split(v, "\n") {
+			name, u, _ := strings.Cut(l, "=")
+			if p, err := url.Parse(u); v != "" && (!helmRepoRe.MatchString(name) || err != nil || p.Scheme != "https" || p.Host == "" || p.User != nil || p.RawQuery != "") {
+				return fmt.Errorf("%q isn't a repository: write a short lowercase name, =, and an https address", l)
+			}
 		}
 	}
 	if d.hosts {

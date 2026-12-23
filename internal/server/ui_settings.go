@@ -96,7 +96,7 @@ func (s *Server) uiSettings(w http.ResponseWriter, r *http.Request) {
 		Managed bool
 	}
 	var regs []regView
-	for _, eco := range []string{"npm", "pypi", "composer", "go", "maven", "nuget", "terraform", "opentofu"} {
+	for _, eco := range []string{"npm", "pypi", "composer", "go", "maven", "nuget", "terraform", "opentofu", "helm"} {
 		v := regView{Eco: eco, Window: s.cfg.Quarantine, Rule: registry[eco]}
 		if v.Rule != nil {
 			v.Window = v.Rule.Window

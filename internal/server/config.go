@@ -93,6 +93,9 @@ type fileConfig struct {
 		OpenTofu               string   `yaml:"opentofu,omitempty"`
 		ComposerDistHosts      []string `yaml:"composer_dist_hosts,omitempty"`
 		TerraformDownloadHosts []string `yaml:"terraform_download_hosts,omitempty"`
+		HelmRepos              []string `yaml:"helm_repos,omitempty"`
+		HelmRegistries         []string `yaml:"helm_registries,omitempty"`
+		HelmDownloadHosts      []string `yaml:"helm_download_hosts,omitempty"`
 		GitHubToken            string   `yaml:"github_token,omitempty"`
 	} `yaml:"upstreams,omitempty"`
 	Access struct {
@@ -111,6 +114,7 @@ type fileConfig struct {
 		NuGet     string `yaml:"nuget,omitempty"`
 		Terraform string `yaml:"terraform,omitempty"`
 		OpenTofu  string `yaml:"opentofu,omitempty"`
+		Helm      string `yaml:"helm,omitempty"`
 		// A module version is as old as its commit's merge on GitHub. On unless this says false.
 		ModuleCommitAge *bool             `yaml:"module_commit_age,omitempty"`
 		Packages        []quarantineEntry `yaml:"packages,omitempty"`
@@ -200,6 +204,8 @@ func registryToEco(r string) (string, bool) {
 		return "terraform", true
 	case "opentofu", "tofu":
 		return "opentofu", true
+	case "helm":
+		return "helm", true
 	}
 	return "", false
 }
@@ -274,7 +280,7 @@ func parseConfigFile(path string) (*fileConfig, *managedSettings, error) {
 		}
 		m.MetadataCache = d
 	}
-	for eco, v := range map[string]string{"npm": f.Quarantine.NPM, "pypi": f.Quarantine.Python, "composer": f.Quarantine.Composer, "go": f.Quarantine.Go, "maven": f.Quarantine.Maven, "nuget": f.Quarantine.NuGet, "terraform": f.Quarantine.Terraform, "opentofu": f.Quarantine.OpenTofu} {
+	for eco, v := range map[string]string{"npm": f.Quarantine.NPM, "pypi": f.Quarantine.Python, "composer": f.Quarantine.Composer, "go": f.Quarantine.Go, "maven": f.Quarantine.Maven, "nuget": f.Quarantine.NuGet, "terraform": f.Quarantine.Terraform, "opentofu": f.Quarantine.OpenTofu, "helm": f.Quarantine.Helm} {
 		if v == "" {
 			continue
 		}
@@ -545,6 +551,9 @@ func applyConfigToEnv(f *fileConfig) error {
 		"PRATIQUE_ADMIN_GROUPS":             list("PRATIQUE_ADMIN_GROUPS", f.SSO.AdminGroups),
 		"PRATIQUE_COMPOSER_DIST_HOSTS":      list("PRATIQUE_COMPOSER_DIST_HOSTS", f.Upstreams.ComposerDistHosts),
 		"PRATIQUE_TERRAFORM_DOWNLOAD_HOSTS": list("PRATIQUE_TERRAFORM_DOWNLOAD_HOSTS", f.Upstreams.TerraformDownloadHosts),
+		"PRATIQUE_HELM_REPOS":               list("PRATIQUE_HELM_REPOS", f.Upstreams.HelmRepos),
+		"PRATIQUE_HELM_REGISTRIES":          list("PRATIQUE_HELM_REGISTRIES", f.Upstreams.HelmRegistries),
+		"PRATIQUE_HELM_DOWNLOAD_HOSTS":      list("PRATIQUE_HELM_DOWNLOAD_HOSTS", f.Upstreams.HelmDownloadHosts),
 		"PRATIQUE_RESERVED":                 list("PRATIQUE_RESERVED", f.Access.Reserved),
 		"PRATIQUE_CLIENT_TOKENS":            list("PRATIQUE_CLIENT_TOKENS", tokens),
 	} {
@@ -761,6 +770,8 @@ func runConfigExport() error {
 			f.Quarantine.Terraform = hold
 		case eco == "opentofu":
 			f.Quarantine.OpenTofu = hold
+		case eco == "helm":
+			f.Quarantine.Helm = hold
 		}
 	}
 	rows.Close()

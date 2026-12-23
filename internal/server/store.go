@@ -111,6 +111,10 @@ func (s *Server) metaURL(eco, name string) (string, string) {
 			return s.tfUpstream(eco) + "/v1/modules/" + name + "/versions", "application/json"
 		}
 		return s.tfUpstream(eco) + "/v1/providers/" + name + "/versions", "application/json"
+	case "helm-index":
+		return helmRepos(s.conf().HelmRepos)[name] + "/index.yaml", "application/x-yaml, text/yaml, */*"
+	case "helm-tags":
+		return s.ociURL(name, "tags/list?n=1000"), "application/json"
 	case "pypi-json":
 		return s.conf().PyPIUpstream + "/pypi/" + name + "/json", "application/json"
 	}
@@ -265,6 +269,11 @@ func (s *Server) refreshMeta(ctx context.Context, eco, name string, body []byte,
 			return nil, err
 		}
 	}
+	if eco == "helm-tags" {
+		if fresh, err = s.ociTagPages(ctx, u, fresh, resp.Header.Get("Link")); err != nil {
+			return nil, err
+		}
+	}
 	_, err = s.db.ExecContext(ctx,
 		`INSERT INTO meta (eco, name, body, etag, fetched_at) VALUES (?,?,?,?,?)
 		 ON CONFLICT (eco, name) DO UPDATE SET body=excluded.body, etag=excluded.etag, fetched_at=excluded.fetched_at`,
@@ -305,6 +314,12 @@ const backdateGrace = time.Hour
 // ponytail: a release dated just after the last listing still passes, so a package idle for longer
 // than its quarantine has less protection. Polling tracked packages would close that.
 func (s *Server) firstSeen(ctx context.Context, eco, name string, dates map[string]time.Time) (map[string]time.Time, error) {
+	return s.firstSeenOf(ctx, eco, name, dates, eco, name)
+}
+
+// firstSeenOf is firstSeen for a package whose listing is kept under another name: a Helm chart's is
+// its repository's index.
+func (s *Server) firstSeenOf(ctx context.Context, eco, name string, dates map[string]time.Time, listEco, listName string) (map[string]time.Time, error) {
 	rows, err := s.db.QueryContext(ctx, `SELECT version, first_seen FROM seen_versions WHERE eco=? AND name=?`, eco, name)
 	if err != nil {
 		return nil, err
@@ -359,7 +374,7 @@ func (s *Server) firstSeen(ctx context.Context, eco, name string, dates map[stri
 	}
 	// When the listing was fetched, not now: during an outage, a stale listing proves nothing new.
 	var fetched int64
-	if err := s.db.QueryRowContext(ctx, `SELECT fetched_at FROM meta WHERE eco=? AND name=?`, eco, name).Scan(&fetched); err != nil {
+	if err := s.db.QueryRowContext(ctx, `SELECT fetched_at FROM meta WHERE eco=? AND name=?`, listEco, listName).Scan(&fetched); err != nil {
 		return nil, err
 	}
 	tx, err := s.db.BeginTx(ctx, nil)
@@ -421,7 +436,16 @@ func (s *Server) upstreamAllowed(raw string) bool {
 			return true
 		}
 	}
-	return u.Scheme == "https" && (slices.Contains(c.ComposerDistHosts, u.Host) || slices.Contains(c.TerraformDownloadHosts, u.Host))
+	for _, base := range helmRepos(c.HelmRepos) {
+		b, err := url.Parse(base)
+		if err == nil && u.Scheme == b.Scheme && u.Host == b.Host {
+			return true
+		}
+	}
+	if u.Scheme == s.ociScheme && slices.Contains(c.HelmRegistries, u.Host) {
+		return true
+	}
+	return u.Scheme == "https" && (slices.Contains(c.ComposerDistHosts, u.Host) || slices.Contains(c.TerraformDownloadHosts, u.Host) || slices.Contains(c.HelmDownloadHosts, u.Host))
 }
 
 // goProxyStorage allows the one redirect proxy.golang.org makes for larger modules, to its own bucket.
