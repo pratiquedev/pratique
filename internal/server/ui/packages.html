@@ -41,11 +41,11 @@
 {{if or .List .Private}}
 <section class="section">
 <div class="section-head"><h2>{{if .Private}}Private packages{{else}}Requested packages{{end}}</h2></div>
-{{if .PrivateTotal}}<nav class="tabs" aria-label="Which packages">
+<nav class="tabs" aria-label="Which packages">
   <a href="/packages{{if .Q}}?q={{.Q}}{{end}}" {{if not .Private}}aria-current="true"{{end}}>All</a>
   <a href="/packages?private=1{{if .Q}}&amp;q={{.Q}}{{end}}" {{if .Private}}aria-current="true"{{end}}>Private <span class="count">{{.PrivateTotal}}</span></a>
-</nav>{{end}}
-{{if not .List}}<p class="empty panel">Nothing is published here{{if .Q}} with a name matching “{{.Q}}”{{end}}.</p>{{else}}
+</nav>
+{{if not .List}}<p class="empty panel">Nothing is published here{{if .Q}} with a name matching “{{.Q}}”{{end}}. Private packages are the ones your team publishes to this server under a reserved name. <a href="/connect#publish">See how to publish</a>.</p>{{else}}
 <div class="table-wrap"><table>
   <thead><tr><th scope="col">Package</th><th scope="col">Registry</th><th scope="col" class="num">Files cleared</th><th scope="col" class="num">Held or refused</th><th scope="col">Last checked</th></tr></thead>
   <tbody>
