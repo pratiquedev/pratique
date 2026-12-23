@@ -54,13 +54,43 @@ func ociRegistryName(name string) bool {
 
 func ociTag(version string) string { return strings.ReplaceAll(version, "+", "_") }
 
-// ociURL is the address of something in the registry a chart's name starts with.
-func (s *Server) ociURL(name, rest string) string {
-	host, repo, _ := strings.Cut(name, "/")
-	return s.ociScheme + "://" + host + "/v2/" + repo + "/" + rest
+// listedHost returns the entry of an admin's list that a host name equals. Requests are built from
+// the list's own entry, so what a client or a registry wrote never chooses where Pratique connects.
+func listedHost(list []string, host string) (string, bool) {
+	for _, h := range list {
+		if h == host {
+			return h, true
+		}
+	}
+	return "", false
 }
 
-func (s *Server) ociRegistry(host string) bool { return slices.Contains(s.conf().HelmRegistries, host) }
+// ociURL is the address of something in the registry a chart's name starts with, or nothing when
+// that registry isn't one an admin listed.
+func (s *Server) ociURL(name, rest string) string {
+	host, repo, _ := strings.Cut(name, "/")
+	registry, ok := listedHost(s.conf().HelmRegistries, host)
+	if !ok {
+		return ""
+	}
+	return s.ociScheme + "://" + registry + "/v2/" + repo + "/" + rest
+}
+
+func (s *Server) ociRegistry(host string) bool {
+	_, ok := listedHost(s.conf().HelmRegistries, host)
+	return ok
+}
+
+// ociBlobName is the name the file store has for a digest.
+func ociBlobName(digest string) (string, bool) {
+	m := ociDigestRe.FindStringSubmatch(digest)
+	// The pattern already allows only 64 hex characters. The second check says so in the form code
+	// scanners know.
+	if m == nil || strings.Contains(m[1], "..") || strings.ContainsAny(m[1], `/\`) {
+		return "", false
+	}
+	return m[1], true
+}
 
 // --- Signing in to a registry
 
@@ -126,11 +156,22 @@ func (t *ociTransport) token(ctx context.Context, challenge, repo string) (ociTo
 	for _, m := range ociChallengeRe.FindAllStringSubmatch(rest, -1) {
 		params[m[1]] = m[2]
 	}
-	u, err := url.Parse(params["realm"])
-	if err != nil || !t.s.upstreamAllowed(params["realm"]) {
+	realm, err := url.Parse(params["realm"])
+	if err != nil {
+		return ociToken{}, fmt.Errorf("its token address %q can't be read", params["realm"])
+	}
+	c := t.s.conf()
+	host, registry := listedHost(c.HelmRegistries, realm.Host)
+	scheme := t.s.ociScheme
+	if !registry {
+		host, registry = listedHost(c.HelmDownloadHosts, realm.Host)
+		scheme = "https"
+	}
+	if !registry || realm.Scheme != scheme || realm.User != nil {
 		return ociToken{}, fmt.Errorf("its token address %q isn't a host in the settings", params["realm"])
 	}
-	q := u.Query()
+	u := &url.URL{Scheme: scheme, Host: host, Path: realm.Path}
+	q := realm.Query()
 	q.Set("scope", params["scope"])
 	if params["service"] != "" {
 		q.Set("service", params["service"])
@@ -755,7 +796,11 @@ func (s *Server) ociUpload(w http.ResponseWriter, r *http.Request, name string) 
 
 // ociStored reads a blob that was just uploaded.
 func (s *Server) ociStored(ctx context.Context, digest string, limit int64) ([]byte, error) {
-	rc, _, err := s.store.Open(ctx, strings.TrimPrefix(digest, "sha256:"))
+	sum, ok := ociBlobName(digest)
+	if !ok {
+		return nil, errNotHelm
+	}
+	rc, _, err := s.store.Open(ctx, sum)
 	if err != nil {
 		return nil, err
 	}
@@ -786,7 +831,12 @@ func (s *Server) ociPush(w http.ResponseWriter, r *http.Request, name, tag strin
 		ociError(w, r, http.StatusBadRequest, "pratique: upload the chart's config before its manifest")
 		return
 	}
-	rc, size, err := s.store.Open(ctx, strings.TrimPrefix(m.Layers[0].Digest, "sha256:"))
+	layer, ok := ociBlobName(m.Layers[0].Digest)
+	if !ok {
+		ociError(w, r, http.StatusBadRequest, "pratique: the manifest names its archive with a digest that can't be read")
+		return
+	}
+	rc, size, err := s.store.Open(ctx, layer)
 	if err != nil {
 		ociError(w, r, http.StatusBadRequest, "pratique: upload the chart's archive before its manifest")
 		return
@@ -806,7 +856,7 @@ func (s *Server) ociPush(w http.ResponseWriter, r *http.Request, name, tag strin
 		ociError(w, r, http.StatusBadRequest, fmt.Sprintf("pratique: the archive is %s %s, which doesn't match %s:%s", got, version, name, tag))
 		return
 	}
-	if !s.helmPublish(w, r, name, version, strings.TrimPrefix(m.Layers[0].Digest, "sha256:"), size, helmMeta{meta, config, body}) {
+	if !s.helmPublish(w, r, name, version, layer, size, helmMeta{meta, config, body}) {
 		return
 	}
 	sum := sha256.Sum256(body)
