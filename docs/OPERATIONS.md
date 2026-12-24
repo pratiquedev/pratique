@@ -1015,6 +1015,9 @@ How it works:
 - **A module's date isn't only the registry's.** See [How old a module version is](#how-old-a-module-version-is).
 - **The version lists have only cleared versions,** so a constraint such as `~> 5.0` picks a version that can be
   downloaded. A held version asked for by a lock file gets a 403 at the file.
+- **A provider's list says why its newest version is missing.** `terraform init` and `tofu init` print it as a
+  warning from the registry. The module protocol has no warnings, so for a module the reason is on its page
+  in Pratique.
 - **A provider archive is checked against the SHA-256 the registry states,** and pinned when first seen. The
   checksum file and its signature pass through, so Terraform still verifies the signature, and the lock file
   gets the checksums of every platform, as without Pratique.
@@ -1183,6 +1186,11 @@ pratique lockcheck --registry https://pratique.example.com
 ```
 
 It also fails when it finds no lockfiles, so a misconfigured path can't pass silently. Credentials in URLs are redacted from its output.
+
+It doesn't read `go.sum`, `packages.lock.json`, `gradle.lockfile` or a Maven `pom.xml`, because those files
+hold names and hashes, not where a package comes from. For Go, Maven, Gradle and NuGet the source is the
+client's configuration (`GOPROXY`, `settings.xml`, `NuGet.Config`), which a build can change. For
+these, [block direct access](#block-direct-access) at the network.
 
 ## Helm charts
 

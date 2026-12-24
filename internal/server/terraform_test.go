@@ -77,6 +77,9 @@ func TestTerraformProvider(t *testing.T) {
 	if code != 200 || !strings.Contains(body, `"3.2.3"`) || !strings.Contains(body, `"platforms"`) || strings.Contains(body, `"3.2.4"`) {
 		t.Fatalf("the list should have the old versions with their platforms, and not the new one: %d %s", code, body)
 	}
+	if !strings.Contains(body, `"warnings":["Pratique: `) || !strings.Contains(body, "quarantine") {
+		t.Fatalf("the list should say why the newest version is missing: %s", body)
+	}
 	code, body = w.get("/terraform/v1/providers/HashiCorp/null/3.2.3/download/linux/amd64")
 	var doc map[string]any
 	if code != 200 || json.Unmarshal([]byte(body), &doc) != nil || doc["signing_keys"] == nil {
