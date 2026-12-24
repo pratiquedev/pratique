@@ -36,6 +36,18 @@ Clients that don't trust your certificate authority by default need it installed
 `Host` header and set `X-Forwarded-For`. Only set `PRATIQUE_TRUST_PROXY=true` when a proxy is
 actually in front, because otherwise clients can forge the addresses in your audit log.
 
+### Memory
+
+Give the container a memory limit of 1 GB or more. Pratique reads the limit and sizes itself to it:
+the Go runtime gets three quarters of it, and the work that needs most memory, parsing the metadata of
+packages with thousands of releases, takes a share of that. With less memory, big packages wait for
+each other instead of the server being killed. A fresh server under load is slower for the first
+minutes, until metadata is cached.
+
+Set `GOMEMLIMIT` (for example `GOMEMLIMIT=1500MiB`) to choose the figure yourself. You need it on a host
+with cgroup v1 or with no container limit, where Pratique finds no limit and assumes it has several
+gigabytes.
+
 ## Configuration as code
 
 Every setting can live in one file. [`pratique.example.yaml`](../pratique.example.yaml) shows them all.

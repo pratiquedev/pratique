@@ -286,17 +286,26 @@ func (s *Server) refreshMeta(ctx context.Context, eco, name string, body []byte,
 // memory. It's weighted by size, so ordinary packages don't wait for each other.
 // Together with npmDocCache, which shares parsed npm documents, this also keeps reads of a big
 // package from crowding out everything else.
-var metaMemory = semaphore.NewWeighted(maxMetaBytes)
+var metaMemory = semaphore.NewWeighted(metaBudget)
 
 // metaGate reserves room for a package's metadata and returns the function that gives it back, which
-// is safe to call twice. A package not yet cached is counted as small, and it's cached after that.
+// is safe to call twice. A package not yet cached has no known size, so it's fetched first and then
+// counted as what arrived: counted as small, a cold cache let every big document be parsed at once.
+// ponytail: the fetch itself counts as small, so many big first fetches at once still hold their raw
+// bodies together. Count the response's Content-Length if that ever matters.
 func (s *Server) metaGate(ctx context.Context, eco, name string) (func(), error) {
 	var size int64
 	err := s.db.QueryRowContext(ctx, `SELECT length(body) FROM meta WHERE eco=? AND name=?`, eco, name).Scan(&size)
-	if err != nil && !errors.Is(err, sql.ErrNoRows) {
+	if errors.Is(err, sql.ErrNoRows) {
+		var body []byte
+		if body, err = s.fetchMeta(ctx, eco, name); err == nil {
+			size = int64(len(body))
+		}
+	}
+	if err != nil {
 		return nil, err
 	}
-	weight := min(max(size, 1<<20), maxMetaBytes)
+	weight := min(max(size, 1<<20), metaBudget)
 	if err := metaMemory.Acquire(ctx, weight); err != nil {
 		return nil, err
 	}
