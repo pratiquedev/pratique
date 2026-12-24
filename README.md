@@ -372,7 +372,7 @@ database migration must also raise `releasedMigrations` and `releasedHash` in
 - creates a GitHub Release with the server and `pratique-connect` binaries, `SHA256SUMS`, and notes generated from
   the merged pull requests
 
-Verify an image before you run it:
+Verify an image before you run it, with cosign 3 or newer (cosign 2 doesn't find the signature):
 
 ```sh
 cosign verify ghcr.io/pratiquedev/pratique:0.2.0 \

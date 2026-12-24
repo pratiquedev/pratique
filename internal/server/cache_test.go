@@ -113,7 +113,7 @@ func TestMetadataGzipAndRevalidation(t *testing.T) {
 func TestMetadataWaitsForMemory(t *testing.T) {
 	w := newWorld(t)
 	w.addNPM("demo", "1.0.0", map[string]string{"1.0.0": oldTime})
-	if err := metaMemory.Acquire(t.Context(), maxMetaBytes); err != nil {
+	if err := metaMemory.Acquire(t.Context(), metaBudget); err != nil {
 		t.Fatal(err)
 	}
 	done := make(chan int, 1)
@@ -123,19 +123,19 @@ func TestMetadataWaitsForMemory(t *testing.T) {
 	}()
 	select {
 	case code := <-done:
-		metaMemory.Release(maxMetaBytes)
+		metaMemory.Release(metaBudget)
 		t.Fatalf("didn't wait: %d", code)
 	case <-time.After(200 * time.Millisecond):
 	}
-	metaMemory.Release(maxMetaBytes)
+	metaMemory.Release(metaBudget)
 	if code := <-done; code != 200 {
 		t.Fatal(code)
 	}
 	// Everything was given back.
-	if !metaMemory.TryAcquire(maxMetaBytes) {
+	if !metaMemory.TryAcquire(metaBudget) {
 		t.Fatal("metadata memory leaked")
 	}
-	metaMemory.Release(maxMetaBytes)
+	metaMemory.Release(metaBudget)
 }
 
 // Sharing parsed documents must save work without freezing a decision.
@@ -236,7 +236,7 @@ func TestNPMCacheKeepsMovedDatesPrivate(t *testing.T) {
 
 func TestNPMCacheStaysWithinItsBudget(t *testing.T) {
 	var c npmDocCache
-	body := []byte(`{"name":"x","readme":"` + strings.Repeat("z", npmCacheBudget/npmCacheFactor/3) + `"}`)
+	body := []byte(`{"name":"x","readme":"` + strings.Repeat("z", int(npmCacheBudget)/npmCacheFactor/3) + `"}`)
 	start := time.Unix(1000, 0)
 	for i := range 8 {
 		name := "pkg" + strconv.Itoa(i)
@@ -468,5 +468,34 @@ func TestWarningsMergeIntoTheirDownload(t *testing.T) {
 	}
 	if eventLabel(flagged) != "Cleared, with warnings" || decisionRule("age", true) != "" {
 		t.Fatal("labels")
+	}
+}
+
+// A package nobody has asked for yet is counted as what it turns out to be, not as small: counted as
+// small, a cold cache let every big document be parsed at once and the server ran out of memory.
+func TestMetadataNotYetCachedCountsAtItsSize(t *testing.T) {
+	w := newWorld(t)
+	w.addNPM("demo", "1.0.0", map[string]string{"1.0.0": oldTime})
+	w.docs["/demo"] = strings.Replace(w.docs["/demo"], "{", `{"readme":"`+strings.Repeat("z", 3<<20)+`",`, 1)
+	release, err := w.s.metaGate(t.Context(), "npm", "demo")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer release()
+	if metaMemory.TryAcquire(metaBudget - 2<<20) {
+		metaMemory.Release(metaBudget - 2<<20)
+		t.Fatal("a 3 MB document was counted as less than 2 MB")
+	}
+}
+
+func TestMemoryBudgetFollowsTheLimit(t *testing.T) {
+	if got := memoryBudget(0, 16, 512<<20); got != 512<<20 {
+		t.Fatal(got)
+	}
+	if got := memoryBudget(768<<20, 16, 512<<20); got != 48<<20 {
+		t.Fatal(got)
+	}
+	if got := memoryBudget(64<<30, 16, 512<<20); got != 512<<20 {
+		t.Fatal(got)
 	}
 }

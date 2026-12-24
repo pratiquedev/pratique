@@ -93,8 +93,7 @@ type npmDoc struct {
 // a change upstream is a new entry.
 const (
 	npmCacheMinBody = 1 << 20 // smaller documents are quick to parse
-	npmCacheBudget  = 512 << 20
-	npmCacheFactor  = 4 // a parsed document and its rewrites, against the size of its body
+	npmCacheFactor  = 4       // a parsed document and its rewrites, against the size of its body
 	npmFactsTTL     = time.Minute
 )
 

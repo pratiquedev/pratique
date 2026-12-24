@@ -356,7 +356,21 @@ func (s *Server) terraformListing(w http.ResponseWriter, r *http.Request, eco, n
 			list = append(list, raw)
 		}
 	}
-	writeJSON(w, http.StatusOK, map[string]any{"versions": list})
+	out := map[string]any{"versions": list}
+	// The client prints a registry's warnings. Without this it only says that no release matches, or
+	// installs an older one without a word. The module protocol has nothing like it.
+	// Only when the newest version is the one missing: an old blocked version isn't news on every run.
+	var newest string
+	for v, info := range versions {
+		if newest == "" || info.Published.After(versions[newest].Published) {
+			newest = v
+		}
+	}
+	if !ok[newest] {
+		vd := pol.Check(newest, versions[newest].Published, versions[newest].Facts)
+		out["warnings"] = []string{s.listingNote(vd, eco, name, newest)}
+	}
+	writeJSON(w, http.StatusOK, out)
 }
 
 // terraformPackage is what the registry says about one provider package.
